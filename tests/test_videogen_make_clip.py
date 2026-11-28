@@ -39,6 +39,17 @@ FASTWAN_HOLD = service_claim.Hold(
 )
 
 
+def word_count(text: str) -> int:
+    """A stand-in for the T5 tokenizer: one token per word, plus the end token."""
+    return len(text.split()) + 1
+
+
+def word_counts(texts: Any, arms_file: pathlib.Path) -> list[int]:
+    """The Counter shape: (texts, arms file) -> counts."""
+    assert arms_file == make_clip.FAST_ARMS_FILE
+    return [word_count(t) for t in texts]
+
+
 class Fake:
     """The HTTP boundary, the clock and the seed."""
 
@@ -90,6 +101,7 @@ class Fake:
             clock=lambda: next(self.ticks),
             seed=lambda: 424242,
             claim=lambda: self.hold,
+            count_tokens=word_counts,
         )
 
 
@@ -160,6 +172,8 @@ def test_a_clip_is_saved_and_logged(tmp_path) -> None:
         "time": "2026-11-28T14:05:06-0500",
         "prompt": "a corgi surfs",
         "prompt_chars": 13,
+        "prompt_tokens": 4,
+        "source_prompt": None,
         "seed": 424242,
         "arm": "fastwan-t2v",
         "arms_version": "fast-v1",
@@ -254,7 +268,7 @@ def test_a_server_with_another_model_is_refused(tmp_path) -> None:
     assert fake.posts == []
 
 
-@pytest.mark.parametrize("prompt", ["", "   ", "x" * (make_clip.MAX_PROMPT_CHARS + 1)])
+@pytest.mark.parametrize("prompt", ["", "   ", "x " * make_clip.MAX_PROMPT_TOKENS])
 def test_an_empty_or_too_long_prompt_is_refused_before_any_request(
     tmp_path, prompt
 ) -> None:
@@ -266,18 +280,18 @@ def test_an_empty_or_too_long_prompt_is_refused_before_any_request(
     assert log_rows(tmp_path)[0]["outcome"] == "refused"
 
 
-def test_the_prompt_cap_is_500_characters() -> None:
-    """About one token per character in the worst case (#1559 review), so
-    500 stays under the encoder's 512 tokens."""
-    assert make_clip.MAX_PROMPT_CHARS == 500
+def test_the_prompt_cap_is_512_tokens_with_the_end_token() -> None:
+    """vllm_omni 0.32.0 encodes max_length=512 with add_special_tokens: 511
+    text tokens plus `</s>` keep every token, 512 plus `</s>` lose one (#1562)."""
+    assert make_clip.MAX_PROMPT_TOKENS == 512
 
 
 def test_a_huge_refused_prompt_is_logged_bounded_with_its_length(tmp_path) -> None:
-    run(tmp_path, Fake(), prompt="y" * 50_000)
+    run(tmp_path, Fake(), prompt="y " * 25_000)
     row = log_rows(tmp_path)[0]
     assert row["outcome"] == "refused"
     assert len(row["prompt"]) == make_clip.PROMPT_LOG_CHARS
-    assert row["prompt_chars"] == 50_000
+    assert row["prompt_chars"] == 49_999
 
 
 @pytest.mark.parametrize(
@@ -303,8 +317,208 @@ def test_an_existing_clip_is_never_replaced(tmp_path) -> None:
 
 
 def test_a_prompt_at_the_limit_is_sent(tmp_path) -> None:
-    result = run(tmp_path, Fake(), prompt="x" * make_clip.MAX_PROMPT_CHARS)
+    # 511 words plus the end token: 512, the limit.
+    prompt = "x " * (make_clip.MAX_PROMPT_TOKENS - 1)
+    result = run(tmp_path, Fake(), prompt=prompt)
     assert result.outcome == make_clip.OK
+    assert log_rows(tmp_path)[0]["prompt_tokens"] == 512
+
+
+def test_one_token_over_the_limit_is_refused(tmp_path) -> None:
+    fake = Fake()
+    result = run(tmp_path, fake, prompt="x " * make_clip.MAX_PROMPT_TOKENS)
+    assert result.outcome == make_clip.REFUSED
+    assert "513 tokens" in (result.error or "")
+    assert fake.gets == [] and fake.posts == []
+
+
+def test_a_long_rewrite_in_characters_is_sent_when_its_tokens_fit(tmp_path) -> None:
+    """The old cap was 500 characters; a 150-word rewrite is about 900."""
+    prompt = " ".join(["cinematic"] * 150)
+    assert len(prompt) > 500
+    assert run(tmp_path, Fake(), prompt=prompt).outcome == make_clip.OK
+
+
+def test_the_source_prompt_is_logged_beside_the_prompt_sent(tmp_path) -> None:
+    run(
+        tmp_path,
+        Fake(),
+        prompt="Golden hour, wide shot. A corgi rides a surfboard.",
+        source_prompt="  a corgi surfs  ",
+    )
+    row = log_rows(tmp_path)[0]
+    assert row["prompt"] == "Golden hour, wide shot. A corgi rides a surfboard."
+    assert row["source_prompt"] == "a corgi surfs"
+
+
+def test_a_lone_surrogate_is_refused_and_logged(tmp_path) -> None:
+    """Python strings can hold a lone surrogate; UTF-8 cannot. Refuse it, and
+    still write the log line (escaped), instead of crashing."""
+    fake = Fake()
+    result = run(tmp_path, fake, prompt="a corgi \ud800 surfs")
+    assert result.outcome == make_clip.REFUSED
+    assert "not valid UTF-8" in (result.error or "")
+    assert fake.gets == [] and fake.posts == []
+    row = log_rows(tmp_path)[0]
+    assert row["prompt"] == "a corgi \\ud800 surfs"
+
+
+def test_a_lone_surrogate_in_the_source_prompt_is_refused(tmp_path) -> None:
+    fake = Fake()
+    result = run(tmp_path, fake, source_prompt="a corgi \udfff")
+    assert result.outcome == make_clip.REFUSED
+    assert fake.posts == []
+    assert log_rows(tmp_path)[0]["source_prompt"] == "a corgi \\udfff"
+
+
+def test_the_count_uses_the_arms_file_given(tmp_path) -> None:
+    seen: list[pathlib.Path] = []
+
+    def count(texts: Any, arms_file: pathlib.Path) -> list[int]:
+        seen.append(arms_file)
+        return [3 for _ in texts]
+
+    fake = Fake()
+    deps = fake.deps()
+    deps.count_tokens = count
+    other = tmp_path / "arms.json"
+    other.write_text(make_clip.FAST_ARMS_FILE.read_text())
+    make_clip.make_clip(
+        "a corgi",
+        server="http://127.0.0.1:8040",
+        out_dir=tmp_path / "out",
+        arms_file=other,
+        deps=deps,
+    )
+    assert seen == [other]
+
+
+# --- the counter in the server's venv ----------------------------------------
+
+
+def fake_server(tmp_path: pathlib.Path, python_body: str | None) -> pathlib.Path:
+    """An arms file whose FastWan block names a venv and a model under
+    tmp_path. `python_body` is a shell script that stands in for the venv's
+    python; None leaves the venv without one."""
+    data = json.loads(make_clip.FAST_ARMS_FILE.read_text())
+    block = data["servers"][data["arms"]["fastwan-t2v"]["server"]]
+    venv = tmp_path / "venv" / "bin"
+    venv.mkdir(parents=True)
+    model = tmp_path / "model"
+    (model / "tokenizer").mkdir(parents=True)
+    block["argv"] = [str(venv / "vllm"), "serve", str(model), *block["argv"][3:]]
+    if python_body is not None:
+        python = venv / "python"
+        python.write_text("#!/bin/sh\n" + python_body)
+        python.chmod(0o755)
+    path = tmp_path / "arms.json"
+    path.write_text(json.dumps(data))
+    return path
+
+
+def test_the_counter_runs_the_venv_python_offline_on_the_model(tmp_path) -> None:
+    # The stand-in echoes its argv and env, then answers two counts.
+    arms = fake_server(
+        tmp_path,
+        'cat > "$0.stdin"; echo "$@" > "$0.argv"; env > "$0.env"; echo "[7, 9]"\n',
+    )
+    got = make_clip.server_token_counts(["a b", "c"], arms)
+    assert got == [7, 9]
+    python = tmp_path / "venv" / "bin" / "python"
+    assert json.loads((tmp_path / "venv" / "bin" / "python.stdin").read_text()) == [
+        "a b",
+        "c",
+    ]
+    argv = (tmp_path / "venv" / "bin" / "python.argv").read_text().split()
+    assert argv == ["-I", str(make_clip.COUNTER_SCRIPT), str(tmp_path / "model")]
+    env = (tmp_path / "venv" / "bin" / "python.env").read_text().splitlines()
+    assert "HF_HUB_OFFLINE=1" in env and "TRANSFORMERS_OFFLINE=1" in env
+    assert python.is_file()
+
+
+@pytest.mark.parametrize(
+    ("body", "match"),
+    [
+        (None, "no python at"),
+        ("echo boom >&2; exit 3\n", "exited 3: boom"),
+        ("echo not-json\n", "printed no JSON"),
+        ('echo "[1]"\n', "printed"),  # one count for two texts
+        ("sleep 5\n", "took over"),
+    ],
+)
+def test_a_counter_that_cannot_count_is_refused(tmp_path, body, match) -> None:
+    """Fail closed: without a count, no cap can be proved."""
+    arms = fake_server(tmp_path, body)
+    with pytest.raises(make_clip.Refused, match=match):
+        make_clip.server_token_counts(["a", "b"], arms, timeout=1.0)
+
+
+def test_a_missing_model_dir_is_refused(tmp_path) -> None:
+    arms = fake_server(tmp_path, 'echo "[1]"\n')
+    (tmp_path / "model" / "tokenizer").rmdir()
+    with pytest.raises(make_clip.Refused, match="no tokenizer directory"):
+        make_clip.server_token_counts(["a"], arms)
+
+
+def test_no_counter_refuses_the_clip_before_any_request(tmp_path) -> None:
+    fake = Fake()
+    deps = fake.deps()
+    deps.count_tokens = make_clip.server_token_counts
+    arms = fake_server(tmp_path, None)
+    result = make_clip.make_clip(
+        "a corgi",
+        server="http://127.0.0.1:8040",
+        out_dir=tmp_path / "out",
+        arms_file=arms,
+        deps=deps,
+    )
+    assert result.outcome == make_clip.REFUSED
+    assert "no python at" in (result.error or "")
+    assert fake.gets == [] and fake.posts == []
+
+
+def test_the_model_dir_and_venv_are_the_served_blocks() -> None:
+    """`vllm serve DIR`, and the python beside the block's `vllm`."""
+    got = make_clip.model_dir()
+    assert got.name == "FastWan2.2-TI2V-5B-FullAttn-Diffusers"
+    assert got.parent == pathlib.Path.home() / "models"
+    venv = make_clip.venv_python()
+    assert venv == pathlib.Path.home() / "venvs" / "vllm-omni-0.32.0" / "bin" / "python"
+
+
+REAL_COUNTER = (
+    make_clip.venv_python().is_file() and (make_clip.model_dir() / "tokenizer").is_dir()
+)
+
+
+@pytest.mark.skipif(
+    not REAL_COUNTER,
+    reason="needs the vLLM-Omni 0.32.0 venv and the FastWan model; only the "
+    "head that serves FastWan has them (CI does not)",
+)
+def test_the_real_counter_matches_the_pipeline_at_the_511_512_boundary() -> None:
+    """The server's own tokenizer code. Known values (#1562): the corgi prompt
+    is 14 tokens with `</s>`; 'cat' is one token, so n words count n + 1."""
+    pipeline = (
+        make_clip.venv_python().parent.parent
+        / "lib"
+        / "python3.12"
+        / "site-packages"
+        / "vllm_omni"
+        / "diffusion"
+        / "models"
+        / "wan2_2"
+        / "pipeline_wan2_2.py"
+    )
+    # t5_count.prompt_clean is a copy of the pipeline's; check it still is.
+    assert 'return " ".join(text.strip().split())' in pipeline.read_text()
+    texts = [
+        "a corgi in sunglasses surfs a wave at sunset",
+        "  a corgi\n in sunglasses\tsurfs a wave at sunset  ",
+        " ".join(["cat"] * 511),
+        " ".join(["cat"] * 512),
+    ]
+    assert make_clip.server_token_counts(texts) == [14, 14, 512, 513]
 
 
 def test_an_output_inside_a_git_work_tree_is_refused(tmp_path) -> None:
@@ -334,6 +548,36 @@ def test_the_cli_passes_its_flags(monkeypatch, tmp_path) -> None:
     assert got["seed"] == 3
     assert got["out_dir"] == tmp_path
     assert got["timeout"] == 60.0
+    assert got["source_prompt"] is None
+
+
+def test_the_cli_reads_a_prompt_file_and_a_source_prompt(monkeypatch, tmp_path) -> None:
+    got: dict[str, Any] = {}
+
+    def fake_make_clip(prompt: str, **kw: Any) -> make_clip.Result:
+        got.update(kw, prompt=prompt)
+        return make_clip.Result(make_clip.OK, 3, None, 1.0, None)
+
+    monkeypatch.setattr(make_clip, "make_clip", fake_make_clip)
+    text = 'Golden hour. A corgi rides a board\non a wave, with "quotes".'
+    (tmp_path / "p.txt").write_text(text)
+    rc = make_clip.main(
+        ["--prompt-file", str(tmp_path / "p.txt"), "--source-prompt", "a corgi"]
+    )
+    assert rc == 0
+    assert got["prompt"] == text
+    assert got["source_prompt"] == "a corgi"
+
+
+@pytest.mark.parametrize("argv", [[], ["a corgi", "--prompt-file", "p.txt"]])
+def test_the_cli_wants_exactly_one_prompt(argv) -> None:
+    with pytest.raises(SystemExit) as exc:
+        make_clip.main(argv)
+    assert exc.value.code == 2
+
+
+def test_an_unreadable_prompt_file_is_refused(tmp_path) -> None:
+    assert make_clip.main(["--prompt-file", str(tmp_path / "missing.txt")]) == 2
 
 
 # --- the unit file -----------------------------------------------------------

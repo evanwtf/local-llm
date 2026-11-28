@@ -38,7 +38,11 @@ every frame `frames.py` makes from it.
 | `generate.py` | Makes one clip: one `POST /v1/videos/sync` to a vLLM-Omni server, with the prompt from `prompts/v1.json` and every other field from [`benchmarks/videogen/arms-v1.json`](../../benchmarks/videogen/arms-v1.json). An I2V arm attaches `frames/<clip>/first.png`, and the script refuses a frame whose sha256 differs from `refs-v1.json`. It refuses a server that serves another model, and a GPU that does not fall to idle within 120 s. It writes `clip.mp4` and `run.json`: the request, the server block, the seed, start and end, wall seconds, outlet energy (Wh), mean and peak GPU power, peak memory, what ffprobe found, the node role and the output sha256. A failure, a clip unlike the arm included, writes `run.json` with the error, leaves no `clip.mp4`, and exits 1. |
 | `batch.py` | Runs `generate.py` for every clip and seed of one arm, in a fixed order. It skips a run whose `run.json` is good, stops at the first failure, and then runs `frames.py` on each clip. |
 | `serve.py` | Logs, or with `--start` launches, the exact vLLM-Omni server command for one model, from the `servers` block of `arms-v1.json`. It refuses a `--boundary-ratio` flag. `--exec` makes the process become the server, for a systemd service (#1559). |
-| `make_clip.py` | Makes one clip from your own prompt on the always-loaded FastWan server (#1559). The request is the `fastwan-t2v` arm, with a random seed unless `--seed` gives one. It writes the clip and one line in `clips.jsonl` per call. |
+| `make_clip.py` | Makes one clip from your own prompt on the always-loaded FastWan server (#1559). The request is the `fastwan-t2v` arm, with a random seed unless `--seed` gives one. It refuses a prompt over 512 tokens, counted with the server's own tokenizer code. It writes the clip and one line in `clips.jsonl` per call. |
+| `extend_prompt.py` | Rewrites a short prompt into Wan2.2's long form with a local LLM on an OpenAI-compatible endpoint, with Wan2.2's own text-to-video system prompt (#1562). It turns thinking off and logs one line per rewrite. |
+| `rewrite_ab.py` | The prompt-rewrite A/B (#1562): stores one rewrite per meme prompt and seed, makes a raw clip and a rewrite clip per prompt and seed through `make_clip.py` in the layout `judge.py` reads, and reports the paired result of each blind pass. |
+| `t5_count.py` | Counts prompt tokens with the server's own tokenizer code. `make_clip.py` runs it with the vLLM-Omni venv's python. |
+| `paired_stats.py` | The exact two-sided sign test and Wilcoxon signed-rank test, with the standard library only (#1562). |
 | `outlet.py` | Reads a node's smart plug from InfluxDB over a window, in chunks under Grafana's point cap, and integrates it to Wh. It says whether the readings cover the window. |
 | `gallery.py` | Builds a static web gallery of every clip in `~/bench-logs/videogen/gallery/` (#1413). It groups the clips by prompt: the reference clip first, then each arm and seed. It links the videos with symlinks and does not copy them. `batch.py` runs it after each clip. |
 | `metrics.py` | Writes the clips' throughput, time, energy and memory from each `run.json` to `videogen.prom` in node_exporter's textfile directory, for Prometheus (#1406). `batch.py` runs it after each clip. |
@@ -299,14 +303,22 @@ tail -n 1 "$CLIPS/clips.jsonl"
 
 - The size, frames, fps and steps come from the locked arm. Only the
   prompt and the seed change.
-- A prompt has at most 500 characters. The text encoder reads 512 tokens
-  and drops the rest without a word. Characters are not tokens, so the cap
-  is approximate: in the worst case (Chinese, digits, emoji) one character
-  is about one token, and 500 stays under 512.
+- A prompt has at most 512 tokens, the end token included (511 tokens of
+  text). The text encoder reads 512 and drops the rest without a word. The
+  count uses the server's own tokenizer code: `t5_count.py` runs with the
+  vLLM-Omni venv's python (beside the block's `vllm`), offline, loads the
+  model's tokenizer as the pipeline does, and cleans the text as the
+  pipeline does (whitespace collapsed, `</s>` added). Without that venv or
+  the model directory, or if the counter fails or takes over 60 s, the
+  script refuses: it cannot prove the prompt fits. A rewrite of 80-150
+  English words is far over 500 characters but well under 512 tokens.
+- A prompt that is not valid UTF-8 (a lone surrogate) is refused.
+- `--prompt-file FILE` reads a long prompt from a file. `--source-prompt`
+  logs the short prompt that a rewrite came from.
 - The script refuses to send unless the unit's claim holds the machine.
   Port 8040 is also H3's, and a clip must never go to a benchmark server.
-- Each call writes one line to `clips.jsonl`: the time, the prompt, the
-  seed, the arm, the model and its revision, the server and its vLLM
+- Each call writes one line to `clips.jsonl`: the time, the prompt sent and
+  its token count, the source prompt (or null), the seed, the arm, the model and its revision, the server and its vLLM
   version, the generate seconds, the server's own seconds, the bytes, the
   file, the outcome and the error. The clip is `<time>-s<seed>.mp4` in the
   same directory; the time has milliseconds, and an existing clip is never
@@ -332,6 +344,112 @@ systemctl --user start "$UNIT"
 `disable` keeps the unit stopped after a reboot. If a reboot leaves the
 claim behind, the next start of the unit releases it. Only the unit's own
 identity can release it.
+
+## Prompt rewrite (#1562)
+
+Does an LLM rewrite of a short prompt raise FastWan's adherence? The A/B is
+`benchmarks/videogen/rewrite-ab-v1.json`: the six short prompts of
+`prompts/meme-v1.json`, seeds 1, 2 and 3, and two arms. `raw` sends the short
+prompt. `rewrite` sends a stored LLM rewrite of it. Each prompt and seed has
+its own rewrite, made with that seed, so the rewrite is sampled per pair:
+18 rewrites and 36 clips. The judge scores every clip against the short
+prompt's checklist.
+
+`extend_prompt.py` makes the rewrite. It sends the short prompt to an
+OpenAI-compatible chat endpoint with Wan2.2's English text-to-video system
+prompt, which upstream also gives TI2V-5B. The text, its source and its
+license are in `benchmarks/videogen/wan22-t2v-en-system-prompt.json`, from
+Wan2.2 at `1ea34ff4`; the Apache-2.0 text is beside it in
+`LICENSE-wan22-apache-2.0.txt`. The request follows upstream's local
+extender: the system and user messages, at most 512 new tokens, no
+temperature, and the pair's seed. Sampling therefore comes from the
+server's defaults (for vLLM, the model's `generation_config.json`). It asks
+the template to turn thinking off (`enable_thinking: false`) and removes a
+`<think>` block that still comes back. Only finish reason `stop` with text
+is a rewrite.
+
+**The decision rule, set before the run.**
+
+- **Primary:** the paired per-clip adherence fraction (items passed /
+  items in the checklist), rewrite against raw, for the same prompt and
+  seed. Two-sided exact sign test over the 18 pairs, ties dropped. The
+  rewrite helps if p < 0.05 and it wins more pairs than it loses.
+- **Secondary:** the same, on the action items only (`action_items` in
+  `meme-v1.json`: the items about each prompt's verb). The report also
+  gives the Wilcoxon signed-rank test, as a check, not as the rule.
+- **Two independent blind passes:** a new blind directory with new ids for
+  each, scored by a new judge. The report gives each pass's result and the
+  agreement between them.
+- **Scope:** the result covers these rewrites, made by this LLM with this
+  system prompt, on FastWan. It says nothing about another LLM or another
+  rewrite of the same prompts.
+
+**Steps.**
+
+1. Start the rewrite LLM yourself, on an OpenAI-compatible endpoint.
+2. Rewrite the set once. `rewrite` first checks that the token counter
+   works, then makes the 18 rewrites. It stores them in `$AB/rewrites.json`,
+   with the engine's `/version`, its served models and the request's
+   sampling fields, or stores nothing if one rewrite fails or is over the
+   token cap. It refuses to replace that file.
+3. Make the clips on the always-loaded FastWan server (the unit must hold
+   the machine). `clips` takes `$AB/clips.lock` (a second `clips` refuses),
+   checks that the stored rewrites match the prompts, counts every prompt's
+   tokens before the first clip, and goes in a fixed order: each prompt,
+   each seed, raw then rewrite. 36 clips take about 65 minutes. A second
+   `clips` skips the good runs. It refuses a run made from another prompt,
+   seed, A/B or `rewrites.json`: move `out/`, `frames-out/` and `clips/`
+   away to start again.
+4. Blind and judge twice. Put each blind directory outside `$AB`, so a
+   listing of `$AB/out/` beside it cannot show the arms. Ingest each pass
+   into its own scores directory.
+5. `report` gives the paired result per pass and their agreement.
+
+```sh
+export REPO=~/git/local-llm
+export AB=~/bench-logs/videogen/1562
+export LLM=http://127.0.0.1:PORT        # the rewrite LLM you started
+export LLM_MODEL=SERVED_MODEL_NAME
+export BLIND1=~/bench-logs/videogen/blind-1562-1
+export BLIND2=~/bench-logs/videogen/blind-1562-2
+
+cd "$REPO"
+# One rewrite by hand, to check the server and the model.
+uv run python scripts/videogen/extend_prompt.py --server "$LLM" --model "$LLM_MODEL" \
+    --log "$AB/try.jsonl" "a corgi in sunglasses surfs a wave at sunset"
+
+# 2. Rewrite the set once.
+uv run python scripts/videogen/rewrite_ab.py --root "$AB" rewrite \
+    --server "$LLM" --model "$LLM_MODEL"
+
+# 3. The clips and their frames.
+uv run python scripts/videogen/rewrite_ab.py --root "$AB" clips
+uv run python scripts/videogen/rewrite_ab.py --root "$AB" times
+
+# 4. Two blind passes. Give each $BLIND1/<prompt>/PROMPT.md to a new subagent,
+#    then the same for $BLIND2 with other subagents; save each reply.
+uv run python scripts/videogen/judge.py blind --arms raw rewrite --root "$AB" --out "$BLIND1"
+uv run python scripts/videogen/judge.py blind --arms raw rewrite --root "$AB" --out "$BLIND2"
+mkdir -p "$BLIND1-answers" "$BLIND2-answers"
+uv run python scripts/videogen/judge.py ingest --root "$AB" --blind "$BLIND1" \
+    --scores-root "$AB/scores-1" \
+    --answers "$BLIND1-answers/corgi-surf.json" --judge "blind judge meme-v1 pass 1"
+uv run python scripts/videogen/judge.py ingest --root "$AB" --blind "$BLIND2" \
+    --scores-root "$AB/scores-2" \
+    --answers "$BLIND2-answers/corgi-surf.json" --judge "blind judge meme-v1 pass 2"
+
+# 5. The result.
+uv run python scripts/videogen/rewrite_ab.py --root "$AB" report \
+    --scores "$AB/scores-1" "$AB/scores-2"
+```
+
+The key of each blind pass goes to `$AB/judge/keys/`, outside the blind
+directory. `report` refuses a pass with a missing score, or a score for
+another clip than the run on disk. `times` logs each prompt's mean rewrite
+seconds, words and T5 tokens, and the median (max) clip seconds per arm.
+
+`--no-thinking-switch` leaves `chat_template_kwargs` out, for a server that
+refuses the field. Then check the rewrites for leftover reasoning.
 
 ## Images and image edits (#1424)
 

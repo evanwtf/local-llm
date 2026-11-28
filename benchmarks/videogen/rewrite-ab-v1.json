@@ -1,0 +1,32 @@
+{
+  "version": "rewrite-ab-v1",
+  "status": "locked",
+  "issues": [1559, 1562],
+  "media": "video",
+  "prompts": "prompts/meme-v1.json",
+  "note": "The prompt-rewrite A/B (#1562). Both arms make clips on the always-loaded FastWan server through make_clip.py: the fastwan-t2v arm of fast-arms-v1.json, so the size, frames, fps and steps are that arm's. 'raw' sends the short prompt from meme-v1.json. 'rewrite' sends the stored LLM rewrite of it (extend_prompt.py, Wan2.2's own system prompt). Same prompts, same seeds. judge.py scores every clip against the short prompt's checklist. scripts/videogen/rewrite_ab.py runs it. A change here is a new version file.",
+  "base": {"arms_file": "fast-arms-v1.json", "arm": "fastwan-t2v"},
+  "clips": [
+    "corgi-surf",
+    "cat-laptop",
+    "raccoon-dj",
+    "hamster-chef",
+    "retriever-cape",
+    "penguin-sled"
+  ],
+  "seeds": [1, 2, 3],
+  "arms": {
+    "raw": {
+      "mode": "t2v",
+      "prompt": "raw",
+      "model": "FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers",
+      "revision": "3e187042"
+    },
+    "rewrite": {
+      "mode": "t2v",
+      "prompt": "rewrite",
+      "model": "FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers",
+      "revision": "3e187042"
+    }
+  }
+}

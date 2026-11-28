@@ -1,0 +1,137 @@
+{
+  "version": "meme-v1",
+  "frozen": "2026-11-28",
+  "note": "Short meme prompts for the prompt-rewrite A/B (#1562). Each prompt has a clear action, a costume or prop, and a setting. The judge scores every clip, raw or rewritten, against the checklist of the short prompt here. The first three are the #1559 test prompts: corgi-surf and cat-laptop missed their action, raccoon-dj passed. A change to a prompt or a checklist is a new version file. Each entry's 'name' is the run directory's prompt name. 'action_items' lists the checklist numbers (1-based) about the prompt's action, the verb; rewrite_ab.py report scores them on their own as well.",
+  "template": "subject in a costume or with a prop; action; setting",
+  "defects": [
+    "extra, missing or merged legs, paws or tails",
+    "body morph (a body changes shape in a way no animal can)",
+    "the animal's identity changes between frames (coat, size, outfit)",
+    "fur, cloth or texture flicker",
+    "feet slide or float",
+    "objects that appear or vanish"
+  ],
+  "clips": [
+    {
+      "id": "corgi-surf-v1",
+      "name": "corgi-surf",
+      "prompt": "a corgi in sunglasses surfs a wave at sunset",
+      "checklist": [
+        "There is a corgi: short legs, large upright ears, a tan and white coat.",
+        "The corgi wears sunglasses.",
+        "There is a surfboard.",
+        "The corgi stands on the surfboard.",
+        "The surfboard moves across the water with the corgi on it.",
+        "A wave rolls or breaks near the surfboard.",
+        "The sun is low, or the sky or light is orange, pink or gold."
+      ],
+      "action_items": [
+        4,
+        5
+      ]
+    },
+    {
+      "id": "cat-laptop-v1",
+      "name": "cat-laptop",
+      "prompt": "a cat in a business suit slams a laptop shut and storms out of a meeting room",
+      "checklist": [
+        "There is a cat.",
+        "The cat wears a suit jacket.",
+        "The cat wears a shirt collar or a tie.",
+        "There is a laptop.",
+        "The laptop is open at the start.",
+        "The cat closes the laptop with a fast, hard push.",
+        "The laptop is shut after the cat pushes it.",
+        "After the laptop is shut, the cat moves away from the table.",
+        "The cat leaves the frame or goes out through a door by the end.",
+        "The room is a meeting room: a table with chairs around it."
+      ],
+      "action_items": [
+        6,
+        7,
+        8,
+        9
+      ]
+    },
+    {
+      "id": "raccoon-dj-v1",
+      "name": "raccoon-dj",
+      "prompt": "a raccoon DJ scratches vinyl at a neon nightclub while the crowd cheers",
+      "checklist": [
+        "There is a raccoon.",
+        "The raccoon stands behind DJ equipment: turntables or a mixer.",
+        "A vinyl record is on a turntable.",
+        "The raccoon's paw is on the record.",
+        "The raccoon moves the record back and forth.",
+        "Bright neon lights in strong colors light the scene.",
+        "The room is dark, like a nightclub.",
+        "A crowd stands in front of the DJ.",
+        "People in the crowd raise their arms, jump or cheer."
+      ],
+      "action_items": [
+        4,
+        5,
+        9
+      ]
+    },
+    {
+      "id": "hamster-chef-v1",
+      "name": "hamster-chef",
+      "prompt": "a hamster in a tiny chef's hat flips a pancake in a frying pan in a sunny kitchen",
+      "checklist": [
+        "There is a hamster.",
+        "The hamster wears a white chef's hat.",
+        "There is a frying pan.",
+        "There is a pancake in the frying pan.",
+        "The pancake goes up out of the pan into the air.",
+        "The pancake comes down into the pan again.",
+        "The room is a kitchen: a stove, counters or cabinets.",
+        "Sunlight comes into the kitchen, from a window or as bright warm light."
+      ],
+      "action_items": [
+        5,
+        6
+      ]
+    },
+    {
+      "id": "retriever-cape-v1",
+      "name": "retriever-cape",
+      "prompt": "a golden retriever in a superhero cape leaps over a park bench and catches a frisbee in its mouth",
+      "checklist": [
+        "There is a golden retriever: a long golden coat.",
+        "The dog wears a cape on its back.",
+        "There is a park bench.",
+        "The dog jumps, with all four paws off the ground.",
+        "The dog goes over the bench in its jump.",
+        "There is a frisbee in the air.",
+        "The dog has the frisbee in its mouth by the end.",
+        "The place is a park: grass and trees."
+      ],
+      "action_items": [
+        4,
+        5,
+        7
+      ]
+    },
+    {
+      "id": "penguin-sled-v1",
+      "name": "penguin-sled",
+      "prompt": "a penguin in a knitted scarf rides a sled down a snowy hill and waves a flipper at the camera",
+      "checklist": [
+        "There is a penguin.",
+        "The penguin wears a knitted scarf.",
+        "There is a sled.",
+        "The penguin sits or lies on the sled.",
+        "The sled moves down a slope with the penguin on it.",
+        "The ground is covered with snow.",
+        "The penguin lifts a flipper and waves it.",
+        "The penguin faces the camera when it waves."
+      ],
+      "action_items": [
+        5,
+        7,
+        8
+      ]
+    }
+  ]
+}

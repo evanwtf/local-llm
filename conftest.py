@@ -202,6 +202,12 @@ EXPECTED_SKIPS = (
     # restricts unprivileged user namespaces
     # (kernel.apparmor_restrict_unprivileged_userns=1). The DGX head runs them.
     r"needs a bwrap that can make namespaces",
+    # #1562: the real T5 token count runs the vLLM-Omni venv's tokenizer on the
+    # FastWan model; only the DGX head that serves FastWan has both.
+    (
+        r"needs the vLLM-Omni 0\.32\.0 venv and the FastWan model; only the head "
+        r"that serves FastWan has them \(CI does not\)"
+    ),
 )
 
 

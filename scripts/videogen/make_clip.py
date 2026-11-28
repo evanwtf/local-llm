@@ -2,6 +2,7 @@
 
     make_clip.py "a corgi surfs a wave at sunset"
     make_clip.py "a corgi surfs a wave at sunset" --seed 7
+    make_clip.py --prompt-file rewrite.txt --source-prompt "a corgi surfs a wave"
     make_clip.py "..." --server http://127.0.0.1:8040 --out-dir ~/bench-logs/videogen/clips
 
 One `POST /v1/videos/sync` to the server that
@@ -9,7 +10,16 @@ One `POST /v1/videos/sync` to the server that
 from `generate.build_fields` and the `fastwan-t2v` arm of
 `benchmarks/videogen/fast-arms-v1.json`: size, frames, fps, steps and
 guidance are read from the locked file, never copied here. The prompt is
-yours, and the seed is random unless `--seed` gives one.
+yours, and the seed is random unless `--seed` gives one. `--prompt-file`
+reads a long prompt (a rewrite, #1562) from a file.
+
+The prompt may have at most 512 tokens, the end token included. The text
+encoder drops the rest with no warning. The count uses the server's own
+tokenizer code: `t5_count.py` runs in the vLLM-Omni venv that serves the
+model, loads the model's tokenizer as the pipeline does, and cleans the text
+as the pipeline does. Without that venv or the model directory, the script
+refuses: it cannot prove the prompt fits. Text that is not valid UTF-8 (a
+lone surrogate) is refused too.
 
 It refuses to send unless the machine claim is held by that unit
 (`service_claim`): port 8040 is also H3's, and a clip must never go to a
@@ -17,17 +27,18 @@ benchmark server.
 
 The clip goes to `<out-dir>/<time with ms>-s<seed>.mp4` (never over an
 existing file), and one JSON line per call goes to `<out-dir>/clips.jsonl`:
-the time with its offset, the prompt (at most 2000 characters, with its full
-length), the seed, the arm, the model and its locked revision, the server and
-its vLLM version, the generate seconds, the server's own seconds
-(`x-inference-time-s`), the bytes, the outcome and the error. A failed call also
-writes its line, with no clip. The directory is outside every git work tree
+the time with its offset, the prompt sent (at most 4000 characters, with its
+full length and its token count), the source prompt (`--source-prompt`: the
+short prompt a rewrite came from, else null), the seed, the arm, the model
+and its locked revision, the server and its vLLM version, the generate
+seconds, the server's own seconds (`x-inference-time-s`), the bytes, the
+outcome and the error. A failed call also writes its line, with no clip. The directory is outside every git work tree
 (the script refuses one inside): the repository is public.
 
 Exit codes: 0 a clip, 1 the request failed (server down, timeout, HTTP
 error, not a clip), 2 refused before any request (empty or too long prompt,
-an output inside a git work tree, no FastWan unit claim, a server that
-serves another model).
+no tokenizer, an output inside a git work tree, no FastWan unit claim, a
+server that serves another model).
 """
 
 from __future__ import annotations
@@ -41,10 +52,11 @@ import logging
 import os
 import pathlib
 import random
+import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -75,19 +87,22 @@ LOG_NAME = "clips.jsonl"
 #: (#1412). The server keeps working after the client gives up, so a request
 #: sent after a timeout waits behind the one that timed out.
 TIMEOUT_S = 300.0
-#: The longest prompt, in characters (code points). The Wan 2.2 text encoder
-#: (UMT5) reads at most 512 tokens, one of them the end token, and silently
-#: drops the rest (vllm_omni 0.32.0 pipeline_wan2_2.py,
-#: `_get_t5_prompt_embeds`: `max_length=512, truncation=True`). The cap is
-#: approximate, because characters are not tokens. Counted with the model's
-#: own tokenizer (#1559 review), 1000 characters came to 271 tokens in
-#: English, 467 in Japanese, 971 in Chinese and 1002 in digits or emoji: the
-#: worst case is about one token per character. 500 keeps that worst case
-#: under 511. No tokenizer is loaded here, to keep the dependency out.
-MAX_PROMPT_CHARS = 500
+#: The longest prompt, in tokens, the end token `</s>` included. The Wan 2.2
+#: text encoder (UMT5) reads at most 512 and silently drops the rest:
+#: vllm_omni 0.32.0 pipeline_wan2_2.py, `encode_prompt`, tokenizes
+#: `_prompt_clean(prompt)` with `max_length=512, truncation=True,
+#: add_special_tokens=True`. Measured with that code (#1562): 511 tokens of
+#: text plus `</s>` (512) kept every token, and 512 plus `</s>` (513) lost
+#: one. So 512 counted this way is the limit, 511 tokens of text. An earlier
+#: cap of 500 characters (#1559) refused a rewrite of 80-150 English words.
+MAX_PROMPT_TOKENS = 512
+#: The counter that runs in the server's venv (see its docstring).
+COUNTER_SCRIPT = pathlib.Path(__file__).resolve().parent / "t5_count.py"
+#: Seconds for the counter: python start, transformers import, tokenizer load.
+COUNT_TIMEOUT_S = 60.0
 #: A refused prompt can be any length; the log keeps this much of it, and
 #: its full length in `prompt_chars`.
-PROMPT_LOG_CHARS = 2000
+PROMPT_LOG_CHARS = 4000
 #: Seeds are drawn from [0, 2**31): a signed 32-bit int, which every
 #: generator in the stack accepts.
 SEED_LIMIT = 2**31
@@ -101,6 +116,111 @@ OK, SERVER_DOWN, TIMEOUT, FAILED, REFUSED = (
 )
 
 
+#: (texts, arms file) -> each text's token count, the end token included.
+Counter = Callable[[Sequence[str], pathlib.Path], list[int]]
+
+
+def server_block(arms_file: pathlib.Path = FAST_ARMS_FILE) -> dict[str, Any]:
+    arms = generate.load_json(arms_file)
+    return dict(arms["servers"][arms["arms"][ARM]["server"]])
+
+
+def model_dir(arms_file: pathlib.Path = FAST_ARMS_FILE) -> pathlib.Path:
+    """The model directory the FastWan server block serves (`vllm serve DIR`)."""
+    argv = [str(a) for a in server_block(arms_file)["argv"]]
+    return pathlib.Path(argv[argv.index("serve") + 1]).expanduser()
+
+
+def venv_python(arms_file: pathlib.Path = FAST_ARMS_FILE) -> pathlib.Path:
+    """The python beside the block's `vllm` (argv[0]): the server's venv."""
+    vllm = pathlib.Path(str(server_block(arms_file)["argv"][0])).expanduser()
+    return vllm.parent / "python"
+
+
+def counter_env() -> dict[str, str]:
+    """An explicit environment for the counter: offline, and nothing else
+    inherited (#288)."""
+    return {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(pathlib.Path.home()),
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "TOKENIZERS_PARALLELISM": "false",
+        "LANG": "C.UTF-8",
+    }
+
+
+def server_token_counts(
+    texts: Sequence[str],
+    arms_file: pathlib.Path = FAST_ARMS_FILE,
+    timeout: float = COUNT_TIMEOUT_S,
+) -> list[int]:
+    """Each text's token count, from the server's own tokenizer code.
+
+    Raise Refused when it cannot be counted: no venv, no model directory, a
+    counter that fails, times out or prints something else. Without a count
+    no cap can be proved.
+    """
+    python = venv_python(arms_file)
+    model = model_dir(arms_file)
+    if not python.is_file():
+        raise Refused(
+            f"no python at {python} (the vLLM-Omni venv of the server block), "
+            "so the prompt's tokens cannot be counted. Run on the machine that "
+            "serves the model"
+        )
+    if not (model / "tokenizer").is_dir():
+        raise Refused(
+            f"no tokenizer directory in {model}, so the prompt's tokens cannot "
+            "be counted. Run on the machine that holds the model"
+        )
+    for text in texts:
+        utf8_or_refuse(text, "a prompt")
+    try:
+        done = subprocess.run(
+            [str(python), "-I", str(COUNTER_SCRIPT), str(model)],
+            input=json.dumps(list(texts)),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env=counter_env(),
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as err:
+        raise Refused(f"the token counter took over {timeout:g} s") from err
+    except OSError as err:
+        raise Refused(f"the token counter did not start: {err}") from err
+    if done.returncode != 0:
+        raise Refused(
+            f"the token counter exited {done.returncode}: {done.stderr.strip()[-1000:]}"
+        )
+    try:
+        counts = json.loads(done.stdout)
+    except ValueError as err:
+        raise Refused(f"the token counter printed no JSON: {err}") from err
+    if (
+        not isinstance(counts, list)
+        or len(counts) != len(texts)
+        or not all(isinstance(n, int) and not isinstance(n, bool) for n in counts)
+    ):
+        raise Refused(f"the token counter printed {done.stdout[:200]!r}")
+    return counts
+
+
+def utf8_or_refuse(text: str, what: str) -> None:
+    """Raise Refused when `text` cannot be UTF-8 (a lone surrogate)."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as err:
+        raise Refused(f"{what} is not valid UTF-8 text: {err}") from err
+
+
+def loggable(text: str) -> str:
+    """`text` with any lone surrogate escaped, so a log line can hold it."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 @dataclasses.dataclass
 class Deps:
     """Everything that reaches outside the process. Tests replace them."""
@@ -111,6 +231,7 @@ class Deps:
     clock: Callable[[], float] = time.monotonic
     seed: Callable[[], int] = lambda: random.SystemRandom().randrange(SEED_LIMIT)
     claim: Callable[[], service_claim.Hold | None] = service_claim.held
+    count_tokens: Counter = server_token_counts
 
 
 @dataclasses.dataclass(frozen=True)
@@ -142,18 +263,22 @@ class Result:
         return generate.REFUSED if self.outcome == REFUSED else generate.FAILED
 
 
-def check_prompt(prompt: str) -> str:
-    """The prompt, stripped. Raise Refused if it is empty or too long."""
+def check_prompt(
+    prompt: str, count: Counter, arms_file: pathlib.Path = FAST_ARMS_FILE
+) -> int:
+    """The prompt's token count. Raise Refused if it is empty, not UTF-8, or
+    too long."""
     text = prompt.strip()
     if not text:
         raise Refused("the prompt is empty")
-    if len(text) > MAX_PROMPT_CHARS:
+    utf8_or_refuse(text, "the prompt")
+    [tokens] = count([text], arms_file)
+    if tokens > MAX_PROMPT_TOKENS:
         raise Refused(
-            f"the prompt is {len(text)} characters; the limit is "
-            f"{MAX_PROMPT_CHARS}, so that the text encoder, which reads at most "
-            "512 tokens, keeps all of it"
+            f"the prompt is {tokens} tokens; the limit is {MAX_PROMPT_TOKENS} "
+            "(the end token included), so that the text encoder keeps all of it"
         )
-    return text
+    return tokens
 
 
 def build_request(
@@ -198,6 +323,7 @@ def make_clip(
     out_dir: pathlib.Path = CLIPS_DIR,
     timeout: float = TIMEOUT_S,
     arms_file: pathlib.Path = FAST_ARMS_FILE,
+    source_prompt: str | None = None,
     deps: Deps | None = None,
 ) -> Result:
     """Make one clip and write its log line. Never raises for a bad request."""
@@ -207,11 +333,16 @@ def make_clip(
     seed = deps.seed() if seed is None else seed
     started = deps.now()
     prompt = prompt.strip()
+    source = source_prompt.strip() if source_prompt is not None else None
     request = build_request(prompt, seed, arms_file)
     row: dict[str, Any] = {
         "time": generate.iso(started),
-        "prompt": prompt[:PROMPT_LOG_CHARS],
+        "prompt": loggable(prompt[:PROMPT_LOG_CHARS]),
         "prompt_chars": len(prompt),
+        "prompt_tokens": None,
+        "source_prompt": (
+            loggable(source[:PROMPT_LOG_CHARS]) if source is not None else None
+        ),
         "seed": seed,
         "arm": ARM,
         "arms_version": request.version,
@@ -253,7 +384,9 @@ def make_clip(
         return Result(REFUSED, seed, None, None, str(err))
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        check_prompt(prompt)
+        if source is not None:
+            utf8_or_refuse(source, "the source prompt")
+        row["prompt_tokens"] = check_prompt(prompt, deps.count_tokens, arms_file)
     except Refused as err:
         return done(REFUSED, str(err))
     hold = deps.claim()
@@ -338,7 +471,20 @@ def make_clip(
 def main(argv: list[str] | None = None) -> int:
     logs.configure(fmt=logs.PLAIN)
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("prompt", help=f"what the clip shows (at most {MAX_PROMPT_CHARS})")
+    p.add_argument(
+        "prompt",
+        nargs="?",
+        help=f"what the clip shows (at most {MAX_PROMPT_TOKENS} tokens)",
+    )
+    p.add_argument(
+        "--prompt-file",
+        type=pathlib.Path,
+        help="read the prompt from this file instead (a long rewrite)",
+    )
+    p.add_argument(
+        "--source-prompt",
+        help="the short prompt a rewrite came from; logged beside the prompt sent",
+    )
     p.add_argument("--seed", type=int, help="default: a random seed, logged")
     p.add_argument("--server", help="default: http://127.0.0.1:<the block's port>")
     p.add_argument(
@@ -351,12 +497,23 @@ def main(argv: list[str] | None = None) -> int:
         help=f"seconds (default {TIMEOUT_S:g})",
     )
     args = p.parse_args(argv)
+    if (args.prompt is None) == (args.prompt_file is None):
+        p.error("give a prompt or --prompt-file, not both and not neither")
+    if args.prompt_file is not None:
+        try:
+            prompt = args.prompt_file.expanduser().read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as err:
+            logger.error("cannot read %s: %s", args.prompt_file, err)
+            return generate.REFUSED
+    else:
+        prompt = args.prompt
     return make_clip(
-        args.prompt,
+        prompt,
         seed=args.seed,
         server=args.server,
         out_dir=args.out_dir,
         timeout=args.timeout,
+        source_prompt=args.source_prompt,
     ).exit_code
 
 
