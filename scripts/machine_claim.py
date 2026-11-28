@@ -23,7 +23,7 @@ identity is unidentified.
 
 Usage:
 
-    uv run python scripts/machine_claim.py acquire --what "decode A/B" [--expected-finish 11:45] [--quiet]
+    uv run python scripts/machine_claim.py acquire --what "decode A/B" [--expected-finish 11:45] [--quiet] [--pid N [--service UNIT]]
     uv run python scripts/machine_claim.py release
     uv run python scripts/machine_claim.py status
 """
@@ -48,6 +48,7 @@ import preflight
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 import agent_identity
+import service_claim
 
 import logs
 
@@ -63,9 +64,27 @@ def _holder(lock: dict[str, object]) -> str:
     return f"{agent}/{model}/effort={effort}"
 
 
-def acquire(what: str, expected_finish: str | None, quiet: bool) -> int:
+def acquire(
+    what: str,
+    expected_finish: str | None,
+    quiet: bool,
+    pid: int | None = None,
+    service: str | None = None,
+) -> int:
     """Claim the machine. Refuses when the identity is unidentified or the
-    machine is taken."""
+    machine is taken.
+
+    `pid` names the process the claim holds the machine for (#1559): a
+    systemd service passes its `$MAINPID`, so machine_state can confirm that
+    process and show it, with its memory, as the occupant. The claim is
+    still a session claim and holds until `release`.
+
+    `service` names the systemd unit that holds the claim. With `pid` and
+    the pid's start time (recorded here), the claim is a service claim: no
+    reader may call it stale or tell anyone to clear it (service_claim.py).
+    A pid that is not positive, or not alive now, is refused: the claim
+    would name a process that cannot be confirmed.
+    """
     if not agent_identity.is_identified():
         logger.error(
             "REFUSING to claim the machine: agent identity is %s -- set %s, %s, %s",
@@ -75,6 +94,17 @@ def acquire(what: str, expected_finish: str | None, quiet: bool) -> int:
             agent_identity.EFFORT_VAR,
         )
         return 2
+    if service is not None and pid is None:
+        logger.error("REFUSING to claim the machine: --service needs --pid")
+        return 2
+    holder_start = None
+    if pid is not None:
+        holder_start = service_claim.start_key(pid)
+        if holder_start is None:
+            logger.error(
+                "REFUSING to claim the machine: pid %s is not a live process", pid
+            )
+            return 2
     agent, model, effort = agent_identity.identity()
     ok, why = preflight.acquire_lock(
         what,
@@ -88,6 +118,9 @@ def acquire(what: str, expected_finish: str | None, quiet: bool) -> int:
         # exits the moment this returns. A session claim is held until release,
         # so the machine reads BUSY in the meantime instead of FREE.
         session_claim=True,
+        holder_pid=pid,
+        holder_start=holder_start,
+        service=service,
     )
     if not ok:
         logger.error("cannot claim the machine: %s", why)
@@ -159,12 +192,27 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="no CPU-heavy work by anyone; the holder is being timed",
     )
+    acquire_parser.add_argument(
+        "--pid",
+        type=int,
+        default=None,
+        help="the process this claim holds the machine for, e.g. a systemd "
+        "service's $MAINPID (#1559); machine_state shows it as the occupant",
+    )
+    acquire_parser.add_argument(
+        "--service",
+        default=None,
+        help="the systemd unit that holds this claim (needs --pid); no reader "
+        "calls a live service claim stale (#1559)",
+    )
     sub.add_parser("release", help="drop our own claim")
     sub.add_parser("status", help="report who holds the machine; non-zero when busy")
     args = parser.parse_args(argv)
     logs.configure(fmt="%(asctime)s %(agent)s %(name)s %(levelname)s %(message)s")
     if args.cmd == "acquire":
-        return acquire(args.what, args.expected_finish, args.quiet)
+        return acquire(
+            args.what, args.expected_finish, args.quiet, args.pid, args.service
+        )
     if args.cmd == "release":
         return release()
     return status()

@@ -24,6 +24,8 @@ import time
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
+import service_claim
+
 import logs
 
 logger = logging.getLogger(__name__)
@@ -332,6 +334,12 @@ def start(
     mem_floor_gib: float | None = None,
     max_jobs: str | None = None,
 ) -> Server:
+    # A systemd service that holds the machine keeps its server loaded for
+    # good (the FastWan video server, #1559). A second server beside it would
+    # share its GPU and memory. Ordinary claims are not judged here.
+    why = service_claim.conflict(service_claim.own_unit())
+    if why is not None:
+        raise RuntimeError(why)
     profile = PROFILES[name]
     unit = f"local-llm-{name}.scope"
     old = read(name, state_dir)

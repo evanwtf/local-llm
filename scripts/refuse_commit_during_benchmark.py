@@ -142,6 +142,13 @@ def lock_state(lock: dict | None, hostname: str) -> tuple[str, str]:
         return FOREIGN, (
             f"the lock belongs to {host!r}, not this machine ({hostname!r})"
         )
+    if lock.get("session_claim"):
+        # A session claim (#275), such as the always-loaded FastWan service
+        # (#1559), records the pid of the CLI that wrote it: gone at once, and
+        # reusable days later. Judged by that pid, an unrelated process could
+        # block every commit. This hook guards a benchmark's run lock, which a
+        # live process holds, so a session claim does not block a commit.
+        return FREE, "a session claim, not a benchmark's run lock"
     holder = lock.get("pid")
     if not isinstance(holder, int):
         return CORRUPT, "the lock records no usable pid"

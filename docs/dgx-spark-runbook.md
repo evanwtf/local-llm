@@ -148,7 +148,8 @@ uv run python scripts/machine_health.py confirm --pid N --log FILE
   "stale lock" findings.
 - **`check`** refuses a launch into a known-bad state: a dirty tree (rows
   would be stamped `harness_dirty`), a held or stale lock, or a port already
-  serving. It names the model on the port, because **reusing that server is
+  serving. A lock held by a systemd unit (it names a `"service"`, #1559) reads
+  as held, never stale: do not clear it; only the operator stops the unit. It names the model on the port, because **reusing that server is
   the fix**. A busy port blocks a *server* and is fine for a *run*; `--for`
   says which. It also refuses a server launch while much memory is held and
   nothing answers on any port (`LOCAL_LLM_MEM_SETTLE_MAX_GIB`, default 24): a

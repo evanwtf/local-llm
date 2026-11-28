@@ -383,6 +383,33 @@ def lock_claim(path: pathlib.Path | None = None) -> Claim:
         # CLAIMED, held since the record was written, so the machine reads
         # BUSY instead of collapsing to STALE when the acquiring CLI exits.
         agent = str(lock.get("agent") or "an unidentified agent")
+        holder_pid = lock.get("holder_pid")
+        if isinstance(holder_pid, int):
+            # #1559: the claim names the process it holds the machine for (a
+            # service's main pid). Confirmed, it is that process: RUNNING, so
+            # the survey attaches its live memory, `unrecorded` does not list
+            # it a second time, and "Currently on GPU" names the claim. Not
+            # confirmed, the claim still holds the machine: CLAIMED.
+            # The recorded start time is the strong check, the record's mtime
+            # the fallback (#1559 review: a reused pid must read CLAIMED).
+            start = lock.get("holder_start")
+            status, detail, by = check_pid(
+                holder_pid,
+                start_key=start if isinstance(start, str) else None,
+                recorded_at=recorded_at(path),
+            )
+            if status == RUNNING:
+                return Claim(
+                    "run-lock",
+                    what,
+                    holder_pid,
+                    RUNNING,
+                    f"{why}; {detail}" if lock.get("service") is None else why,
+                    by,
+                    age,
+                    held_s=age,
+                )
+            why = f"{why}; its process: {detail}"
         return Claim("run-lock", what, None, CLAIMED, why, agent, age, held_s=age)
     holder = lock.get("pid")
     if not isinstance(holder, int):

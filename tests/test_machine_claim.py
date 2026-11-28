@@ -10,8 +10,11 @@ the identity requirement and the intent fields.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sys
+
+import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(
@@ -177,3 +180,29 @@ def test_claim_not_released_by_a_different_agent(tmp_path, monkeypatch):
         "mistake as stealing a stale lock"
     )
     assert lock.exists()
+
+
+def test_acquire_records_the_holder_pid(tmp_path, monkeypatch):
+    """#1559: a service names its main pid, so machine_state can show it."""
+    _set_identity(monkeypatch, "local-llm-videogen-fastwan.service")
+    lock = _lock_path(tmp_path, monkeypatch)
+    pid = str(os.getpid())
+    assert (
+        machine_claim.main(["acquire", "--what", "FastWan (#1559)", "--pid", pid]) == 0
+    )
+    got = json.loads(lock.read_text())
+    assert got["holder_pid"] == os.getpid()
+    assert got["session_claim"] is True
+    assert got["what"] == "FastWan (#1559)"
+
+
+def test_acquire_without_a_pid_records_no_holder(tmp_path, monkeypatch):
+    _set_identity(monkeypatch, "opus-llama")
+    lock = _lock_path(tmp_path, monkeypatch)
+    assert machine_claim.acquire("decode A/B", None, False) == 0
+    assert "holder_pid" not in json.loads(lock.read_text())
+
+
+def test_a_holder_pid_needs_a_session_claim(tmp_path):
+    with pytest.raises(ValueError):
+        preflight.acquire_lock("x", path=tmp_path / "lock.json", holder_pid=1)
