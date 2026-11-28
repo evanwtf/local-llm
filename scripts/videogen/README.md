@@ -248,15 +248,20 @@ grep -E 'lora keys loaded|Missing loading lora key|Skip LoRA' ~/bench-logs/video
 
 **While the unit runs, it holds the machine.** It takes a machine claim
 (`scripts/machine_claim.py`) on the server's pid. No benchmark can start on
-the head, and two-node benchmarks cannot run. `machine_state.py` shows the
-server as the occupant:
+the head, and two-node benchmarks cannot run. `dgx_server.py start` and
+`serve.py --start` refuse to start a second server on the head.
+`machine_state.py` shows the server as the occupant:
 
 ```
 Currently on GPU: FastWan video server, always loaded (#1559) pid N, 39.4 GiB for 2h5m
 ```
 
-The unit does not start when another session holds the machine. It tries
-3 times in 10 minutes, then stops.
+The claim is not an orphan, even though its lock records a pid that has
+exited. Never delete its lock file, and never stop the server. Only the
+operator stops the unit.
+
+The unit does not start unless the machine is free. It tries again after
+30 s, and stops after 3 tries (about 60 s).
 
 Install and start it once, on the head, as the operator's user (linger
 must be on). The model must be at
@@ -294,31 +299,39 @@ tail -n 1 "$CLIPS/clips.jsonl"
 
 - The size, frames, fps and steps come from the locked arm. Only the
   prompt and the seed change.
-- A prompt has at most 1000 characters. The text encoder reads 512
-  tokens and drops the rest without a word, and 1000 characters stay
-  under that.
+- A prompt has at most 500 characters. The text encoder reads 512 tokens
+  and drops the rest without a word. Characters are not tokens, so the cap
+  is approximate: in the worst case (Chinese, digits, emoji) one character
+  is about one token, and 500 stays under 512.
+- The script refuses to send unless the unit's claim holds the machine.
+  Port 8040 is also H3's, and a clip must never go to a benchmark server.
 - Each call writes one line to `clips.jsonl`: the time, the prompt, the
-  seed, the arm, the model and its revision, the server, the generate
-  seconds, the bytes, the file, the outcome and the error. The clip is
-  `<time>-s<seed>.mp4` in the same directory.
+  seed, the arm, the model and its revision, the server and its vLLM
+  version, the generate seconds, the server's own seconds, the bytes, the
+  file, the outcome and the error. The clip is `<time>-s<seed>.mp4` in the
+  same directory; the time has milliseconds, and an existing clip is never
+  replaced.
 - `server_down` means no answer from `/v1/models`: the unit is stopped, or
   the model is still loading. `timeout` means no clip in time. The server
   keeps working on that clip, so the next request waits behind it.
 - Exit codes: 0 a clip, 1 a failed request, 2 refused before any request.
 
-**Before a benchmark, stop the unit.** The stop releases the claim. Start
-it again after the benchmark; `disable` keeps it stopped after a reboot.
+**Stop the unit only when the operator asks.** A benchmark needs the
+machine, but the operator decides when the clips stop. The stop releases
+the claim. Start the unit again when the operator says so.
 
 ```sh
 systemctl --user stop "$UNIT"
 uv run python scripts/machine_state.py      # FREE, before you start the benchmark
 
-# After the benchmark:
+# When the operator says to start it again:
+systemctl --user reset-failed "$UNIT"
 systemctl --user start "$UNIT"
 ```
 
-If a crash leaves the claim behind, the next start of the unit releases
-it. Only the unit's own identity can release it.
+`disable` keeps the unit stopped after a reboot. If a reboot leaves the
+claim behind, the next start of the unit releases it. Only the unit's own
+identity can release it.
 
 ## Images and image edits (#1424)
 

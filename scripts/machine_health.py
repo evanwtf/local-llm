@@ -36,6 +36,8 @@ import time
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
+import service_claim
+
 import logs
 
 logger = logging.getLogger(__name__)
@@ -175,6 +177,17 @@ def lock_state() -> dict | None:
         held = json.loads(LOCK.read_text())
     except (OSError, json.JSONDecodeError):
         return {"stale": True, "why": "unreadable lock file"}
+    if not isinstance(held, dict):
+        return {"stale": True, "why": "unreadable lock file"}
+    if held.get("session_claim"):
+        # A session claim holds until released (#275); its `pid` is the CLI
+        # that wrote it, gone at once. Judged by that pid, the always-loaded
+        # FastWan service read "STALE -- clear it" (#1559 review).
+        held["stale"] = False
+        hold = service_claim.holder(held)
+        if hold is not None:
+            held["service_note"] = hold.describe()
+        return held
     pid = held.get("pid")
     alive = bool(pid) and pathlib.Path(f"/proc/{pid}").exists()
     held["stale"] = not alive
@@ -250,7 +263,14 @@ def check(intent: str = "server") -> list[str]:
             "may not be published. Commit first."
         )
     lock = lock_state()
-    if lock and not lock.get("stale"):
+    if lock and lock.get("service_note"):
+        problems.append(f"the run lock is {lock['service_note']}")
+    elif lock and lock.get("session_claim"):
+        problems.append(
+            f"the run lock is held: {lock.get('what')} (session claim by "
+            f"{lock.get('agent') or 'an unidentified agent'})"
+        )
+    elif lock and not lock.get("stale"):
         problems.append(
             f"the run lock is held: {lock.get('what')} (pid {lock.get('pid')})"
         )

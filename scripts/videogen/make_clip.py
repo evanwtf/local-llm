@@ -11,16 +11,23 @@ from `generate.build_fields` and the `fastwan-t2v` arm of
 guidance are read from the locked file, never copied here. The prompt is
 yours, and the seed is random unless `--seed` gives one.
 
-The clip goes to `<out-dir>/<time>-s<seed>.mp4`, and one JSON line per
-call goes to `<out-dir>/clips.jsonl`: the time with its offset, the prompt,
-the seed, the arm, the model and its locked revision, the server, the
-generate seconds, the bytes, the outcome and the error. A failed call also
+It refuses to send unless the machine claim is held by that unit
+(`service_claim`): port 8040 is also H3's, and a clip must never go to a
+benchmark server.
+
+The clip goes to `<out-dir>/<time with ms>-s<seed>.mp4` (never over an
+existing file), and one JSON line per call goes to `<out-dir>/clips.jsonl`:
+the time with its offset, the prompt (at most 2000 characters, with its full
+length), the seed, the arm, the model and its locked revision, the server and
+its vLLM version, the generate seconds, the server's own seconds
+(`x-inference-time-s`), the bytes, the outcome and the error. A failed call also
 writes its line, with no clip. The directory is outside every git work tree
 (the script refuses one inside): the repository is public.
 
 Exit codes: 0 a clip, 1 the request failed (server down, timeout, HTTP
 error, not a clip), 2 refused before any request (empty or too long prompt,
-an output inside a git work tree, a server that serves another model).
+an output inside a git work tree, no FastWan unit claim, a server that
+serves another model).
 """
 
 from __future__ import annotations
@@ -44,6 +51,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 sys.path.insert(0, str(REPO / "scripts"))
 
+import service_claim
 from videogen import generate
 from videogen.common import (
     DEFAULT_ROOT,
@@ -58,6 +66,8 @@ import logs
 logger = logging.getLogger(__name__)
 
 ARM = "fastwan-t2v"
+#: The unit that keeps the server loaded; its claim must hold the machine.
+UNIT = "local-llm-videogen-fastwan.service"
 #: Where clips and their log go by default. Outside every repository.
 CLIPS_DIR = DEFAULT_ROOT / "clips"
 LOG_NAME = "clips.jsonl"
@@ -65,13 +75,19 @@ LOG_NAME = "clips.jsonl"
 #: (#1412). The server keeps working after the client gives up, so a request
 #: sent after a timeout waits behind the one that timed out.
 TIMEOUT_S = 300.0
-#: The longest prompt, in characters. The Wan 2.2 text encoder (UMT5) reads
-#: at most 512 tokens and silently drops the rest (vllm_omni 0.32.0
-#: pipeline_wan2_2.py, `_get_t5_prompt_embeds`: `max_length=512,
-#: truncation=True`). English runs about 4 characters a token; dense or
-#: non-Latin text can run 2. 1000 characters stays under 512 tokens in both
-#: cases, so no part of an accepted prompt is dropped without a word.
-MAX_PROMPT_CHARS = 1000
+#: The longest prompt, in characters (code points). The Wan 2.2 text encoder
+#: (UMT5) reads at most 512 tokens, one of them the end token, and silently
+#: drops the rest (vllm_omni 0.32.0 pipeline_wan2_2.py,
+#: `_get_t5_prompt_embeds`: `max_length=512, truncation=True`). The cap is
+#: approximate, because characters are not tokens. Counted with the model's
+#: own tokenizer (#1559 review), 1000 characters came to 271 tokens in
+#: English, 467 in Japanese, 971 in Chinese and 1002 in digits or emoji: the
+#: worst case is about one token per character. 500 keeps that worst case
+#: under 511. No tokenizer is loaded here, to keep the dependency out.
+MAX_PROMPT_CHARS = 500
+#: A refused prompt can be any length; the log keeps this much of it, and
+#: its full length in `prompt_chars`.
+PROMPT_LOG_CHARS = 2000
 #: Seeds are drawn from [0, 2**31): a signed 32-bit int, which every
 #: generator in the stack accepts.
 SEED_LIMIT = 2**31
@@ -94,6 +110,7 @@ class Deps:
     now: Callable[[], datetime.datetime] = generate.ny_now
     clock: Callable[[], float] = time.monotonic
     seed: Callable[[], int] = lambda: random.SystemRandom().randrange(SEED_LIMIT)
+    claim: Callable[[], service_claim.Hold | None] = service_claim.held
 
 
 @dataclasses.dataclass(frozen=True)
@@ -133,7 +150,8 @@ def check_prompt(prompt: str) -> str:
     if len(text) > MAX_PROMPT_CHARS:
         raise Refused(
             f"the prompt is {len(text)} characters; the limit is "
-            f"{MAX_PROMPT_CHARS} (the text encoder reads at most 512 tokens)"
+            f"{MAX_PROMPT_CHARS}, so that the text encoder, which reads at most "
+            "512 tokens, keeps all of it"
         )
     return text
 
@@ -192,14 +210,17 @@ def make_clip(
     request = build_request(prompt, seed, arms_file)
     row: dict[str, Any] = {
         "time": generate.iso(started),
-        "prompt": prompt,
+        "prompt": prompt[:PROMPT_LOG_CHARS],
+        "prompt_chars": len(prompt),
         "seed": seed,
         "arm": ARM,
         "arms_version": request.version,
         "model": request.arm["model"],
         "revision": request.arm["revision"],
         "server": server,
+        "vllm": None,
         "generate_s": None,
+        "server_s": None,
         "bytes": None,
         "file": None,
         "outcome": None,
@@ -235,6 +256,14 @@ def make_clip(
         check_prompt(prompt)
     except Refused as err:
         return done(REFUSED, str(err))
+    hold = deps.claim()
+    if hold is None or hold.unit != UNIT:
+        holder = f"service {hold.unit}" if hold else "no service"
+        return done(
+            REFUSED,
+            f"{holder} holds the machine, not {UNIT}. Without its claim, the "
+            "server on this port may be a benchmark's; start the unit first",
+        )
 
     models = generate.served_models(server, deps.get)
     if models is None:
@@ -250,6 +279,7 @@ def make_clip(
             f"{server} serves {models}, not {request.model}; another server "
             "holds the port",
         )
+    row["vllm"] = generate.vllm_version(server, deps.get)
 
     boundary = "videogen-" + uuid.uuid4().hex
     body = generate.encode_multipart(request.fields, None, boundary)
@@ -277,6 +307,10 @@ def make_clip(
             seconds=seconds,
         )
     seconds = deps.clock() - t0
+    try:
+        row["server_s"] = float(reply.headers["x-inference-time-s"])
+    except (KeyError, ValueError):
+        row["server_s"] = None
     if reply.status != 200:
         text = reply.body[:2000].decode("utf-8", "replace")
         return done(FAILED, f"HTTP {reply.status}: {text}", seconds=seconds)
@@ -286,10 +320,16 @@ def make_clip(
             f"the reply is not an MP4 ({len(reply.body)} bytes)",
             seconds=seconds,
         )
-    stamp = started.strftime("%Y%m%dT%H%M%S")
+    stamp = started.strftime("%Y%m%dT%H%M%S") + f"{started.microsecond // 1000:03d}"
     clip = out_dir / f"{stamp}-s{seed}.mp4"
     tmp = generate.write_partial(clip, reply.body)
-    os.replace(tmp, clip)
+    try:
+        # A link, not a rename: it fails on an existing clip, never replaces it.
+        os.link(tmp, clip)
+    except FileExistsError:
+        return done(FAILED, f"{clip} exists; not replaced", seconds=seconds)
+    finally:
+        tmp.unlink(missing_ok=True)
     result = done(OK, clip=clip, seconds=seconds)
     logger.info("seed %d: %.1f s, %d bytes -> %s", seed, seconds, row["bytes"], clip)
     return result

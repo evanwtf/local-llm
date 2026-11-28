@@ -10,6 +10,7 @@ the identity requirement and the intent fields.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sys
 
@@ -185,12 +186,12 @@ def test_acquire_records_the_holder_pid(tmp_path, monkeypatch):
     """#1559: a service names its main pid, so machine_state can show it."""
     _set_identity(monkeypatch, "local-llm-videogen-fastwan.service")
     lock = _lock_path(tmp_path, monkeypatch)
+    pid = str(os.getpid())
     assert (
-        machine_claim.main(["acquire", "--what", "FastWan (#1559)", "--pid", "4321"])
-        == 0
+        machine_claim.main(["acquire", "--what", "FastWan (#1559)", "--pid", pid]) == 0
     )
     got = json.loads(lock.read_text())
-    assert got["holder_pid"] == 4321
+    assert got["holder_pid"] == os.getpid()
     assert got["session_claim"] is True
     assert got["what"] == "FastWan (#1559)"
 

@@ -390,14 +390,21 @@ def lock_claim(path: pathlib.Path | None = None) -> Claim:
             # the survey attaches its live memory, `unrecorded` does not list
             # it a second time, and "Currently on GPU" names the claim. Not
             # confirmed, the claim still holds the machine: CLAIMED.
-            status, detail, by = check_pid(holder_pid, recorded_at=recorded_at(path))
+            # The recorded start time is the strong check, the record's mtime
+            # the fallback (#1559 review: a reused pid must read CLAIMED).
+            start = lock.get("holder_start")
+            status, detail, by = check_pid(
+                holder_pid,
+                start_key=start if isinstance(start, str) else None,
+                recorded_at=recorded_at(path),
+            )
             if status == RUNNING:
                 return Claim(
                     "run-lock",
                     what,
                     holder_pid,
                     RUNNING,
-                    f"{why}; {detail}",
+                    f"{why}; {detail}" if lock.get("service") is None else why,
                     by,
                     age,
                     held_s=age,

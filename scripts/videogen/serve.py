@@ -30,7 +30,13 @@ with the block's env added and no `systemd-run` scope. It is for a systemd
 service (`systemd/local-llm-videogen-fastwan.service`): the service is the
 scope, its MemoryMax and MemorySwapMax match the block (a test pins them),
 and the service's main pid is the server, so its machine claim names that
-pid. It refuses when the port already answers.
+pid. It refuses when the port already answers. It binds 127.0.0.1, not
+the block's 0.0.0.0: an always-on server answers only this machine (the bind
+does not change a clip, and the locked arms file stays as it is).
+
+`--start` and `--exec` on this machine refuse while a systemd service holds
+the machine (`service_claim`, #1559): a second server would share the
+always-loaded server's GPU and memory.
 """
 
 from __future__ import annotations
@@ -50,6 +56,7 @@ from typing import Any
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+import service_claim
 from videogen import generate
 from videogen.common import DEFAULT_ROOT
 
@@ -92,6 +99,28 @@ def exec_command(
     """(server argv, the env to add) for `--exec`: no systemd-run scope."""
     argv = [expand(item, home) for item in block["argv"]]
     return argv, {str(k): str(v) for k, v in block["env"].items()}
+
+
+#: Where `--exec` binds: this machine only (#1559 review).
+EXEC_HOST = "127.0.0.1"
+
+
+def bind_local(argv: list[str]) -> tuple[list[str], str | None]:
+    """`argv` with its `--host` value set to EXEC_HOST, and the old value.
+
+    No `--host` in the argv: one is added, and the old value is None.
+    """
+    out = list(argv)
+    for i, item in enumerate(out):
+        if item == "--host" and i + 1 < len(out):
+            old = out[i + 1]
+            out[i + 1] = EXEC_HOST
+            return out, old
+        if item.startswith("--host="):
+            old = item.split("=", 1)[1]
+            out[i] = f"--host={EXEC_HOST}"
+            return out, old
+    return [*out, "--host", EXEC_HOST], None
 
 
 def shell_line(argv: list[str], env: Mapping[str, str]) -> str:
@@ -200,8 +229,21 @@ def serve(
     except ValueError as err:
         logger.error("%s", err)
         return 2
+    if (start or exec_) and host is None:
+        why = service_claim.conflict(service_claim.own_unit())
+        if why is not None:
+            logger.error("%s", why)
+            return 2
     if exec_:
         argv, env = exec_command(block, home or pathlib.Path.home())
+        argv, old = bind_local(argv)
+        if old != EXEC_HOST:
+            logger.info(
+                "binding %s, not the block's %s: an always-on server answers "
+                "only this machine",
+                EXEC_HOST,
+                old,
+            )
         logger.info("%s", shell_line(argv, env))
         port = int(block["port"])
         if is_open(port):

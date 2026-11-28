@@ -30,11 +30,13 @@ passes without doing anything.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import pathlib
 import re
 import socket
+import sys
 import time
 
 import pytest
@@ -89,6 +91,13 @@ def machine_claim(
     if not isinstance(lock, dict):
         return None
     if lock.get("hostname") != host:
+        return None
+    if lock.get("session_claim"):
+        # A session claim (#275), such as the always-loaded FastWan service
+        # (#1559), records the pid of the CLI that wrote it. That CLI exits at
+        # once and its pid can be reused days later, so judging the claim by it
+        # would block the suite on an unrelated process. This guard is for a
+        # benchmark's run lock, which a live process holds.
         return None
     pid = lock.get("pid")
     if not isinstance(pid, int) or not _pid_alive(pid):
@@ -303,6 +312,29 @@ def _isolate_unit_records(tmp_path, monkeypatch):
     import unitctl
 
     monkeypatch.setattr(unitctl, "STATE_DIR", tmp_path / "units")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_service_claim(tmp_path, monkeypatch):
+    """No test sees the real machine's service claim (#1559).
+
+    `dgx_server.py start`, `serve.py --start` and `make_clip.py` refuse or
+    proceed on the always-loaded FastWan unit's claim. Read from the real
+    lock, the suite would pass on a quiet machine and fail on the head while
+    the unit runs. The module reads `LOCK_PATH` at call time, so pointing it
+    at a temp file here is enough. It is loaded by file path and registered
+    under its import name, so `sys.path` is not reordered (scripts/lib holds
+    names such as `batch` that would shadow others).
+    """
+    module = sys.modules.get("service_claim")
+    if module is None:
+        path = pathlib.Path(__file__).parent / "scripts" / "lib" / "service_claim.py"
+        spec = importlib.util.spec_from_file_location("service_claim", path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["service_claim"] = module
+        spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "LOCK_PATH", tmp_path / "service-claim.json")
 
 
 #: Modules whose tests are repo-CONTRACT guards: they fail when a convention

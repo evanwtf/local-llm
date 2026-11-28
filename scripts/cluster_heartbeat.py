@@ -44,13 +44,14 @@ import pathlib
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import heartbeat as hb
+import service_claim
 
 import logs
 
@@ -262,6 +263,20 @@ def power_reason(
     return "Both GPUs are drawing working power."
 
 
+def single_node(
+    state: Mapping[str, object], hold: service_claim.Hold | None
+) -> str | None:
+    """The state's `single_node`; else "head" while a systemd service holds
+    the head (#1559). The always-loaded FastWan server makes a clip on the
+    head alone, and without this every clip read "Asymmetric". This script
+    reads the head locally (`read_node(None)`), so a service claim in this
+    machine's lock is the head's."""
+    given = state.get("single_node")
+    if isinstance(given, str) and given:
+        return given
+    return "head" if hold is not None else None
+
+
 def gpus_idle(head: Node, worker: Node) -> bool | None:
     """Both GPUs at the idle floor; None unless both nodes gave a power read.
 
@@ -447,6 +462,7 @@ def gather(peer: str, rtt_target: str, state: dict) -> tuple[str, dict]:
     occupant = parse_occupant(ms) or "unknown (machine_state.py gave no answer)"
     idle = pair_idle(outlet, head, worker)
     merged = state | hb.idle_power_updates(state, idle, now)
+    merged["single_node"] = single_node(merged, service_claim.held())
     body = render(
         now,
         head,

@@ -213,6 +213,7 @@ def test_the_remote_launch_inherits_no_stream(tmp_path: pathlib.Path) -> None:
 
 
 def test_exec_replaces_the_process_with_the_bare_server_argv(caplog) -> None:
+    caplog.set_level(logging.INFO)
     calls: list[tuple[str, list[str], dict[str, str]]] = []
     rc = serve.serve(
         "fastwan",
@@ -225,8 +226,16 @@ def test_exec_replaces_the_process_with_the_bare_server_argv(caplog) -> None:
     assert rc == 0
     [(file, argv, env)] = calls
     fast = generate.load_json(generate.FAST_ARMS_FILE)["servers"]["fastwan"]
-    # No systemd-run scope: the service is the scope.
-    assert argv == [serve.expand(a, HOME) for a in fast["argv"]]
+    # No systemd-run scope: the service is the scope. Bound to this machine
+    # only; the block's 0.0.0.0 is the one change (#1559 review).
+    want = [serve.expand(a, HOME) for a in fast["argv"]]
+    assert want[want.index("--host") + 1] == "0.0.0.0"
+    want[want.index("--host") + 1] = "127.0.0.1"
+    assert argv == want
+    assert any(
+        "binding 127.0.0.1, not the block's 0.0.0.0" in r.message
+        for r in caplog.records
+    )
     assert file == argv[0] == "/home/someone/venvs/vllm-omni-0.32.0/bin/vllm"
     for key, value in fast["env"].items():
         assert env[key] == value
@@ -250,3 +259,19 @@ def test_exec_refuses_when_the_port_already_answers() -> None:
 def test_exec_takes_no_start_or_host() -> None:
     with pytest.raises(SystemExit):
         serve.main(["--model", "fastwan", "--exec", "--start"])
+
+
+@pytest.mark.parametrize(
+    ("argv", "want", "old"),
+    [
+        (
+            ["vllm", "--host", "0.0.0.0", "--port", "1"],
+            ["vllm", "--host", "127.0.0.1", "--port", "1"],
+            "0.0.0.0",
+        ),
+        (["vllm", "--host=::"], ["vllm", "--host=127.0.0.1"], "::"),
+        (["vllm"], ["vllm", "--host", "127.0.0.1"], None),
+    ],
+)
+def test_bind_local(argv, want, old) -> None:
+    assert serve.bind_local(argv) == (want, old)

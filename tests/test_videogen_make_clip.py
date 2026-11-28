@@ -17,7 +17,9 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
+import service_claim
 from videogen import generate, make_clip
 
 UNIT = ROOT / "systemd" / "local-llm-videogen-fastwan.service"
@@ -31,6 +33,12 @@ def arm() -> dict[str, Any]:
     return data
 
 
+#: The FastWan unit's claim, as service_claim.held returns it.
+FASTWAN_HOLD = service_claim.Hold(
+    make_clip.UNIT, 4242, "FastWan video server, always loaded (#1559)"
+)
+
+
 class Fake:
     """The HTTP boundary, the clock and the seed."""
 
@@ -40,10 +48,12 @@ class Fake:
         models: list[str] | None = None,
         reply: generate.Reply | None = None,
         error: BaseException | None = None,
+        hold: service_claim.Hold | None = FASTWAN_HOLD,
     ) -> None:
         self.models = [MODEL] if models is None else models
         self.reply = reply or generate.Reply(200, {}, MP4)
         self.error = error
+        self.hold = hold
         self.gets: list[str] = []
         self.posts: list[tuple[str, bytes, str, float]] = []
         self.ticks = iter([100.0, 207.5])
@@ -52,6 +62,8 @@ class Fake:
         self.gets.append(url)
         if self.models == ["<down>"]:
             return None
+        if url.endswith("/version"):
+            return json.dumps({"version": "0.32.0"})
         return json.dumps({"data": [{"id": m} for m in self.models]})
 
     def post(
@@ -67,10 +79,17 @@ class Fake:
             post=self.post,
             get=self.get,
             now=lambda: generate.ny_now().replace(
-                year=2026, month=11, day=28, hour=14, minute=5, second=6, microsecond=0
+                year=2026,
+                month=11,
+                day=28,
+                hour=14,
+                minute=5,
+                second=6,
+                microsecond=789000,
             ),
             clock=lambda: next(self.ticks),
             seed=lambda: 424242,
+            claim=lambda: self.hold,
         )
 
 
@@ -118,13 +137,13 @@ def test_the_default_server_is_the_blocks_port_on_this_machine() -> None:
 
 
 def test_a_clip_is_saved_and_logged(tmp_path) -> None:
-    fake = Fake()
+    fake = Fake(reply=generate.Reply(200, {"x-inference-time-s": "101.25"}, MP4))
     result = run(tmp_path, fake)
     assert result.outcome == make_clip.OK
     assert result.exit_code == 0
     assert result.seed == 424242
     assert result.clip is not None and result.clip.read_bytes() == MP4
-    assert result.clip.name == "20261128T140506-s424242.mp4"
+    assert result.clip.name == "20261128T140506789-s424242.mp4"
     url, body, content_type, timeout = fake.posts[0]
     assert url == "http://127.0.0.1:8040/v1/videos/sync"
     assert timeout == 300.0
@@ -132,20 +151,26 @@ def test_a_clip_is_saved_and_logged(tmp_path) -> None:
     assert body == generate.encode_multipart(
         make_clip.build_request("a corgi surfs", 424242).fields, None, boundary
     )
-    assert fake.gets == ["http://127.0.0.1:8040/v1/models"]
+    assert fake.gets == [
+        "http://127.0.0.1:8040/v1/models",
+        "http://127.0.0.1:8040/version",
+    ]
     [row] = log_rows(tmp_path)
     assert row == {
         "time": "2026-11-28T14:05:06-0500",
         "prompt": "a corgi surfs",
+        "prompt_chars": 13,
         "seed": 424242,
         "arm": "fastwan-t2v",
         "arms_version": "fast-v1",
         "model": MODEL,
         "revision": "3e187042",
         "server": "http://127.0.0.1:8040",
+        "vllm": "0.32.0",
         "generate_s": 107.5,
+        "server_s": 101.25,
         "bytes": len(MP4),
-        "file": "20261128T140506-s424242.mp4",
+        "file": "20261128T140506789-s424242.mp4",
         "outcome": "ok",
         "error": None,
     }
@@ -241,6 +266,42 @@ def test_an_empty_or_too_long_prompt_is_refused_before_any_request(
     assert log_rows(tmp_path)[0]["outcome"] == "refused"
 
 
+def test_the_prompt_cap_is_500_characters() -> None:
+    """About one token per character in the worst case (#1559 review), so
+    500 stays under the encoder's 512 tokens."""
+    assert make_clip.MAX_PROMPT_CHARS == 500
+
+
+def test_a_huge_refused_prompt_is_logged_bounded_with_its_length(tmp_path) -> None:
+    run(tmp_path, Fake(), prompt="y" * 50_000)
+    row = log_rows(tmp_path)[0]
+    assert row["outcome"] == "refused"
+    assert len(row["prompt"]) == make_clip.PROMPT_LOG_CHARS
+    assert row["prompt_chars"] == 50_000
+
+
+@pytest.mark.parametrize(
+    "hold",
+    [None, service_claim.Hold("local-llm-other.service", 7, "something else")],
+)
+def test_no_fastwan_unit_claim_refuses_before_any_request(tmp_path, hold) -> None:
+    """Port 8040 is also H3's: never post a clip into a benchmark server."""
+    fake = Fake(hold=hold)
+    result = run(tmp_path, fake)
+    assert result.outcome == make_clip.REFUSED
+    assert result.exit_code == 2
+    assert make_clip.UNIT in (result.error or "")
+    assert fake.gets == [] and fake.posts == []
+
+
+def test_an_existing_clip_is_never_replaced(tmp_path) -> None:
+    (tmp_path / "20261128T140506789-s424242.mp4").write_bytes(b"older clip")
+    result = run(tmp_path, Fake())
+    assert result.outcome == make_clip.FAILED
+    assert (tmp_path / "20261128T140506789-s424242.mp4").read_bytes() == b"older clip"
+    assert not list(tmp_path.glob("*.partial"))
+
+
 def test_a_prompt_at_the_limit_is_sent(tmp_path) -> None:
     result = run(tmp_path, Fake(), prompt="x" * make_clip.MAX_PROMPT_CHARS)
     assert result.outcome == make_clip.OK
@@ -293,6 +354,11 @@ def test_the_unit_memory_limits_are_the_server_blocks_scope() -> None:
     assert unit_lines("MemorySwapMax") == [block["scope"]["MemorySwapMax"]]
 
 
+def test_the_unit_path_has_cuda() -> None:
+    path = [v for v in unit_lines("Environment") if v.startswith("PATH=")]
+    assert len(path) == 1 and "/usr/local/cuda/bin" in path[0].split(":")
+
+
 def test_the_unit_execs_the_fastwan_server_block() -> None:
     [start] = unit_lines("ExecStart")
     server = arm()["arms"]["fastwan-t2v"]["server"]
@@ -305,10 +371,13 @@ def test_the_unit_holds_a_claim_on_the_server_pid_for_its_life() -> None:
     [post] = unit_lines("ExecStartPost")
     assert "scripts/machine_claim.py acquire" in post
     assert "#1559" in post
-    assert post.endswith("--pid ${MAINPID}")
+    assert post.endswith(f"--pid ${{MAINPID}} --service {make_clip.UNIT}")
+    assert UNIT.name == make_clip.UNIT
     pre = unit_lines("ExecStartPre")
     assert pre[0].startswith("-") and pre[0].endswith("machine_claim.py release")
     assert pre[1].endswith("machine_claim.py status")
+    # FREE or refuse: machine_state exits non-zero when busy or uncertain.
+    assert pre[2].endswith("scripts/machine_state.py")
     [stop] = unit_lines("ExecStopPost")
     assert stop.endswith("machine_claim.py release")
     for var in ("LOCAL_LLM_AGENT", "LOCAL_LLM_MODEL", "LOCAL_LLM_EFFORT"):

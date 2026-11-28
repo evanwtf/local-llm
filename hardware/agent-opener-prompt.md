@@ -238,6 +238,11 @@ cat ~/.local-llm-bench/run-lock.json 2>/dev/null
 - A **stale** lock (its pid is gone): preflight reports it and refuses to take
   it, so that a crash is noticed. Copy what the lock recorded into a comment on
   the owning issue: that is the run that died. Then remove the file.
+- **A claim held by a systemd unit is not an orphan.** Its lock names the
+  unit (`"service"`), and `machine_state.py` shows its pid alive (the
+  always-loaded FastWan video server, #1559). The lock's own `pid` is the CLI
+  that wrote it and is gone; that does not make it stale. Never delete its
+  lock file, never stop its server. Only the operator stops the unit.
 - A session claim: find the session it names (`ListAgents` local rows;
   `ps -Ao pid,command | grep -E 'claude|codex'`). If no such session is alive
   on this machine, record the claim on the owning issue, then remove the lock
@@ -247,8 +252,10 @@ cat ~/.local-llm-bench/run-lock.json 2>/dev/null
 ### Step 4. Servers
 
 Run the machine section's server status command. A server that a live run
-uses: leave it. An orphan (no live run and no live session uses it): stop it
-with the machine's stop command. **Never `pkill` or `pgrep` by pattern.**
+uses: leave it. A server that a systemd unit's claim holds (step 3) is not
+an orphan: leave it, and only the operator stops the unit. An orphan (no live
+run, no live session and no unit uses it): stop it with the machine's stop
+command. **Never `pkill` or `pgrep` by pattern.**
 
 ### Step 5. Runs
 
@@ -895,6 +902,13 @@ the turn with the chat heartbeat when it is due (§3a).
 - **Step 2.** `uv run python scripts/machine_health.py boot` and
   `ssh <peer> uptime`. A reboot on **either** node means every job a lock or
   log names is gone, on both. Clear the locks, then re-check the fabric.
+  **Except a systemd unit's claim** (the lock names a `"service"`): the unit
+  takes it back itself when it starts. Never delete that lock file and never
+  stop the unit's server; only the operator does.
+- **The always-loaded FastWan unit** (`local-llm-videogen-fastwan.service`,
+  #1559) holds the head while it runs, so two-node benchmarks cannot run.
+  Stop it only when the operator asks, with the commands in
+  [`scripts/videogen/README.md`](../scripts/videogen/README.md#fastwan-server-and-make_clippy-1559).
 - **Step 2b, the fabric** (this machine only):
 
   ```sh

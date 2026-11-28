@@ -52,6 +52,14 @@ import opencode_config
 import provenance
 import staleness
 
+# scripts/lib holds service_claim, the one test for a claim held by a systemd
+# service (#1559). Appended, not inserted: nothing there may shadow a module
+# of this directory.
+_LIB = str(pathlib.Path(__file__).resolve().parents[2] / "scripts" / "lib")
+if _LIB not in sys.path:
+    sys.path.append(_LIB)
+import service_claim
+
 logger = logging.getLogger(__name__)
 
 # Substrings identifying a process that serves a model. Matched against the
@@ -1588,6 +1596,11 @@ def lock_state(
             f"lock belongs to {host!r}, not this machine ({hostname!r}) -- "
             "a lock is a claim on one machine and must not travel"
         )
+    if lock.get("session_claim") and (hold := service_claim.holder(lock)):
+        # #1559: a systemd service holds the machine for its whole life. Its
+        # CLI pid is long gone; the server's pid and start time are what
+        # count. Not an orphan: no "remove by hand" here.
+        return "held", hold.describe()
     if lock.get("session_claim"):
         # #275: a claim held by an agent SESSION, not a process. The session
         # is not a pid, so there is nothing to check for liveness -- it is
@@ -1633,6 +1646,8 @@ def acquire_lock(
     quiet: bool = False,
     session_claim: bool = False,
     holder_pid: int | None = None,
+    holder_start: str | None = None,
+    service: str | None = None,
 ) -> tuple[bool, str]:
     """Claim the machine for `what`. Returns (acquired, message).
 
@@ -1653,13 +1668,18 @@ def acquire_lock(
     callers -- run.py, preflight's own --acquire-lock -- are unchanged.
 
     `holder_pid` (#1559) names the process a session claim holds the machine
-    for, such as a systemd service's main pid. The claim stays a session
-    claim: it holds until released, whatever that process does. The field
-    only lets machine_state confirm the process and read its memory, so the
-    "Currently on GPU" line names the claim and not an unrecorded server.
+    for, such as a systemd service's main pid, and `holder_start` its start
+    time. The claim stays a session claim: it holds until released, whatever
+    that process does. The fields let machine_state confirm the process and
+    read its memory, so the "Currently on GPU" line names the claim and not
+    an unrecorded server. `service` names the systemd unit; with the other
+    two it marks the claim as a service's (`service_claim.holder`), which no
+    reader may call stale.
     """
     if holder_pid is not None and not session_claim:
         raise ValueError("holder_pid needs a session claim")
+    if (service is not None or holder_start is not None) and holder_pid is None:
+        raise ValueError("service and holder_start need a holder_pid")
     hostname = hostname or platform.node()
     pid = pid or os.getpid()
     state, why = lock_state(read_lock(path), hostname, pid)
@@ -1695,6 +1715,10 @@ def acquire_lock(
         claim["session_claim"] = True
     if holder_pid is not None:
         claim["holder_pid"] = holder_pid
+    if holder_start is not None:
+        claim["holder_start"] = holder_start
+    if service is not None:
+        claim["service"] = service
     try:
         # The lock owns its directory. It used to exist only as a side effect
         # of the target-repo stash, so a machine that had never stashed died

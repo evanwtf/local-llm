@@ -172,6 +172,10 @@ Work that lives only in your context or in an uncommitted file is lost.
 - Stop each server or unit that you started and that no live run needs. Use
   this machine's stop command. Leave running what a live run needs, and say so
   in the log.
+- **Leave a systemd unit's claim and server alone** (the lock names a
+  `"service"`, such as the FastWan video server, #1559). It is not an orphan:
+  never delete its lock file and never stop its server. Only the operator
+  stops the unit.
 - Release your machine claim if no live run needs it:
   `uv run python scripts/machine_claim.py release`.
 - **Stop the loop.** The opener's loop runs until the session ends, the
