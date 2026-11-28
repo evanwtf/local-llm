@@ -2,6 +2,7 @@
 
     serve.py --model h3                  # log the command, run nothing
     serve.py --model wan-t2v --start     # launch it in a systemd scope
+    serve.py --model fastwan --exec      # become the server (a systemd service)
 
 The command comes from the model's `servers` block in
 `benchmarks/videogen/arms-v1.json` or `fast-arms-v1.json` (video, #1412), `image-arms-v1.json` or
@@ -23,6 +24,13 @@ already answers on the target machine.
 The `-f` matters: a plain ssh waits on the systemd scope and never returns
 (it hung twice on 2026-11-18, #1424). Paths are this machine's: both nodes
 must have the same home and checkout layout.
+
+`--exec` (#1559) replaces this process with the server, in the foreground,
+with the block's env added and no `systemd-run` scope. It is for a systemd
+service (`systemd/local-llm-videogen-fastwan.service`): the service is the
+scope, its MemoryMax and MemorySwapMax match the block (a test pins them),
+and the service's main pid is the server, so its machine claim names that
+pid. It refuses when the port already answers.
 """
 
 from __future__ import annotations
@@ -51,6 +59,8 @@ logger = logging.getLogger(__name__)
 
 #: (argv, env, log path) -> pid. Tests replace it; nothing starts there.
 Launch = Callable[[list[str], dict[str, str], pathlib.Path], int]
+#: (file, argv, env) -> never returns. os.execvpe; tests replace it.
+Exec = Callable[[str, list[str], dict[str, str]], Any]
 
 
 def expand(item: str, home: pathlib.Path) -> str:
@@ -73,6 +83,14 @@ def command(
         "--",
         *(expand(item, home) for item in block["argv"]),
     ]
+    return argv, {str(k): str(v) for k, v in block["env"].items()}
+
+
+def exec_command(
+    block: Mapping[str, Any], home: pathlib.Path
+) -> tuple[list[str], dict[str, str]]:
+    """(server argv, the env to add) for `--exec`: no systemd-run scope."""
+    argv = [expand(item, home) for item in block["argv"]]
     return argv, {str(k): str(v) for k, v in block["env"].items()}
 
 
@@ -161,6 +179,8 @@ def serve(
     launcher: Launch = launch,
     host: str | None = None,
     remote_launcher: RemoteLaunch = launch_remote,
+    exec_: bool = False,
+    execer: Exec = os.execvpe,
 ) -> int:
     try:
         # One file if asked; else every arms file, which also refuses two
@@ -180,6 +200,19 @@ def serve(
     except ValueError as err:
         logger.error("%s", err)
         return 2
+    if exec_:
+        argv, env = exec_command(block, home or pathlib.Path.home())
+        logger.info("%s", shell_line(argv, env))
+        port = int(block["port"])
+        if is_open(port):
+            logger.error("port %s already answers; stop that server first", port)
+            return 2
+        logger.info("exec %s on :%s (pid %d)", name, port, os.getpid())
+        # exec drops whatever the streams still buffer; flush them first.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        execer(argv[0], argv, {**os.environ, **env})
+        return 0  # only a fake execer returns
     argv, env = command(block, home or pathlib.Path.home())
     logger.info("%s", shell_line(argv, env))
     if not start:
@@ -236,10 +269,20 @@ def main(argv: list[str] | None = None) -> int:
         "--host",
         help="start it on this host over ssh -f (with --start); default: here",
     )
+    p.add_argument(
+        "--exec",
+        dest="exec_",
+        action="store_true",
+        help="become the server in the foreground, no scope (a systemd service)",
+    )
     args = p.parse_args(argv)
     if args.host and not args.start:
         p.error("--host needs --start")
-    return serve(args.model, start=args.start, log=args.log, host=args.host)
+    if args.exec_ and (args.start or args.host or args.log):
+        p.error("--exec takes no --start, --host or --log")
+    return serve(
+        args.model, start=args.start, log=args.log, host=args.host, exec_=args.exec_
+    )
 
 
 if __name__ == "__main__":

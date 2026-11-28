@@ -207,3 +207,46 @@ def test_the_remote_launch_inherits_no_stream(tmp_path: pathlib.Path) -> None:
     assert kw["stdin"] == subprocess.DEVNULL
     assert kw["stdout"] == subprocess.DEVNULL
     assert kw["stderr"] not in (None, subprocess.PIPE)
+
+
+# --- --exec: become the server, for a systemd service (#1559) ----------------
+
+
+def test_exec_replaces_the_process_with_the_bare_server_argv(caplog) -> None:
+    calls: list[tuple[str, list[str], dict[str, str]]] = []
+    rc = serve.serve(
+        "fastwan",
+        start=False,
+        exec_=True,
+        home=HOME,
+        is_open=lambda port: False,
+        execer=lambda file, argv, env: calls.append((file, argv, env)),
+    )
+    assert rc == 0
+    [(file, argv, env)] = calls
+    fast = generate.load_json(generate.FAST_ARMS_FILE)["servers"]["fastwan"]
+    # No systemd-run scope: the service is the scope.
+    assert argv == [serve.expand(a, HOME) for a in fast["argv"]]
+    assert file == argv[0] == "/home/someone/venvs/vllm-omni-0.32.0/bin/vllm"
+    for key, value in fast["env"].items():
+        assert env[key] == value
+    assert "PATH" in env
+
+
+def test_exec_refuses_when_the_port_already_answers() -> None:
+    calls: list[object] = []
+    rc = serve.serve(
+        "fastwan",
+        start=False,
+        exec_=True,
+        home=HOME,
+        is_open=lambda port: True,
+        execer=lambda *a: calls.append(a),
+    )
+    assert rc == 2
+    assert calls == []
+
+
+def test_exec_takes_no_start_or_host() -> None:
+    with pytest.raises(SystemExit):
+        serve.main(["--model", "fastwan", "--exec", "--start"])

@@ -1632,6 +1632,7 @@ def acquire_lock(
     expected_finish: str | None = None,
     quiet: bool = False,
     session_claim: bool = False,
+    holder_pid: int | None = None,
 ) -> tuple[bool, str]:
     """Claim the machine for `what`. Returns (acquired, message).
 
@@ -1650,7 +1651,15 @@ def acquire_lock(
     expects to finish, and a `quiet` flag meaning no CPU-heavy work by anyone
     because the holder is being timed. They are optional so the existing
     callers -- run.py, preflight's own --acquire-lock -- are unchanged.
+
+    `holder_pid` (#1559) names the process a session claim holds the machine
+    for, such as a systemd service's main pid. The claim stays a session
+    claim: it holds until released, whatever that process does. The field
+    only lets machine_state confirm the process and read its memory, so the
+    "Currently on GPU" line names the claim and not an unrecorded server.
     """
+    if holder_pid is not None and not session_claim:
+        raise ValueError("holder_pid needs a session claim")
     hostname = hostname or platform.node()
     pid = pid or os.getpid()
     state, why = lock_state(read_lock(path), hostname, pid)
@@ -1684,6 +1693,8 @@ def acquire_lock(
         # recorded for forensics only; lock_state must not judge this claim by
         # its liveness, or the claim dies when the CLI that wrote it exits.
         claim["session_claim"] = True
+    if holder_pid is not None:
+        claim["holder_pid"] = holder_pid
     try:
         # The lock owns its directory. It used to exist only as a side effect
         # of the target-repo stash, so a machine that had never stashed died

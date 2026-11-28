@@ -37,7 +37,8 @@ every frame `frames.py` makes from it.
 | `frames.py` | From a clip, writes one frame per second (`s01.jpg`, ...; 1280 px wide), `first.png` (the first frame, the image-to-video input), `strip.jpg` (the busiest 2 s at 4 fps, 640 px wide, tiled 4x2, with the clip time on each tile) and `meta.json` (the parameters, the versions and the sha256 of every output). The busiest 2 s is the window with the largest sum of per-frame luma change (ffmpeg `signalstats` YDIF). |
 | `generate.py` | Makes one clip: one `POST /v1/videos/sync` to a vLLM-Omni server, with the prompt from `prompts/v1.json` and every other field from [`benchmarks/videogen/arms-v1.json`](../../benchmarks/videogen/arms-v1.json). An I2V arm attaches `frames/<clip>/first.png`, and the script refuses a frame whose sha256 differs from `refs-v1.json`. It refuses a server that serves another model, and a GPU that does not fall to idle within 120 s. It writes `clip.mp4` and `run.json`: the request, the server block, the seed, start and end, wall seconds, outlet energy (Wh), mean and peak GPU power, peak memory, what ffprobe found, the node role and the output sha256. A failure, a clip unlike the arm included, writes `run.json` with the error, leaves no `clip.mp4`, and exits 1. |
 | `batch.py` | Runs `generate.py` for every clip and seed of one arm, in a fixed order. It skips a run whose `run.json` is good, stops at the first failure, and then runs `frames.py` on each clip. |
-| `serve.py` | Logs, or with `--start` launches, the exact vLLM-Omni server command for one model, from the `servers` block of `arms-v1.json`. It refuses a `--boundary-ratio` flag. |
+| `serve.py` | Logs, or with `--start` launches, the exact vLLM-Omni server command for one model, from the `servers` block of `arms-v1.json`. It refuses a `--boundary-ratio` flag. `--exec` makes the process become the server, for a systemd service (#1559). |
+| `make_clip.py` | Makes one clip from your own prompt on the always-loaded FastWan server (#1559). The request is the `fastwan-t2v` arm, with a random seed unless `--seed` gives one. It writes the clip and one line in `clips.jsonl` per call. |
 | `outlet.py` | Reads a node's smart plug from InfluxDB over a window, in chunks under Grafana's point cap, and integrates it to Wh. It says whether the readings cover the window. |
 | `gallery.py` | Builds a static web gallery of every clip in `~/bench-logs/videogen/gallery/` (#1413). It groups the clips by prompt: the reference clip first, then each arm and seed. It links the videos with symlinks and does not copy them. `batch.py` runs it after each clip. |
 | `metrics.py` | Writes the clips' throughput, time, energy and memory from each `run.json` to `videogen.prom` in node_exporter's textfile directory, for Prometheus (#1406). `batch.py` runs it after each clip. |
@@ -238,6 +239,86 @@ grep -E 'lora keys loaded|Missing loading lora key|Skip LoRA' ~/bench-logs/video
 
 `run.json` records the arm's `lora` (repo, revision and files) and its
 `precision` at the top level.
+
+## FastWan server and make_clip.py (#1559)
+
+`systemd/local-llm-videogen-fastwan.service` keeps the `fastwan` server
+(the `fastwan-t2v` arm) loaded on the head, at `:8040`.
+`make_clip.py` sends it one prompt and saves the clip.
+
+**While the unit runs, it holds the machine.** It takes a machine claim
+(`scripts/machine_claim.py`) on the server's pid. No benchmark can start on
+the head, and two-node benchmarks cannot run. `machine_state.py` shows the
+server as the occupant:
+
+```
+Currently on GPU: FastWan video server, always loaded (#1559) pid N, 39.4 GiB for 2h5m
+```
+
+The unit does not start when another session holds the machine. It tries
+3 times in 10 minutes, then stops.
+
+Install and start it once, on the head, as the operator's user (linger
+must be on). The model must be at
+`~/models/FastWan2.2-TI2V-5B-FullAttn-Diffusers`, and vLLM-Omni 0.32.0 at
+`~/venvs/vllm-omni-0.32.0`.
+
+```sh
+export REPO=~/git/local-llm
+export UNIT=local-llm-videogen-fastwan.service
+
+cd "$REPO" && uv sync
+cp "$REPO/systemd/$UNIT" ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now "$UNIT"
+
+# The model takes 115-148 s to load. It is ready when this lists it.
+curl -s http://127.0.0.1:8040/v1/models
+uv run python scripts/machine_state.py
+
+# The server log goes to the journal.
+journalctl --user -u "$UNIT" -n 50 --no-pager
+```
+
+Make a clip. A clip takes about 108 s. The script waits 300 s at most
+(`--timeout`).
+
+```sh
+export CLIPS=~/bench-logs/videogen/clips
+export PROMPT="a corgi in sunglasses surfs a wave at sunset"
+
+uv run python scripts/videogen/make_clip.py "$PROMPT"
+uv run python scripts/videogen/make_clip.py "$PROMPT" --seed 7
+tail -n 1 "$CLIPS/clips.jsonl"
+```
+
+- The size, frames, fps and steps come from the locked arm. Only the
+  prompt and the seed change.
+- A prompt has at most 1000 characters. The text encoder reads 512
+  tokens and drops the rest without a word, and 1000 characters stay
+  under that.
+- Each call writes one line to `clips.jsonl`: the time, the prompt, the
+  seed, the arm, the model and its revision, the server, the generate
+  seconds, the bytes, the file, the outcome and the error. The clip is
+  `<time>-s<seed>.mp4` in the same directory.
+- `server_down` means no answer from `/v1/models`: the unit is stopped, or
+  the model is still loading. `timeout` means no clip in time. The server
+  keeps working on that clip, so the next request waits behind it.
+- Exit codes: 0 a clip, 1 a failed request, 2 refused before any request.
+
+**Before a benchmark, stop the unit.** The stop releases the claim. Start
+it again after the benchmark; `disable` keeps it stopped after a reboot.
+
+```sh
+systemctl --user stop "$UNIT"
+uv run python scripts/machine_state.py      # FREE, before you start the benchmark
+
+# After the benchmark:
+systemctl --user start "$UNIT"
+```
+
+If a crash leaves the claim behind, the next start of the unit releases
+it. Only the unit's own identity can release it.
 
 ## Images and image edits (#1424)
 

@@ -1,0 +1,64 @@
+# #1559: the FastWan2.2-TI2V-5B video server, always loaded on the head, :8040.
+#
+# It serves the `fastwan-t2v` arm of benchmarks/videogen/fast-arms-v1.json.
+# scripts/videogen/make_clip.py sends it one prompt per clip.
+#
+# While this unit runs, it holds a machine claim (scripts/machine_claim.py),
+# so no benchmark can start on the head, and two-node benchmarks cannot run.
+# machine_state.py shows the server, with its memory, as the occupant: the
+# claim names the service's main pid, and `serve.py --exec` makes that pid
+# the server itself. Stop the unit before a benchmark; see
+# scripts/videogen/README.md, "FastWan server and make_clip.py".
+#
+# The claim:
+#   - ExecStartPre releases a claim this unit left behind (after a reboot,
+#     the claim file is still there). It cannot release another holder's.
+#   - ExecStartPre `status` refuses to start while anyone else holds the
+#     machine, before the model takes any GPU memory.
+#   - ExecStartPost takes the claim for $MAINPID. If the claim fails, the
+#     unit fails and systemd stops the server.
+#   - ExecStopPost releases it, after a stop or a crash.
+# The identity below names this unit. It is a service, not an agent session,
+# so model and effort are "none".
+#
+# MemoryMax and MemorySwapMax are the `scope` of the fastwan server block.
+# --exec runs no systemd-run scope; this unit is the scope.
+# tests/test_videogen_make_clip.py pins these values to the block.
+#
+# ExecStart calls the project venv's python, not `uv run`: `uv run` stays as
+# the parent process, so $MAINPID would be uv and not the server.
+#
+# Install (as the operator's user, on the head; linger must be on):
+#   uv sync
+#   cp systemd/local-llm-videogen-fastwan.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now local-llm-videogen-fastwan.service
+[Unit]
+Description=local-llm FastWan video server, always loaded (:8040, #1559)
+Documentation=https://github.com/evanwtf/local-llm/issues/1559
+# A server that crashes on load, or a busy machine, stops after 3 tries in
+# 10 minutes. It does not wait for a benchmark to end and then take the GPU.
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+WorkingDirectory=%h/git/local-llm
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=LOCAL_LLM_AGENT=local-llm-videogen-fastwan.service
+Environment=LOCAL_LLM_MODEL=none
+Environment=LOCAL_LLM_EFFORT=none
+MemoryMax=115G
+MemorySwapMax=0
+ExecStartPre=-%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py release
+ExecStartPre=%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py status
+ExecStart=%h/git/local-llm/.venv/bin/python scripts/videogen/serve.py --model fastwan --exec
+ExecStartPost=%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py acquire --what "FastWan video server, always loaded (#1559)" --pid ${MAINPID}
+ExecStopPost=-%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py release
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

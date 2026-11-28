@@ -851,3 +851,69 @@ def test_a_recorded_server_holding_gpu_memory_makes_the_survey_busy(
     assert got["verdict"] == ms.BUSY
     assert got["occupant"] is not None
     assert got["occupant"]["pid"] == os.getpid()
+
+
+# --- a session claim that names its process (#1559) --------------------------
+
+
+def holder_lock(path: pathlib.Path, pid: int) -> pathlib.Path:
+    path.write_text(
+        json.dumps(
+            {
+                "hostname": ms.platform.node(),
+                "pid": 1,
+                "what": "FastWan video server, always loaded (#1559)",
+                "agent": "local-llm-videogen-fastwan.service",
+                "session_claim": True,
+                "holder_pid": pid,
+            }
+        )
+    )
+    return path
+
+
+def test_a_claim_on_a_live_holder_pid_is_that_running_process(tmp_path) -> None:
+    """The service's main pid predates the claim its ExecStartPost writes."""
+    claim = ms.lock_claim(holder_lock(tmp_path / "run-lock.json", os.getpid()))
+    assert claim.status == ms.RUNNING
+    assert claim.pid == os.getpid()
+    assert claim.confirmed_by == "record_mtime"
+    assert ms.verdict([claim])[0] == ms.BUSY
+
+
+def test_a_claim_whose_holder_pid_is_gone_still_holds_the_machine(
+    tmp_path, dead_pid
+) -> None:
+    """A session claim holds until released, whatever its process does."""
+    claim = ms.lock_claim(holder_lock(tmp_path / "run-lock.json", dead_pid))
+    assert claim.status == ms.CLAIMED
+    assert claim.pid is None
+    assert f"pid {dead_pid} is not running" in claim.detail
+    assert ms.verdict([claim])[0] == ms.BUSY
+
+
+def test_the_video_server_under_its_claim_is_the_occupant(tmp_path) -> None:
+    """The heartbeat's "on GPU" line names the claim, not an unrecorded vllm."""
+    pid = os.getpid()
+    vllm = preflight.Proc(
+        pid=pid,
+        rss_gib=2.0,
+        command="/opt/venv/bin/python3 /opt/venv/bin/vllm serve /models/FastWan",
+        age_s=3600,
+        engine="vllm",
+        gpu_gib=37.5,
+    )
+    got = ms.survey(
+        lock_path=holder_lock(tmp_path / "run-lock.json", pid),
+        peer_path=tmp_path / "no-peer.json",
+        unit_dir=tmp_path / "units",
+        procs=[vllm],
+    )
+    assert got["verdict"] == ms.BUSY
+    assert got["occupant"] is not None
+    assert got["occupant"]["source"] == "run-lock"
+    assert got["occupant_line"].startswith(
+        f"FastWan video server, always loaded (#1559) pid {pid}, "
+    )
+    assert "1h" in got["occupant_line"]
+    assert not [c for c in got["claims"] if c["status"] == ms.UNRECORDED]
