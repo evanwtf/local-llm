@@ -1330,3 +1330,27 @@ def test_defect_labels_refuse_a_shared_or_one_word_prefix() -> None:
     shared = judge.defect_labels(["blurry face", "blurry face and hands"])
     assert shared["blurry face"] == "blurry face"  # the full label wins
     assert "blurry face and" in shared
+
+
+# --- the prompt-rewrite A/B (#1562) -----------------------------------------
+
+
+def test_the_rewrite_ab_arms_resolve_to_its_file_and_meme_prompts() -> None:
+    arms_file, prompts_file, media = judge.resolve(["raw", "rewrite"], None, None)
+    assert arms_file == judge.REWRITE_AB_FILE
+    assert prompts_file == judge.REWRITE_AB_FILE.parent / "prompts" / "meme-v1.json"
+    assert media == "video"
+
+
+def test_the_older_video_arms_still_resolve_to_v1_prompts() -> None:
+    for arms in (["h3-t2v"], ["fastwan-t2v"]):
+        _, prompts_file, media = judge.resolve(arms, None, None)
+        assert prompts_file.resolve() == judge.PROMPTS_FILE.resolve()
+        assert media == "video"
+
+
+def test_a_video_arms_file_that_names_no_prompts_gets_v1(tmp_path) -> None:
+    path = tmp_path / "arms.json"
+    path.write_text(json.dumps({"arms": {"x": {}}, "seeds": [1]}))
+    _, prompts_file, _ = judge.resolve(["x"], path, None)
+    assert prompts_file == judge.PROMPTS_FILE

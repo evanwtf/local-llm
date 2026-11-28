@@ -39,6 +39,11 @@ FASTWAN_HOLD = service_claim.Hold(
 )
 
 
+def word_count(text: str) -> int:
+    """A stand-in for the T5 tokenizer: one token per word, plus the end token."""
+    return len(text.split()) + 1
+
+
 class Fake:
     """The HTTP boundary, the clock and the seed."""
 
@@ -90,6 +95,7 @@ class Fake:
             clock=lambda: next(self.ticks),
             seed=lambda: 424242,
             claim=lambda: self.hold,
+            count_tokens=word_count,
         )
 
 
@@ -160,6 +166,8 @@ def test_a_clip_is_saved_and_logged(tmp_path) -> None:
         "time": "2026-11-28T14:05:06-0500",
         "prompt": "a corgi surfs",
         "prompt_chars": 13,
+        "prompt_tokens": 4,
+        "source_prompt": None,
         "seed": 424242,
         "arm": "fastwan-t2v",
         "arms_version": "fast-v1",
@@ -254,7 +262,7 @@ def test_a_server_with_another_model_is_refused(tmp_path) -> None:
     assert fake.posts == []
 
 
-@pytest.mark.parametrize("prompt", ["", "   ", "x" * (make_clip.MAX_PROMPT_CHARS + 1)])
+@pytest.mark.parametrize("prompt", ["", "   ", "x " * make_clip.MAX_PROMPT_TOKENS])
 def test_an_empty_or_too_long_prompt_is_refused_before_any_request(
     tmp_path, prompt
 ) -> None:
@@ -266,18 +274,18 @@ def test_an_empty_or_too_long_prompt_is_refused_before_any_request(
     assert log_rows(tmp_path)[0]["outcome"] == "refused"
 
 
-def test_the_prompt_cap_is_500_characters() -> None:
-    """About one token per character in the worst case (#1559 review), so
-    500 stays under the encoder's 512 tokens."""
-    assert make_clip.MAX_PROMPT_CHARS == 500
+def test_the_prompt_cap_is_512_tokens_with_the_end_token() -> None:
+    """vllm_omni 0.32.0 encodes max_length=512 with add_special_tokens: 511
+    text tokens plus `</s>` keep every token, 512 plus `</s>` lose one (#1562)."""
+    assert make_clip.MAX_PROMPT_TOKENS == 512
 
 
 def test_a_huge_refused_prompt_is_logged_bounded_with_its_length(tmp_path) -> None:
-    run(tmp_path, Fake(), prompt="y" * 50_000)
+    run(tmp_path, Fake(), prompt="y " * 25_000)
     row = log_rows(tmp_path)[0]
     assert row["outcome"] == "refused"
     assert len(row["prompt"]) == make_clip.PROMPT_LOG_CHARS
-    assert row["prompt_chars"] == 50_000
+    assert row["prompt_chars"] == 49_999
 
 
 @pytest.mark.parametrize(
@@ -303,8 +311,91 @@ def test_an_existing_clip_is_never_replaced(tmp_path) -> None:
 
 
 def test_a_prompt_at_the_limit_is_sent(tmp_path) -> None:
-    result = run(tmp_path, Fake(), prompt="x" * make_clip.MAX_PROMPT_CHARS)
+    # 511 words plus the end token: 512, the limit.
+    prompt = "x " * (make_clip.MAX_PROMPT_TOKENS - 1)
+    result = run(tmp_path, Fake(), prompt=prompt)
     assert result.outcome == make_clip.OK
+    assert log_rows(tmp_path)[0]["prompt_tokens"] == 512
+
+
+def test_one_token_over_the_limit_is_refused(tmp_path) -> None:
+    fake = Fake()
+    result = run(tmp_path, fake, prompt="x " * make_clip.MAX_PROMPT_TOKENS)
+    assert result.outcome == make_clip.REFUSED
+    assert "513 tokens" in (result.error or "")
+    assert fake.gets == [] and fake.posts == []
+
+
+def test_a_long_rewrite_in_characters_is_sent_when_its_tokens_fit(tmp_path) -> None:
+    """The old cap was 500 characters; a 150-word rewrite is about 900."""
+    prompt = " ".join(["cinematic"] * 150)
+    assert len(prompt) > 500
+    assert run(tmp_path, Fake(), prompt=prompt).outcome == make_clip.OK
+
+
+def test_the_source_prompt_is_logged_beside_the_prompt_sent(tmp_path) -> None:
+    run(
+        tmp_path,
+        Fake(),
+        prompt="Golden hour, wide shot. A corgi rides a surfboard.",
+        source_prompt="  a corgi surfs  ",
+    )
+    row = log_rows(tmp_path)[0]
+    assert row["prompt"] == "Golden hour, wide shot. A corgi rides a surfboard."
+    assert row["source_prompt"] == "a corgi surfs"
+
+
+def test_no_tokenizer_refuses_before_any_request(tmp_path) -> None:
+    """Fail closed: without the tokenizer, no cap can be proved."""
+    fake = Fake()
+    deps = fake.deps()
+    missing = tmp_path / "no-model" / "tokenizer" / "tokenizer.json"
+    deps.count_tokens = lambda text: make_clip.tokenizer_counter(missing)(text)
+    result = make_clip.make_clip(
+        "a corgi", server="http://127.0.0.1:8040", out_dir=tmp_path, deps=deps
+    )
+    assert result.outcome == make_clip.REFUSED
+    assert "no tokenizer at" in (result.error or "")
+    assert fake.gets == [] and fake.posts == []
+
+
+def tiny_t5_like_tokenizer(path: pathlib.Path) -> pathlib.Path:
+    """A word-level tokenizer that appends `</s>`, as T5's tokenizer.json does."""
+    from tokenizers import Tokenizer, models, pre_tokenizers, processors
+
+    vocab = {"<pad>": 0, "</s>": 1, "<unk>": 2, "a": 3, "corgi": 4, "surfs": 5}
+    tok = Tokenizer(models.WordLevel(vocab, unk_token="<unk>"))
+    tok.pre_tokenizer = pre_tokenizers.Whitespace()
+    tok.post_processor = processors.TemplateProcessing(
+        single="$A </s>", special_tokens=[("</s>", 1)]
+    )
+    path.parent.mkdir(parents=True)
+    tok.save(str(path))
+    return path
+
+
+def test_the_tokenizer_counter_counts_the_end_token_and_cleans_spaces(
+    tmp_path,
+) -> None:
+    path = tiny_t5_like_tokenizer(tmp_path / "tokenizer" / "tokenizer.json")
+    count = make_clip.tokenizer_counter(path)
+    assert count("a corgi surfs") == 4
+    assert count("  a\n corgi\t surfs  ") == 4
+    assert count("unknown words here") == 4  # three <unk> and </s>
+
+
+def test_a_broken_tokenizer_file_is_refused(tmp_path) -> None:
+    path = tmp_path / "tokenizer.json"
+    path.write_text("not json")
+    with pytest.raises(make_clip.Refused, match="not a tokenizer file"):
+        make_clip.tokenizer_counter(path)
+
+
+def test_the_tokenizer_is_the_served_model_directorys() -> None:
+    """The model dir is the `vllm serve DIR` argument of the FastWan block."""
+    got = make_clip.model_dir()
+    assert got.name == "FastWan2.2-TI2V-5B-FullAttn-Diffusers"
+    assert got.parent == pathlib.Path.home() / "models"
 
 
 def test_an_output_inside_a_git_work_tree_is_refused(tmp_path) -> None:
@@ -334,6 +425,36 @@ def test_the_cli_passes_its_flags(monkeypatch, tmp_path) -> None:
     assert got["seed"] == 3
     assert got["out_dir"] == tmp_path
     assert got["timeout"] == 60.0
+    assert got["source_prompt"] is None
+
+
+def test_the_cli_reads_a_prompt_file_and_a_source_prompt(monkeypatch, tmp_path) -> None:
+    got: dict[str, Any] = {}
+
+    def fake_make_clip(prompt: str, **kw: Any) -> make_clip.Result:
+        got.update(kw, prompt=prompt)
+        return make_clip.Result(make_clip.OK, 3, None, 1.0, None)
+
+    monkeypatch.setattr(make_clip, "make_clip", fake_make_clip)
+    text = 'Golden hour. A corgi rides a board\non a wave, with "quotes".'
+    (tmp_path / "p.txt").write_text(text)
+    rc = make_clip.main(
+        ["--prompt-file", str(tmp_path / "p.txt"), "--source-prompt", "a corgi"]
+    )
+    assert rc == 0
+    assert got["prompt"] == text
+    assert got["source_prompt"] == "a corgi"
+
+
+@pytest.mark.parametrize("argv", [[], ["a corgi", "--prompt-file", "p.txt"]])
+def test_the_cli_wants_exactly_one_prompt(argv) -> None:
+    with pytest.raises(SystemExit) as exc:
+        make_clip.main(argv)
+    assert exc.value.code == 2
+
+
+def test_an_unreadable_prompt_file_is_refused(tmp_path) -> None:
+    assert make_clip.main(["--prompt-file", str(tmp_path / "missing.txt")]) == 2
 
 
 # --- the unit file -----------------------------------------------------------

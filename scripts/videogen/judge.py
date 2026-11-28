@@ -54,6 +54,11 @@ judge prompt names them as the reference. The ids, the fixed mtime, the
 random order, the key outside DIR and `ingest` are the same as for clips.
 `--arms-file`, `--prompts` and `--clips` default to the file that defines
 the arms, its prompts file and its prompt list.
+
+**The prompt-rewrite A/B (#1562).** `rewrite-ab-v1.json` defines the arms
+`raw` and `rewrite`, and names `prompts/meme-v1.json`. `rewrite_ab.py` writes
+their runs under its own root, so `blind --arms raw rewrite --root AB` scores
+both arms against the short prompts' checklists, the same way as any clip.
 """
 
 from __future__ import annotations
@@ -99,7 +104,16 @@ logger = logging.getLogger(__name__)
 REPO = pathlib.Path(__file__).resolve().parents[2]
 PROMPTS_FILE = REPO / "benchmarks" / "videogen" / "prompts" / "v1.json"
 ARMS_FILE = REPO / "benchmarks" / "videogen" / "arms-v1.json"
-ARMS_FILES = (ARMS_FILE, FAST_ARMS_FILE, IMAGE_ARMS_FILE, EDIT_ARMS_FILE)
+#: The prompt-rewrite A/B (#1562): arms `raw` and `rewrite`, run by
+#: rewrite_ab.py, scored against the short prompts of meme-v1.json.
+REWRITE_AB_FILE = REPO / "benchmarks" / "videogen" / "rewrite-ab-v1.json"
+ARMS_FILES = (
+    ARMS_FILE,
+    FAST_ARMS_FILE,
+    IMAGE_ARMS_FILE,
+    EDIT_ARMS_FILE,
+    REWRITE_AB_FILE,
+)
 REFUSED = 2
 IMAGE = "image.png"
 #: The folder of an edit prompt's input images, beside the candidates' ids.
@@ -291,7 +305,9 @@ def resolve(
     """(arms file, prompts file, media) for `arms`.
 
     With no `--arms-file`, the one file that defines every arm. With no
-    `--prompts`, the file that the arms file names (or v1.json for video).
+    `--prompts`, the file that the arms file names (v1.json when a video
+    arms file names none). Every video arms file before #1562 names
+    v1.json; the rewrite A/B names meme-v1.json.
     """
     if arms_file is None:
         holders = [
@@ -307,11 +323,11 @@ def resolve(
     data = read_object(arms_file)
     media = str(data.get("media") or "video")
     if prompts_file is None:
-        prompts_file = (
-            arms_file.parent / str(data["prompts"])
-            if media == "image"
-            else PROMPTS_FILE
-        )
+        named = data.get("prompts")
+        if media == "image" or named:
+            prompts_file = arms_file.parent / str(data["prompts"])
+        else:
+            prompts_file = PROMPTS_FILE
     return arms_file, prompts_file, media
 
 
@@ -1090,7 +1106,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument(
         "--prompts",
         type=pathlib.Path,
-        help="default: the prompts file of the arms file (v1.json for video)",
+        help="default: the prompts file the arms file names (else v1.json)",
     )
     b.add_argument(
         "--arms-file",

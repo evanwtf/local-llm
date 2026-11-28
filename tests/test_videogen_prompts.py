@@ -64,3 +64,32 @@ def test_refs_v1_frames_used_the_current_parameters() -> None:
     refs = json.loads(REFS.read_text())
     assert refs["frames"]["params"] == frames.PARAMS
     assert refs["frames"]["font"] == frames.FONT_NAME
+
+
+MEME = ROOT / "benchmarks" / "videogen" / "prompts" / "meme-v1.json"
+#: sha256 of meme-v1.json as frozen for the #1562 A/B.
+MEME_SHA256 = "217be86683c6cf6d9083c177b2e2abb4b21ab108e1dd16a1670ec32818fe1f42"
+
+
+def test_meme_v1_has_six_short_prompts_with_checklists() -> None:
+    data = json.loads(MEME.read_text())
+    assert data["version"] == "meme-v1"
+    clips = data["clips"]
+    assert [c["name"] for c in clips] == [
+        "corgi-surf",
+        "cat-laptop",
+        "raccoon-dj",
+        "hamster-chef",
+        "retriever-cape",
+        "penguin-sled",
+    ]
+    for clip in clips:
+        assert clip["id"] == f"{clip['name']}-v1"
+        assert re.fullmatch(r"[a-z][a-z-]*", clip["name"])
+        assert 7 <= len(clip["checklist"]) <= 10
+        assert len(clip["prompt"].split()) <= 20  # short: the rewrite makes it long
+    assert len(data["defects"]) == 6
+
+
+def test_meme_v1_is_byte_for_byte_frozen() -> None:
+    assert hashlib.sha256(MEME.read_bytes()).hexdigest() == MEME_SHA256
