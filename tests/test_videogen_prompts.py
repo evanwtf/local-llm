@@ -68,7 +68,7 @@ def test_refs_v1_frames_used_the_current_parameters() -> None:
 
 MEME = ROOT / "benchmarks" / "videogen" / "prompts" / "meme-v1.json"
 #: sha256 of meme-v1.json as frozen for the #1562 A/B.
-MEME_SHA256 = "217be86683c6cf6d9083c177b2e2abb4b21ab108e1dd16a1670ec32818fe1f42"
+MEME_SHA256 = "205ab87a41328bd5c44ef37dcd0f9bc7602b10d3b7c912b6548696150c75e9ad"
 
 
 def test_meme_v1_has_six_short_prompts_with_checklists() -> None:
@@ -88,8 +88,24 @@ def test_meme_v1_has_six_short_prompts_with_checklists() -> None:
         assert re.fullmatch(r"[a-z][a-z-]*", clip["name"])
         assert 7 <= len(clip["checklist"]) <= 10
         assert len(clip["prompt"].split()) <= 20  # short: the rewrite makes it long
+        # The action items: checklist numbers about the prompt's verb (#1562).
+        actions = clip["action_items"]
+        assert actions and len(set(actions)) == len(actions)
+        assert all(1 <= n <= len(clip["checklist"]) for n in actions)
     assert len(data["defects"]) == 6
 
 
 def test_meme_v1_is_byte_for_byte_frozen() -> None:
     assert hashlib.sha256(MEME.read_bytes()).hexdigest() == MEME_SHA256
+
+
+def test_meme_v1_tags_the_actions_that_failed_in_1559() -> None:
+    """corgi-surf missed surfing; cat-laptop missed the slam (#1559)."""
+    clips = {c["name"]: c for c in json.loads(MEME.read_text())["clips"]}
+
+    def action_text(name: str) -> str:
+        c = clips[name]
+        return " ".join(c["checklist"][n - 1] for n in c["action_items"])
+
+    assert "surfboard moves across the water" in action_text("corgi-surf")
+    assert "fast, hard push" in action_text("cat-laptop")

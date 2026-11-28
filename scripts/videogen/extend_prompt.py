@@ -27,10 +27,13 @@ templates on vLLM read). A template without that switch ignores it;
 `<think>...</think>` block that still comes back is removed, and so is
 everything before a lone `</think>`.
 
-**Outcomes.** `ok`; `server_down` (no connection); `timeout`; `failed` (an
-HTTP error, or a reply that is not a chat completion); `empty` (no text left
-after the think block is removed); `truncated` (the reply hit the token
-limit, so the rewrite is cut off). Only `ok` gives a rewrite. Upstream uses the
+**Outcomes.** `ok` (finish reason `stop`, and text); `server_down` (no
+connection); `timeout`; `failed` (an HTTP error, a reply that is not a chat
+completion, any finish reason other than `stop` or `length`, or text that is
+not valid UTF-8); `empty` (no text left after the think block is removed);
+`truncated` (finish reason `length`: the reply hit the token limit, so the
+rewrite is cut off). Only `ok` gives a rewrite. A prompt that is not valid
+UTF-8 (a lone surrogate) is refused. Upstream uses the
 original prompt when its rewrite fails; this script reports the failure
 instead, and its caller decides.
 
@@ -226,6 +229,20 @@ def strip_thinking(text: str) -> str:
     return text.strip()
 
 
+def is_utf8(text: str) -> bool:
+    """False when `text` holds a lone surrogate, which UTF-8 cannot encode."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def loggable(text: str) -> str:
+    """`text` with any lone surrogate escaped, so a log line can hold it."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def is_timeout(err: BaseException) -> bool:
     reason = getattr(err, "reason", None)
     return isinstance(err, TimeoutError) or isinstance(reason, TimeoutError)
@@ -296,7 +313,7 @@ def extend(
     original = prompt.strip()
     row: dict[str, Any] = {
         "time": generate.iso(deps.now()),
-        "original": original[:LOG_CHARS],
+        "original": loggable(original[:LOG_CHARS]),
         "rewrite": None,
         "model": model,
         "server": server,
@@ -319,7 +336,7 @@ def extend(
         row["outcome"] = outcome
         row["error"] = error
         if text is not None:
-            row["rewrite"] = text[:LOG_CHARS]
+            row["rewrite"] = loggable(text[:LOG_CHARS])
         append_line(log, row)
         if error:
             logger.error("%s: %s", outcome, error)
@@ -343,6 +360,8 @@ def extend(
         return Rewrite(REFUSED, original, None, seed, None, None, None, None, str(err))
     if not original:
         return done(REFUSED, "the prompt is empty")
+    if not is_utf8(original):
+        return done(REFUSED, "the prompt is not valid UTF-8 text (a lone surrogate)")
     try:
         system = load_system_prompt(system_file)
     except Refused as err:
@@ -386,6 +405,12 @@ def extend(
         )
     if not text:
         return done(EMPTY, "no rewrite text after the thinking was removed")
+    if finish != "stop":
+        return done(
+            FAILED, f"the finish reason is {finish!r}, not 'stop'; not a rewrite", text
+        )
+    if not is_utf8(text):
+        return done(FAILED, "the rewrite is not valid UTF-8 text", text)
     result = done(OK, text=text)
     logger.info(
         "%.1f s, %s completion tokens, %d words",

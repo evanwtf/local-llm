@@ -343,3 +343,50 @@ def test_the_cli_passes_its_flags(monkeypatch, tmp_path) -> None:
     assert got["seed"] == 3
     assert got["thinking_switch"] is False
     assert got["log"] == tmp_path / "l.jsonl"
+
+
+# --- review fixes (#1562) ----------------------------------------------------
+
+
+@pytest.mark.parametrize("finish", [None, "abort", "content_filter", "tool_calls"])
+def test_only_finish_reason_stop_is_a_rewrite(tmp_path, finish) -> None:
+    body = json.loads(completion())
+    body["choices"][0]["finish_reason"] = finish
+    reply = extend_prompt.HttpReply(200, json.dumps(body).encode())
+    result = run(tmp_path, Fake(reply=reply))
+    assert result.outcome == extend_prompt.FAILED
+    assert result.text is None
+    assert rows(tmp_path)[0]["rewrite"] == REWRITE  # kept in the log, for a look
+
+
+def test_a_lone_surrogate_prompt_is_refused_and_logged(tmp_path) -> None:
+    fake = Fake()
+    result = run(tmp_path, fake, prompt="a corgi \ud800")
+    assert result.outcome == extend_prompt.REFUSED
+    assert fake.posts == []
+    assert rows(tmp_path)[0]["original"] == "a corgi \\ud800"
+
+
+def test_a_lone_surrogate_in_the_reply_fails_and_is_logged(tmp_path) -> None:
+    # JSON may carry a lone surrogate as an escape; json.loads accepts it.
+    body = completion("A corgi \ud800 surfs.")
+    assert b"\\ud800" in body
+    result = run(tmp_path, Fake(reply=extend_prompt.HttpReply(200, body)))
+    assert result.outcome == extend_prompt.FAILED
+    assert "UTF-8" in (result.error or "")
+    assert rows(tmp_path)[0]["rewrite"] == "A corgi \\ud800 surfs."
+
+
+def test_the_license_text_ships_beside_the_system_prompt() -> None:
+    data = json.loads(extend_prompt.SYSTEM_PROMPT_FILE.read_text())
+    license_file = extend_prompt.SYSTEM_PROMPT_FILE.parent / data["license_file"]
+    text = license_file.read_text()
+    assert "Apache License" in text and "Version 2.0, January 2004" in text
+    assert "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION" in text
+
+
+def test_the_note_says_upstream_defaults_to_zh_and_this_uses_en() -> None:
+    data = json.loads(extend_prompt.SYSTEM_PROMPT_FILE.read_text())
+    assert (
+        "zh" in data["why_this_one"] and "en prompt on purpose" in data["why_this_one"]
+    )

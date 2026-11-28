@@ -1,7 +1,7 @@
 {
   "version": "meme-v1",
   "frozen": "2026-11-28",
-  "note": "Short meme prompts for the prompt-rewrite A/B (#1562). Each prompt has a clear action, a costume or prop, and a setting. The judge scores every clip, raw or rewritten, against the checklist of the short prompt here. The first three are the #1559 test prompts: corgi-surf and cat-laptop missed their action, raccoon-dj passed. A change to a prompt or a checklist is a new version file. Each entry's 'name' is the run directory's prompt name.",
+  "note": "Short meme prompts for the prompt-rewrite A/B (#1562). Each prompt has a clear action, a costume or prop, and a setting. The judge scores every clip, raw or rewritten, against the checklist of the short prompt here. The first three are the #1559 test prompts: corgi-surf and cat-laptop missed their action, raccoon-dj passed. A change to a prompt or a checklist is a new version file. Each entry's 'name' is the run directory's prompt name. 'action_items' lists the checklist numbers (1-based) about the prompt's action, the verb; rewrite_ab.py report scores them on their own as well.",
   "template": "subject in a costume or with a prop; action; setting",
   "defects": [
     "extra, missing or merged legs, paws or tails",
@@ -24,6 +24,10 @@
         "The surfboard moves across the water with the corgi on it.",
         "A wave rolls or breaks near the surfboard.",
         "The sun is low, or the sky or light is orange, pink or gold."
+      ],
+      "action_items": [
+        4,
+        5
       ]
     },
     {
@@ -41,6 +45,12 @@
         "After the laptop is shut, the cat moves away from the table.",
         "The cat leaves the frame or goes out through a door by the end.",
         "The room is a meeting room: a table with chairs around it."
+      ],
+      "action_items": [
+        6,
+        7,
+        8,
+        9
       ]
     },
     {
@@ -57,6 +67,11 @@
         "The room is dark, like a nightclub.",
         "A crowd stands in front of the DJ.",
         "People in the crowd raise their arms, jump or cheer."
+      ],
+      "action_items": [
+        4,
+        5,
+        9
       ]
     },
     {
@@ -72,6 +87,10 @@
         "The pancake comes down into the pan again.",
         "The room is a kitchen: a stove, counters or cabinets.",
         "Sunlight comes into the kitchen, from a window or as bright warm light."
+      ],
+      "action_items": [
+        5,
+        6
       ]
     },
     {
@@ -87,6 +106,11 @@
         "There is a frisbee in the air.",
         "The dog has the frisbee in its mouth by the end.",
         "The place is a park: grass and trees."
+      ],
+      "action_items": [
+        4,
+        5,
+        7
       ]
     },
     {
@@ -102,6 +126,11 @@
         "The ground is covered with snow.",
         "The penguin lifts a flipper and waves it.",
         "The penguin faces the camera when it waves."
+      ],
+      "action_items": [
+        5,
+        7,
+        8
       ]
     }
   ]
