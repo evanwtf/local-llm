@@ -1,0 +1,12 @@
+2026-11-28T12:40:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 2026-11-28T17:40:34Z (12:40:34 EST) | harness b739c8e
+2026-11-28T12:40:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]   machine: aarch64, ?, 20 cores, 121.7 GiB, NVIDIA GB10, [N/A], confinement bwrap
+2026-11-28T12:40:35-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 2126624645118136659  VERIFIED post  @plotarmordev  Sat Nov 28 10:30:00 +0000 2026  via fxtwitter
+2026-11-28T12:40:35-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]     Cool to see NVIDIA Flare v0.4.0 add GPU lossless KV compression, cutting revisit waits 3.9x in their runs.  On two DGX Sparks, Qwen 3.8 Flash Next continuation wait dropped from 229.8s to 170.6s
+2026-11-28T12:40:35-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 2126624645474554074  VERIFIED reply  @plotarmordev  Sat Nov 28 10:30:00 +0000 2026  via fxtwitter
+2026-11-28T12:40:35-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]     Parallel Engram gathers are in there too, cutting 128K DeepSeek V4.1 Flash GPU wait from 3,769 ms down to 21.3 ms: https://github.com/NVIDIA/hyperflare-inference/releases/tag/v0.4.0
+2026-11-28T12:40:35-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:40:35-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] Verified 2: 2 confirmed, 0 not.
+2026-11-28T12:40:35-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] Paste onto the issue:
+2026-11-28T12:40:35-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-11-28: post exists, authored by @plotarmordev, posted Sat Nov 28 10:30:00 +0000 2026.
+2026-11-28T12:40:35-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-11-28: post exists, authored by @plotarmordev, posted Sat Nov 28 10:30:00 +0000 2026.
+2026-11-28T12:40:35-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/verify-posts-Cortex-X925-GB10-20261128T174034Z.log

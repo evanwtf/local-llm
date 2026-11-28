@@ -1,0 +1,27 @@
+# grok sweep (dgx), q1
+# requested window: last 24 hours
+# written:  2026-11-28T17:32:29Z  (local: 2026-11-28 12:32:29 EST)
+# query:    Search X for posts and replies from @MiaAI_lab, @sudoingX, @0xSero, @jayleaton, @ashxhart, @no_stp_on_snek, @Raullen, @Brooooook_lyn, @bleysg, @ViC305, @yume_arasaki, @sfxnz, @plotarmordev, @AlexanderChopra, @JoesInvestments, @mrru5s3ll in the last 24 hours about running LLMs on NVIDIA DGX Spark or GB10 (one or two Sparks): vLLM, TensorFold, SGLang, TensorRT-LLM, Hyperflare, NVFP4, FP8, EXL3 recipes, two-node tensor parallel, coding agents. Output ONE bullet per post and nothing else -- no preamble, no summary: - <UTC timestamp> | @handle | <post URL> | <the claim in one sentence> Omit any item without both a URL and a UTC timestamp. If nothing matches, output exactly: NO RESULTS
+
+I'll search X for those accounts over the last 24 hours and keep only posts that name DGX Spark or GB10 runtimes.
+
+The first pass found several Spark posts. I'll check the other accounts and pull thread context so short replies are not dropped or misread.
+
+- 2026-11-28 17:07:58 UTC | @MiaAI_lab | https://x.com/MiaAI_lab/status/2126724793890168974 | The Inkling 2 Small recipe will run on two DGX Sparks.
+- 2026-11-28 17:07:21 UTC | @MiaAI_lab | https://x.com/MiaAI_lab/status/2126724639929872531 | Mia confirms the Inkling 2 Small DGX Spark recipe targets two Sparks.
+- 2026-11-28 16:46:46 UTC | @MiaAI_lab | https://x.com/MiaAI_lab/status/2126719460010565888 | One DGX Spark does not have enough memory to run Qwen3.8-Flash-Next and Inkling 2 Mini together.
+- 2026-11-28 13:51:46 UTC | @plotarmordev | https://x.com/plotarmordev/status/2126675421513363804 | On one Spark, TF_INKLING2_LONE_COSTS=1 in Mia's recipe moved greedy 4-stream code from 359.1 to 386.0 tok/s and sampled 8-stream chat from 309.2 to 283.4 tok/s, so he left it off.
+- 2026-11-28 13:51:45 UTC | @plotarmordev | https://x.com/plotarmordev/status/2126675417301934248 | One built-in draft toggle on a DGX Spark raised Inkling 2 Mini greedy coding 7.5% and cut sampled chat throughput 8.3%.
+- 2026-11-28 10:30:00 UTC | @plotarmordev | https://x.com/plotarmordev/status/2126624645474554074 | Hyperflare v0.4.0 parallel Engram gathers cut 128K DeepSeek V4.1 Flash GPU wait from 3,769 ms to 21.3 ms.
+- 2026-11-28 10:30:00 UTC | @plotarmordev | https://x.com/plotarmordev/status/2126624645118136659 | On two DGX Sparks, Hyperflare v0.4.0 GPU lossless KV compression cut Qwen 3.8 Flash Next continuation wait from 229.8 s to 170.6 s.
+- 2026-11-28 10:28:01 UTC | @MiaAI_lab | https://x.com/MiaAI_lab/status/2126624145484226777 | An Inkling 2 Small recipe for DGX Sparks is in the works.
+- 2026-11-28 07:48:22 UTC | @sudoingX | https://x.com/sudoingX/status/2126583966992060698 | LingSante 3.1 Air VL on two DGX Sparks caught 15 of 15 out-of-range lab values, flagged 0 of 13 normal ones, and decoded at 46 tok/s.
+- 2026-11-28 07:21:27 UTC | @sudoingX | https://x.com/sudoingX/status/2126577195397365944 | She links inclusionAI/LingSante-3.1-air-VL as the model from the two-DGX-Spark run.
+- 2026-11-28 07:21:27 UTC | @sudoingX | https://x.com/sudoingX/status/2126577191668564468 | LingSante 3.1 Air VL on two DGX Sparks read five pill labels correctly in 10 of 10 runs at 46 tok/s, but 7 of 10 still scheduled calcium too close to levothyroxine.
+- 2026-11-28 06:45:07 UTC | @ViC305 | https://x.com/ViC305/status/2126568051504251372 | Cruz says OpenMed's experimental 27B medical models would pair with his caregiver dashboard that runs on one DGX Spark.
+- 2026-11-28 03:11:59 UTC | @ViC305 | https://x.com/ViC305/status/2126514413360533650 | A caregiver dashboard and a SAGE-REXL3 Ling Sante 3.1 Flash quant at 1.51 bits per weight both run on one DGX Spark at 28–30 tok/s and flagged 3 of 3 planted drug interactions.
+- 2026-11-27 22:58:14 UTC | @ashxhart | https://x.com/ashxhart/status/2126450557053276626 | TensorFold 1.3.7 lets DSpark on CUDA draft for every open stream in one pass, fixes two-GPU Flash Next decode, and makes Qwen FP8 KV tokens match with PDL on or off.
+- 2026-11-27 20:26:50 UTC | @sfxnz | https://x.com/sfxnz/status/2126412451994382485 | Improvements for DeepSeek v4.1-flash 1017 on two DGX Sparks should land in the next few days.
+- 2026-11-27 18:41:53 UTC | @MiaAI_lab | https://x.com/MiaAI_lab/status/2126386044216254809 | The Inkling-2-Mini DGX Spark recipe is based on TensorFold.
+- 2026-11-27 18:35:11 UTC | @ViC305 | https://x.com/ViC305/status/2126384355677475240 | Cruz calls the model under test a great one-Spark model.
+- 2026-11-27 18:05:12 UTC | @MiaAI_lab | https://x.com/MiaAI_lab/status/2126376811819098501 | Mia asks to hear about any issue in a DGX Spark retest of her Inkling 2 Mini kit.

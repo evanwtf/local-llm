@@ -1,0 +1,235 @@
+2026-11-28T12:32:31-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 2026-11-28T17:32:31Z (12:32:31 EST) | harness b739c8e
+2026-11-28T12:32:31-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]   machine: aarch64, ?, 20 cores, 121.7 GiB, NVIDIA GB10, [N/A], confinement bwrap
+2026-11-28T12:32:31-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] Upstream sweep since 2026-11-27T21:32:31Z (20h) -- dgx: 21 repos
+
+2026-11-28T12:32:32-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == antirez/ds4 -- DwarfStar: the M5 Max's DeepSeek-V4-Flash and lighter Flash-Next picks
+2026-11-28T12:32:32-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #1372 Add Inkling 2 Mini (Metal): loader, CPU reference, sessions, batched decode, d
+2026-11-28T12:32:32-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #1360 Keep Metal queues warm for distributed Kimi inference
+2026-11-28T12:32:32-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #1353 K3: bound SSD streaming memory and accelerate Metal prefill/decode
+2026-11-28T12:32:32-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == ggml-org/llama.cpp -- the mainline engine pick; `qwen4exp` IS Qwen3.8-Flash-Next
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    releases: b12835, b12833, b12832, b12831, b12830, b12828, b12827, b12823, b12822, b12821
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    metal : keep ADD chain fusion independent of batch size (#33217)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    HIP: implement a ddp path for sum reduction operator (#32215)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    server tests : add small-test, a 95M multimodal fixture covering toolcalls, vision and MTP (#28815)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    agents: rework, add instruction for writing human-facing messages (#33157)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    HIP: few-row MMQ with WMMA for RDNA3.5 (#32224)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    TP: can assign data to single device (#32983)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    CUDA: fix dp4a MMQ compiler hint for CUDA 13 (#33064)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    webgpu : add CONV_TRANSPOSE_1D support (#32719)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ggml : add CONCAT backward pass (#32151)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ggml-cpu: optimize s390x vector intrinsic (#32253)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    chat : Allow K2 Horizon tool call during thought (#32993)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    tests : use the fused mul_mat tolerance for LOOP_CTRL (#33238)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 2 more
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #33243 ggml : add Q2_0M quantization for KV cache (CPU + Vulkan)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #33248 llama_moe_cache: add disk-backed host cache
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #33256 ggml : use a separate host weight copy for each split
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #31802 ggml-cuda: fused q8_0/q4_0/f8_e4m3 KV dequant in the MMA flash-attention kerne
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #33164 unicode : speed up tokenization
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #32700 ggml : add HRX backend (experimental, TinyStories-15M)
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #33258 HIP: gfx906 MMVQ kernels for Q1_0 and Q2_0
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #33154 sycl : add ESIMD DMMV for reordered IQ3_S single-column decode
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
+2026-11-28T12:32:34-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:36-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == ollama/ollama -- the 31 GB entry point; MLX runtime on the Mac, cuda_v13 on the DGX
+2026-11-28T12:32:36-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #19986 inkling2: resolve an explicit off to the lowest usable level
+2026-11-28T12:32:36-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #19984 README: add AI Support Copilot to community integrations
+2026-11-28T12:32:36-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #19983 README: add AI Code Review Bot to community integrations
+2026-11-28T12:32:36-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #19261 README: add Knovum community integration
+2026-11-28T12:32:36-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #19981 install: prefer NVIDIA path on mixed GPU hosts
+2026-11-28T12:32:36-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #19907 discover: count kernel-reported available memory on macOS
+2026-11-28T12:32:36-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #19980 README: add PromptLedger community integration
+2026-11-28T12:32:36-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #19979 docs: clarify NVIDIA driver checks on Linux
+2026-11-28T12:32:36-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 30 more open PRs
+2026-11-28T12:32:36-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == anomalyco/opencode -- our only client
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    fix(session-ui): keep subagent cards apart in the current timeline (#66918)
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    test(app): expect the Automations entry in Home and vertical tabs e2e tests (#67000)
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    fix(app): keep the inbox from opening tabs or taking tab shortcuts (#66496)
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    fix(session-ui): truncate tool group labels that name many tools (#66821)
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    feat(site): link the iPhone app to the App Store (#66989)
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    fix(site): finish the docs UI labels and stamp intentional English (#66964)
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    fix(cli-rs): treat an empty XDG_STATE_HOME as unset, and pin the P-TUI clock (#66959)
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    fix(release): accept localized docs routes in site targets (#66957)
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    fix(data): localize remaining zh data page copy (#66937)
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    fix(core): parse MCP server configs once before connecting or signing in (#66931)
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    feat(cli-rs): find in session, and the TUI fixes since #66776 (#66875)
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    fix(site): tidy the docs Console nav key in the dictionaries (#66930)
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 20 more
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #67010 fix(tui): pass opencode.json plugin options to TUI plugins
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #66990 feat(core): Add `subagent_wakeup` config to end the turn after subagent tool c
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #67006 fix(session-ui): fix current-timeline error card trigger height and tighten su
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #67004 fix(tui): label truncated shell output accurately
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #66998 fix(core): stop showing deselected agent instructions in the system prompt
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #66181 docs: add Persian localization for the v1 docs
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #66829 feat(app): add OpenCode Go settings page
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #66992 feat(plugin): export session hook types and document tool renames
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
+2026-11-28T12:32:38-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:39-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == evanwtf/local-llm -- this project
+2026-11-28T12:32:39-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    videogen: lock fast-arms-v1.json after the #1412 timing probes (#1557)
+2026-11-28T12:32:39-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    videogen: the few-step arms for the meme-bot screen (#1412) (#1556)
+2026-11-28T12:32:39-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    results: Ling-3.1-flash-1019 on TensorFold TP2, thinking off, MTP drafts off: the 3 stage-1 timeouts rerun (3/3 pass; time stop) (#1309) (#1555)
+2026-11-28T12:32:39-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ling31: a drafts-off arm, and checks that prove each arm (#1309) (#1554)
+2026-11-28T12:32:39-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ling31: check-thinking reads a timeout's partial reasoning count (#1309) (#1553)
+2026-11-28T12:32:39-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    watchdog: judge native TensorFold by its running-request gauge (#1545) (#1552)
+2026-11-28T12:32:39-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    results: Ling-3.1-flash-1019 EXL3 on bertholomus TensorFold TP2, thinking off, two Sparks (failure stop at 3 of 8; screened out) (#1309) (#1551)
+2026-11-28T12:32:39-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    backend: Ling-3.1-flash-1019 EXL3 on bertholomus TensorFold TP2, thinking off (#1309) (#1550)
+2026-11-28T12:32:39-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    sources: dgx sweep 2026-11-27-16-44-54 (surfaces 1-6; X held back) (#1549)
+2026-11-28T12:32:39-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    watchdog: judge vLLM, SGLang and llama.cpp idle by the engine's own signal; heartbeat uses the 13 W GB10 floor (#1453, #1454) (#1547)
+2026-11-28T12:32:39-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:40-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == evanwtf/gmail-archive -- the excision tasks' target repository
+2026-11-28T12:32:40-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-11-28T12:32:40-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == vllm-project/vllm -- NVFP4/FP8 serving on Blackwell; the two-Spark pick's engine (#1160)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Bugfix] Defer Nemotron diffusion prompt logprobs until first token output (#69143)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [ROCm][MiniMax] Enable UMBP KV offloading with M3 and M3.1 mono decode (#68646)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Perf][UMBP] Ask the other ranks only about objects the first rank holds (#67943)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [ROCm][Perf] Extend ROCM_SEGMENTED_ATTN to D=512 for Gemma 4 (#62666)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Bugfix][Model] Enable Inkling 2 expert GEMMs on Rubin (SM107) (#70185)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Performance][Multimodal] Cache interpolated get_abs_pos embeddings in vision encoders (#70136)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Perf][Qwen4Exp] Use FP8 Q for QSA attention with an FP8 KV cache (#70349)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Perf][Model] Export Bailing V2.5 linear attention prefill checkpoints (#69244)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Perf][Qwen4Exp] HC up-gate kernel restructure, early PDL trigger, SM100 down from M = 9 (#70329)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [CPU] Support DeepSeekV3 routing in x86 int4/int8 MoE experts (#69889)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Bugfix][MoE] Skip non-local experts before parameter lookup during EP requantization (#70018)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Kernel][Perf] Fused GDN MTP: support 16-token verify windows (#70253)
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 17 more
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #67859 [Bugfix] Run FlexAttention on hybrid models with large KV blocks
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #67715 [Bugfix][LoRA] Fail only the request when an adapter cannot be loaded
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #67714 [Bugfix][Core] Stop starving a request that waits for a LoRA slot
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #60478 [Perf][Model][Multimodal] Batch Gemma 4 vision pooler and fuse vision/audio RM
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #69127 [Model] Add MiniCPM5-15B-A2.5B support
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #70518 [Perf][Attention] Two-pass head_dim-512 PrefixLM prefill on SM80 in the Triton
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #69501 [Bugfix][ROCm] Require K % 64 == 0 in the hipBLASLt per-token FP8 linear kerne
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #68189 [Bugfix][ROCm][DSv4.1] Fix online fp8_per_channel on gfx942 with and without -
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
+2026-11-28T12:32:42-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == NVIDIA/TensorRT-LLM -- the other CUDA-native path to NVFP4 on the Spark (#293, #299)
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [TRTLLM-14855][chore] BREAKING: Remove the layout compatibility shims (#22257)
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [None][doc] Modeling V2 Tech blog (#22875)
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [None][perf] VisualGen: capture transformer blocks as CUDA graphs with Cache-DiT (#22587)
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [None][feat] MegaMoE: re-sync the vendored kernels and run the SM107 gen-phase defaults on the decode scheduler (#22663)
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [TRTLLM-16290][feat] Support MiniMax-M3 sparse KV offload (#22410)
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [TRTLLM-18290][refactor] Add opt-in Modeling V2 pipelines for MiniMax-H3 and FastH3 (#22633)
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [None][infra] Check in most recent lock file from nightly pipeline
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [https://nvbugs/7126078][fix] Restore snapshot probe coverage (#22914)
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [TRTLLM-17262][refactor] Split the disaggregated server's entry-point wrapper into prepare, run, finish and serialize steps (#21442)
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [None][fix] Anthropic Messages: answer an over-length prompt with "prompt is too long", before any stream (#21107)
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [TRTLLM-17679][feat] KernelBuilder build mode and autotuner tune mode on per-rank worker processes; JIT builds shared within a node by default (#22374)
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [TRTLLM-17271][refactor] Stop trtllm-serve launchers from mutating caller-owned config dicts (#21394)
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #21818 [#21801][fix] Port FLA Triton kernels off tl.make_block_ptr
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #22660 [TRTLLM-17818][feat] Kimi K3.1 Pro modeling_v2: MXFP4 and NVFP4 targets for GB
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #22470 [TRTLLM-16622][fix] Disagg GEN: retire a timed-out KV receive on every TP rank
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #23013 [TRTLLM-18291][refactor] Retire MiniMax-H3 Modeling V1 and run DeCo-Attention 
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #22368 [TRTLLM-16622][perf] DeepSeek-V4.1: CSA2 small-M decode with keys-as-M direct 
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #22100 [None][feat] Adaptive EPLB: replicate hot experts and token re-route while dec
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #22083 [None][feat] Add KV-cache transfer and executor observability metrics
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #21802 [None][fix] Reject Eagle3 d2t maps that do not match t2d
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
+2026-11-28T12:32:44-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == NVIDIA/hyperflare-inference -- NVIDIA Hyperflare: a Rust server for SM121, for coding agents (#1207, #1459)
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    releases: v0.4.1
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    helios: stamp terminal retirement start time on retiring boundary captures (#569)
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    planning: support checkpoint context ceilings and RecipeParameters.adjust_context (#212)
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    Bound optional Endpoint checkpoint eviction by age-discounted marginal gain (#568)
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    perf(helios): continuously refill Unix io_uring Engram disk lanes with fixed files (#561)
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    perf(engram): add graph-driven advisory lookahead prefetch for disk-backed tables (#566)
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    Support integrated GA10B GPUs, adaptive executor parking, and explicit memory limits
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    Fix DispatchRing commit-before-launch deadlock and strengthen TP verification
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    Require agents to refuse Design-Signed-Off-By on principle violations
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    perf(ignition): defer full cyclic GC to phase boundaries and reuse composition race sessions (#559)
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #550 Restore prefix checkpoints on prefill catalogs without terminal prefill
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #554 DRAFT: engram: read row-cache misses from an Engram store host over RDMA READ
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #540 Retain bounded timing-refresh credit across idle and exclude readiness wait
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #548 Add per-request histograms and vLLM-parity request metrics
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #560 Emit vLLM-compatible per-request metrics from runtime instants
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #484 Stride state_transfer._copy_rows tiles within CUDA's gridDim.y limit
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #549 Report KV pages held by active requests
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #562 Report the first content token of per-request metrics in streams
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 1 more open PRs
+2026-11-28T12:32:46-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == sgl-project/sglang -- aggregate multi-stream serving; the DGX's throughput emphasis (#307)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Feat] paged-experts: runners that sum the top-k outputs themselves (#53398)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Fix] security/multimodal: Redact media from loader errors (#37449)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Perf] mem_cache: Lease only the restore windows on Mooncake lookups (#53586)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Feat] diffusion/disaggregation: Add declarative stage deployments (#45394)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Perf] diffusion/magi2: Run the adapters on each rank's own rows (#53501)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Fix] diffusion: Reject unservable LLaDA-Image edits at request validation (#43652)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Fix] security/diffusion: Block arbitrary file writes via extra_sampling_params in /rollout/generate (#51564)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Fix] mooncake: Report L3 bandwidth from the bytes each call moved (#50948)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Perf] [NVIDIA] allreduce: Stop auto-enabling FlashInfer AllReduce Fusion on SM90 (#51146)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Fix] compressed-tensors: Expand fused layers in the ignore list without a packed_modules_mapping (#52305)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Fix] awq: Match modules_to_not_convert against a fused layer's shards (#52304)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    [Refactor] multimodal_gen: Share request-size alignment across sampling params (1/5: hook + Anima) (#50944)
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 73 more
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #33726 [Fix] bcg: preserve Qwen3-VL DeepStack inputs during replay
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #52327 [Doc] cookbook: Tune Hy4 High-Throughput concurrency
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #53781 [CI] hicache: Set Qwen3.5 file-backend page size explicitly
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #53769 [Fix] hicache: Stop storage workers before releasing host buffers
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #51878 [Feat] [NPU] moe: Add eager Paged Experts support on Ascend
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #53774 [Test] hicache: Migrate Qwen3.5 accuracy evaluation to sgl-eval
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #53116 [Feat] flashinfer-autotune: Persist multi-rank tactics in per-rank managed v2 
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #48072 [Perf] [NVIDIA] dp-attention: Route the padding rows of the TP-MoE gather to n
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
+2026-11-28T12:32:47-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:49-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/Qwen3.8-Flash-Next-Dual-DGX-Sparks -- the Qwen3.8-Flash-Next two-node recipe we run (#663, #664)
+2026-11-28T12:32:49-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-11-28T12:32:49-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:50-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/GLM-5.3-Flash-EXL3-2x-DGX-Sparks -- the GLM-5.3-Flash EXL3 two-node recipe we run (#648)
+2026-11-28T12:32:50-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-11-28T12:32:50-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:51-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/MiMo-V2.6-Flash-2x-DGX-Sparks -- the MiMo-V2.6-Flash SGLang two-node recipe we run (#672)
+2026-11-28T12:32:51-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-11-28T12:32:51-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:51-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/DeepSeek-v4.1-Flash-EXL3-2x-DGX-Sparks -- DeepSeek V4.1 Flash EXL3 on two Sparks, measured (#685)
+2026-11-28T12:32:51-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-11-28T12:32:51-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == ashhart/TensorFold -- the engine under the cluster's leading GLM arms (#892, #897)
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    releases: v1.3.7
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    changelog: each line once under Unreleased
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    changelog: #5505's line from lines/5505.txt in place of its own
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    changelog: rows_test: separate the regular-file and block-file temporary paths
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    rows_test: separate the regular-file and block-file temporary paths
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    changelog: #5502 under Unreleased
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    changelog: #3446 under Unreleased
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    changelog: #5502 under Unreleased
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    changelog: #5502's line
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    flashnext cuda: plan no snapshot slots for paged KV, so the prompt cache is kept whole
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    changelog: #3446 under Unreleased
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    changelog: #3446 under Unreleased
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    dspark: every statics staging region starts int64-aligned
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 88 more
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #3165 lane host: --stall-seconds marks a stalled engine unavailable, --stall-exit re
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #5418 glm cuda tp2: opt-in cold-prefill stage ledger (TF_GLM_PREFILL_TRACE)
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #1446 EXL3 Flash Next: draft lane guard for offloaded experts (8/8)
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #1394 lfm2: DSpark drafting with owned context and confidence scheduling
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #5348 serve: under --confidential, errors and log lines carry fixed messages, allowe
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #5538 cuda ernie5_5: the output gate, z times bf16(sigmoid(g)) at torch's roundings,
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #5113 DeepSeek-V4.1 Metal lane: load and run an EXL3 pack through the exact EXL3 ker
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    PR #4273 DeepSeek-V4.1 EXL3: additive GLPv3 steering for standalone CUDA
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
+2026-11-28T12:32:53-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:54-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/GLM-5.3-Flash-EXL3-2x-DGX-Sparks-TensorFold -- the two-Spark fast option's recipe: GLM-5.3-Flash EXL3 on TensorFold (#892)
+2026-11-28T12:32:54-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-11-28T12:32:54-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:55-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == jayleaton/glm53-tensorfold-spark -- GLM-5.3-Flash on TensorFold, a kept arm (#840)
+2026-11-28T12:32:55-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-11-28T12:32:55-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:56-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == jayleaton/deepseek-v41-tensorfold-spark -- DeepSeek-V4.1-Flash on TensorFold, measured (#919)
+2026-11-28T12:32:56-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    Route head, engram.wkv, and DSpark main_proj onto dense3 and fuse r1 DSpark passes (patch 0095)
+2026-11-28T12:32:56-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    Zero-spill sm_121 x3ld expert decode and RT=8 router prefetch (patch 0094)
+2026-11-28T12:32:56-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    Retain 4K prefill workspace above retain floor with low-memory eviction (patch 0093)
+2026-11-28T12:32:56-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    Tune sm_121 x3gm v3 defaults and skip idle RoCE CQ polling (patch 0092) (#107)
+2026-11-28T12:32:56-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:57-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == kindlingai/glm-5.3-flash-gx10 -- GLM-5.3-Flash NVFP4 on vLLM, cut by the screen (#896)
+2026-11-28T12:32:57-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-11-28T12:32:57-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:58-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == sudoingX/dgx-spark-deepseek-v41 -- the two-Spark pick's stack: DeepSeek-1017 EXL3 on vLLM (#1160, #1244)
+2026-11-28T12:32:58-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-11-28T12:32:58-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:59-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks -- DeepSeek-1017 EAQ on TensorFold, the best hidden re-grade (#1168, #1246)
+2026-11-28T12:32:59-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-11-28T12:32:59-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] 
+2026-11-28T12:32:59-0500 INFO [b739c8e@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261128T173231Z.log
