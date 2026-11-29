@@ -125,37 +125,45 @@ class AlwaysLoaded:
         return f"{self.phrase} (#{self.issue})"
 
 
-def _fastwan_target() -> tuple[int, str]:
-    """FastWan's port and model, from the arm block make_clip reads."""
-    return clip_log.fastwan_server(clip_log.FAST_ARMS_FILE)
+def _video_target(arm: str) -> Callable[[], tuple[int, str]]:
+    """The video arm's port and model, from the arm block make_clip reads."""
+    return lambda: clip_log.video_server(arm, clip_log.FAST_ARMS_FILE)
 
 
 def _rewrite_target() -> tuple[int, str]:
     return clip_log.REWRITE_PORT, clip_log.REWRITE_MODEL
 
 
+def always_loaded(video_arm: str) -> tuple[AlwaysLoaded, ...]:
+    """The always-loaded units when make_clip's default arm is `video_arm`:
+    that arm's unit on the head (#1592), the rewrite LLM on the worker."""
+    video = clip_log.VIDEO_UNITS[video_arm]
+    return (
+        AlwaysLoaded(
+            "head",
+            video.unit,
+            video.name,
+            video.name,
+            video.issue,
+            "make_clip.py refuses, so no clip can be made",
+            _video_target(video_arm),
+        ),
+        AlwaysLoaded(
+            "worker",
+            clip_log.REWRITE_UNIT,
+            "rewrite LLM",
+            "the rewrite LLM",
+            1566,
+            "make_clip.py sends the raw prompt, so every clip is a raw clip",
+            _rewrite_target,
+        ),
+    )
+
+
 #: The always-loaded units (#1569). The one place that lists them: the probe,
-#: the **Units:** line, the warnings and the power reason all read it.
-ALWAYS_LOADED = (
-    AlwaysLoaded(
-        "head",
-        clip_log.FASTWAN_UNIT,
-        "FastWan",
-        "FastWan",
-        1559,
-        "make_clip.py refuses, so no clip can be made",
-        _fastwan_target,
-    ),
-    AlwaysLoaded(
-        "worker",
-        clip_log.REWRITE_UNIT,
-        "rewrite LLM",
-        "the rewrite LLM",
-        1566,
-        "make_clip.py sends the raw prompt, so every clip is a raw clip",
-        _rewrite_target,
-    ),
-)
+#: the **Units:** line, the warnings and the power reason all read it. The
+#: head's unit follows make_clip's default arm, clip_log.VIDEO_ARM (#1592).
+ALWAYS_LOADED = always_loaded(clip_log.VIDEO_ARM)
 
 #: An `activating` unit warns after this many minutes. The rewrite unit sets
 #: TimeoutStartSec=900; the FastWan unit sets none, so systemd's default
@@ -163,7 +171,10 @@ ALWAYS_LOADED = (
 #: longer. A healthy start leaves `activating` in seconds: with Type=simple
 #: the start is done when ExecStartPost exits, and the model loads while the
 #: unit is `active` (537 s for the rewrite LLM, #1566). So past 15 minutes,
-#: the longer of the two bounds, the unit is stuck.
+#: the longer of the two bounds, the unit is stuck. The A14B unit (#1592) is
+#: the exception: its ExecStartPost waits for the load and the LoRA check,
+#: so it stays `activating` for the load (about 115 s, #1412), bounded by
+#: its TimeoutStartSec=900, also 15 minutes.
 ACTIVATING_WARN_MIN = 15
 #: The `systemctl show` properties the probe reads for each unit.
 UNIT_PROPS = (

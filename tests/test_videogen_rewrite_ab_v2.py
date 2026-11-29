@@ -40,7 +40,7 @@ NAMES = [
 MEME_V2 = rewrite_ab.AB_V2_FILE.parent / "prompts" / "meme-v2.json"
 
 
-def counts(texts: Any, arms_file: pathlib.Path) -> list[int]:
+def counts(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
     return [len(t.split()) + 1 for t in texts]
 
 
@@ -289,7 +289,7 @@ def test_one_failed_rewrite_in_either_arm_stores_nothing(setup, tmp_path) -> Non
 
 
 def test_a_v2_rewrite_over_the_cap_stores_nothing(setup, tmp_path) -> None:
-    def count(texts: Any, arms_file: pathlib.Path) -> list[int]:
+    def count(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
         return [600 if "(v2), seed 3" in t else 20 for t in texts]
 
     rc = rewrite_ab.make_rewrites(

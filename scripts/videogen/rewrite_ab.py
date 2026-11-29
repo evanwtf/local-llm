@@ -89,7 +89,7 @@ from typing import Any
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from videogen import batch, extend_prompt, generate, make_clip, paired_stats
+from videogen import batch, clip_log, extend_prompt, generate, make_clip, paired_stats
 from videogen.common import (
     BENCH_DIR,
     DEFAULT_ROOT,
@@ -103,6 +103,10 @@ from videogen.common import (
 import logs
 
 logger = logging.getLogger(__name__)
+
+#: The arm whose tokenizer counts this A/B's prompts: FastWan's, as when it
+#: ran, whatever make_clip's default arm becomes (#1592).
+COUNT_ARM = clip_log.FASTWAN_ARM
 
 AB_FILE = BENCH_DIR / "rewrite-ab-v1.json"
 AB_ROOT = DEFAULT_ROOT / "1562"
@@ -333,7 +337,7 @@ def make_rewrites(
     arms = setup.rewrite_arms()
     systems = {arm: extend_prompt.load_variant(setup.systems[arm]) for arm in arms}
     # Fail closed before the LLM works: no count, no cap.
-    count_tokens(list(setup.prompts.values()), FAST_ARMS_FILE)
+    count_tokens(list(setup.prompts.values()), FAST_ARMS_FILE, COUNT_ARM)
     engine = engine_info(server, get)
     rows: dict[str, dict[str, dict[str, dict[str, Any]]]] = {
         arm: {name: {} for name in setup.prompts} for arm in arms
@@ -375,7 +379,7 @@ def make_rewrites(
             row["words"],
         )
     counts = count_tokens(
-        [rows[a][n][str(s)]["rewrite"] for a, n, s in keys], FAST_ARMS_FILE
+        [rows[a][n][str(s)]["rewrite"] for a, n, s in keys], FAST_ARMS_FILE, COUNT_ARM
     )
     over = []
     for (arm, name, seed), n in zip(keys, counts, strict=True):
@@ -593,7 +597,7 @@ def clips_locked(
                 else setup.prompts[name]
             )
     keys = list(sent)
-    counts = deps.count_tokens([sent[k] for k in keys], FAST_ARMS_FILE)
+    counts = deps.count_tokens([sent[k] for k in keys], FAST_ARMS_FILE, COUNT_ARM)
     tokens = dict(zip(keys, counts, strict=True))
     over = [
         f"{arm} {name} seed {seed}: {n} tokens"

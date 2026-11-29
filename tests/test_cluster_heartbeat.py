@@ -17,6 +17,15 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
 import cluster_heartbeat as hb
 
+
+@pytest.fixture(autouse=True)
+def fastwan_on_the_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests render FastWan's text, whatever make_clip's default arm is
+    (clip_log.VIDEO_ARM, #1592). tests/test_videogen_a14b_unit.py checks
+    that the real ALWAYS_LOADED follows that constant."""
+    monkeypatch.setattr(hb, "ALWAYS_LOADED", hb.always_loaded(hb.clip_log.FASTWAN_ARM))
+
+
 EDT = dt.timezone(dt.timedelta(hours=-4), "EDT")
 NOW = dt.datetime(2026, 9, 24, 9, 40, tzinfo=EDT)
 
@@ -1434,8 +1443,9 @@ def test_the_ports_come_from_one_place():
 
     fastwan, rewrite = (hb.target(s) for s in hb.ALWAYS_LOADED)
     assert fastwan is not None and rewrite is not None
-    assert make_clip.default_server() == f"http://127.0.0.1:{fastwan[0]}"
-    assert make_clip.server_block()["served_model_name"] == fastwan[1]
+    arm = hb.clip_log.FASTWAN_ARM
+    assert make_clip.default_server(arm=arm) == f"http://127.0.0.1:{fastwan[0]}"
+    assert make_clip.server_block(arm=arm)["served_model_name"] == fastwan[1]
     assert make_clip.REWRITE_SERVER.endswith(f":{rewrite[0]}")
     assert make_clip.REWRITE_MODEL == rewrite[1]
 

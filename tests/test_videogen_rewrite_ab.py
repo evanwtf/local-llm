@@ -36,7 +36,7 @@ NAMES = [
 MEME = rewrite_ab.AB_FILE.parent / "prompts" / "meme-v1.json"
 
 
-def counts(texts: Any, arms_file: pathlib.Path) -> list[int]:
+def counts(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
     """The Counter shape: one token per word, plus the end token."""
     return [len(t.split()) + 1 for t in texts]
 
@@ -246,7 +246,7 @@ def test_one_failed_rewrite_stores_nothing(setup, tmp_path) -> None:
 
 
 def test_a_rewrite_over_the_token_cap_stores_nothing(setup, tmp_path) -> None:
-    def count(texts: Any, arms_file: pathlib.Path) -> list[int]:
+    def count(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
         return [600 if "seed 3" in t else 20 for t in texts]
 
     rc = rewrite_ab.make_rewrites(
@@ -263,7 +263,7 @@ def test_a_rewrite_over_the_token_cap_stores_nothing(setup, tmp_path) -> None:
 
 
 def test_no_counter_refuses_before_the_llm_works(setup, tmp_path) -> None:
-    def no_counter(texts: Any, arms_file: pathlib.Path) -> list[int]:
+    def no_counter(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
         raise Refused("no python at the venv")
 
     calls: list[dict[str, Any]] = []
@@ -306,7 +306,7 @@ def test_a_rewrite_over_the_token_cap_stops_before_any_clip(setup, tmp_path) -> 
     store(setup, tmp_path)
     fake = FakeClips()
 
-    def count(texts: Any, arms_file: pathlib.Path) -> list[int]:
+    def count(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
         return [600 if t.startswith("Sunset") else 10 for t in texts]
 
     with pytest.raises(Refused, match="600 tokens"):

@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
 import node_image
 import service_claim
-from videogen import extend_prompt, generate, make_clip
+from videogen import clip_log, extend_prompt, generate, make_clip
 
 UNIT = ROOT / "systemd" / "local-llm-videogen-fastwan.service"
 MODEL = "FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers"
@@ -39,8 +39,17 @@ def arm() -> dict[str, Any]:
 
 #: The FastWan unit's claim, as service_claim.held returns it.
 FASTWAN_HOLD = service_claim.Hold(
-    make_clip.UNIT, 4242, "FastWan video server, always loaded (#1559)"
+    clip_log.FASTWAN_UNIT, 4242, "FastWan video server, always loaded (#1559)"
 )
+
+
+@pytest.fixture(autouse=True)
+def fastwan_arm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about the FastWan arm, whatever the default arm is
+    (clip_log.VIDEO_ARM, #1592): make_clip reads ARM at call time.
+    tests/test_videogen_a14b_unit.py covers the A14B arm and the default."""
+    monkeypatch.setattr(make_clip, "ARM", clip_log.FASTWAN_ARM)
+    monkeypatch.setattr(make_clip, "UNIT", clip_log.FASTWAN_UNIT)
 
 
 def word_count(text: str) -> int:
@@ -48,8 +57,8 @@ def word_count(text: str) -> int:
     return len(text.split()) + 1
 
 
-def word_counts(texts: Any, arms_file: pathlib.Path) -> list[int]:
-    """The Counter shape: (texts, arms file) -> counts."""
+def word_counts(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
+    """The Counter shape: (texts, arms file, arm) -> counts."""
     assert arms_file == make_clip.FAST_ARMS_FILE
     return [word_count(t) for t in texts]
 
@@ -432,7 +441,7 @@ def test_a_lone_surrogate_in_the_source_prompt_is_refused(tmp_path) -> None:
 def test_the_count_uses_the_arms_file_given(tmp_path) -> None:
     seen: list[pathlib.Path] = []
 
-    def count(texts: Any, arms_file: pathlib.Path) -> list[int]:
+    def count(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
         seen.append(arms_file)
         return [3 for _ in texts]
 
@@ -546,8 +555,10 @@ def test_the_model_dir_and_venv_are_the_served_blocks() -> None:
     assert venv == pathlib.Path.home() / "venvs" / "vllm-omni-0.32.0" / "bin" / "python"
 
 
+#: Read at import, before the fastwan_arm fixture: name the arm.
 REAL_COUNTER = (
-    make_clip.venv_python().is_file() and (make_clip.model_dir() / "tokenizer").is_dir()
+    make_clip.venv_python(arm=clip_log.FASTWAN_ARM).is_file()
+    and (make_clip.model_dir(arm=clip_log.FASTWAN_ARM) / "tokenizer").is_dir()
 )
 
 
@@ -913,7 +924,7 @@ def test_a_rewrite_at_the_token_cap_is_sent(tmp_path) -> None:
 def test_a_rewrite_the_counter_cannot_count_falls_back(tmp_path) -> None:
     calls: list[list[str]] = []
 
-    def count(texts: Any, arms_file: pathlib.Path) -> list[int]:
+    def count(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
         calls.append(list(texts))
         if len(calls) > 1:
             raise make_clip.Refused("the token counter exited 1: boom")
@@ -968,7 +979,7 @@ def test_a_rewrite_failure_is_logged_as_a_warning(tmp_path, caplog) -> None:
 def test_the_count_seconds_are_logged_when_the_count_fails(tmp_path) -> None:
     calls = 0
 
-    def count(texts: Any, arms_file: pathlib.Path) -> list[int]:
+    def count(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
         nonlocal calls
         calls += 1
         if calls > 1:

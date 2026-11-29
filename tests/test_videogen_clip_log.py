@@ -11,7 +11,8 @@ from videogen import clip_log, extend_prompt, make_clip
 
 
 def test_make_clip_re_exports_the_shared_names():
-    assert make_clip.UNIT == clip_log.FASTWAN_UNIT
+    assert make_clip.ARM == clip_log.VIDEO_ARM
+    assert make_clip.UNIT == clip_log.VIDEO_UNITS[clip_log.VIDEO_ARM].unit
     assert make_clip.REWRITE_UNIT == clip_log.REWRITE_UNIT
     assert make_clip.CLIPS_DIR == clip_log.CLIPS_DIR
     assert make_clip.LOG_NAME == clip_log.LOG_NAME == "clips.jsonl"

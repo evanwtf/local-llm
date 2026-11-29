@@ -90,7 +90,6 @@ import hashlib
 import json
 import logging
 import pathlib
-import re
 import shutil
 import statistics
 import subprocess
@@ -106,7 +105,14 @@ import agent_identity
 import node_claims
 import node_image
 import worker_claim
-from videogen import batch, clip_judge_eval, generate, paired_stats, rewrite_ab
+from videogen import (
+    batch,
+    clip_judge_eval,
+    generate,
+    lora_check,
+    paired_stats,
+    rewrite_ab,
+)
 from videogen.common import (
     BENCH_DIR,
     DEFAULT_ROOT,
@@ -143,10 +149,12 @@ CLAIM_WHAT = "#1585 A14B arm"
 SERVER_LOG = "~/bench-logs/videogen/logs/wan-t2v-4step-omni.log"
 #: The ssh read of that log must answer within this time.
 LOG_TIMEOUT_S = 60
-#: vllm_omni/diffusion/lora/loader.py in 0.32.0: one line per expert.
-LORA_LOADED = re.compile(r"(\d+) lora keys loaded into WanTransformer3DModel")
-LORA_BAD = ("Missing loading lora key", "Skip LoRA")
-LORA_GREP = "lora keys loaded|Missing loading lora key|Skip LoRA"
+#: The LoRA check lives in lora_check.py, one implementation for this A/B
+#: and the A14B unit (#1592).
+LORA_LOADED = lora_check.LORA_LOADED
+LORA_BAD = lora_check.LORA_BAD
+LORA_GREP = lora_check.LORA_GREP
+lora_lines = lora_check.lora_lines
 #: (args) -> stdout of `git -C REPO args`; raises on a nonzero exit.
 Git = Callable[[Sequence[str]], str]
 
@@ -495,24 +503,6 @@ def read_server_log() -> str:
     if status != 0:
         raise Refused(f"cannot read {SERVER_LOG} on the worker (exit {status}): {out}")
     return out
-
-
-def lora_lines(text: str) -> list[str]:
-    """The two `lora keys loaded` lines. Raise Refused unless there are exactly
-    two, each with a count above zero, and no miss or skip line (M6)."""
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    bad = [ln for ln in lines if any(b in ln for b in LORA_BAD)]
-    if bad:
-        raise Refused(f"the server log has a LoRA miss or skip: {bad[0]}")
-    loaded = [ln for ln in lines if LORA_LOADED.search(ln)]
-    counts = [int(m.group(1)) for ln in loaded if (m := LORA_LOADED.search(ln))]
-    if len(loaded) != 2 or not all(c > 0 for c in counts):
-        raise Refused(
-            f"the server log has {len(loaded)} 'lora keys loaded into "
-            f"WanTransformer3DModel' lines (counts {counts}), not 2 above zero: "
-            "the server may run the base weights"
-        )
-    return loaded
 
 
 # ------------------------------------------------------------------- run ----

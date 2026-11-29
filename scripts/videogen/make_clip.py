@@ -1,10 +1,18 @@
-"""Make one clip from a prompt on the always-loaded FastWan server (#1559).
+"""Make one clip from a prompt on the always-loaded video server (#1559, #1592).
 
     make_clip.py "a corgi surfs a wave at sunset"
     make_clip.py "a corgi surfs a wave at sunset" --seed 7
     make_clip.py "a corgi surfs a wave at sunset" --no-rewrite
     make_clip.py --prompt-file rewrite.txt --source-prompt "a corgi surfs a wave" --no-rewrite
     make_clip.py "..." --server http://127.0.0.1:8040 --out-dir ~/bench-logs/videogen/clips
+    make_clip.py "..." --arm wan-t2v-4step
+
+`--arm` picks the video arm (#1592): `fastwan-t2v` (the default,
+`clip_log.VIDEO_ARM`) or `wan-t2v-4step` (Wan2.2-T2V-A14B with the 4-step
+LoRA, kept loaded by `systemd/local-llm-videogen-a14b.service`). The arm
+names the server block, so it sets the port, the request fields, the
+tokenizer and the unit whose claim must hold the machine. The text below
+names FastWan, the default; each rule holds for both arms.
 
 One `POST /v1/videos/sync` to the server that
 `systemd/local-llm-videogen-fastwan.service` keeps loaded. The request comes
@@ -130,11 +138,22 @@ import logs
 
 logger = logging.getLogger(__name__)
 
-ARM = clip_log.FASTWAN_ARM
-#: The unit that keeps the server loaded; its claim must hold the machine.
-#: These names live in videogen/clip_log.py, which the heartbeat reads
-#: without importing this module (#1569).
-UNIT = clip_log.FASTWAN_UNIT
+#: The default video arm (#1592). It lives in videogen/clip_log.py, which
+#: the heartbeat reads without importing this module (#1569), so the two
+#: cannot disagree on which unit should be loaded.
+ARM = clip_log.VIDEO_ARM
+#: The arms `--arm` takes.
+ARMS = tuple(clip_log.VIDEO_UNITS)
+
+
+def unit_for(arm: str) -> str:
+    """The unit that keeps the arm's server loaded; its claim must hold the
+    machine."""
+    return clip_log.VIDEO_UNITS[arm].unit
+
+
+#: The default arm's unit.
+UNIT = unit_for(ARM)
 #: Where clips and their log go by default. Outside every repository.
 CLIPS_DIR = clip_log.CLIPS_DIR
 LOG_NAME = clip_log.LOG_NAME
@@ -197,24 +216,31 @@ OK, SERVER_DOWN, TIMEOUT, FAILED, REFUSED = (
 )
 
 
-#: (texts, arms file) -> each text's token count, the end token included.
-Counter = Callable[[Sequence[str], pathlib.Path], list[int]]
+#: (texts, arms file, arm) -> each text's token count, the end token included.
+Counter = Callable[[Sequence[str], pathlib.Path, str], list[int]]
 
 
-def server_block(arms_file: pathlib.Path = FAST_ARMS_FILE) -> dict[str, Any]:
+def server_block(
+    arms_file: pathlib.Path = FAST_ARMS_FILE, arm: str | None = None
+) -> dict[str, Any]:
+    arm = ARM if arm is None else arm
     arms = generate.load_json(arms_file)
-    return dict(arms["servers"][arms["arms"][ARM]["server"]])
+    return dict(arms["servers"][arms["arms"][arm]["server"]])
 
 
-def model_dir(arms_file: pathlib.Path = FAST_ARMS_FILE) -> pathlib.Path:
-    """The model directory the FastWan server block serves (`vllm serve DIR`)."""
-    argv = [str(a) for a in server_block(arms_file)["argv"]]
+def model_dir(
+    arms_file: pathlib.Path = FAST_ARMS_FILE, arm: str | None = None
+) -> pathlib.Path:
+    """The model directory the arm's server block serves (`vllm serve DIR`)."""
+    argv = [str(a) for a in server_block(arms_file, arm)["argv"]]
     return pathlib.Path(argv[argv.index("serve") + 1]).expanduser()
 
 
-def venv_python(arms_file: pathlib.Path = FAST_ARMS_FILE) -> pathlib.Path:
+def venv_python(
+    arms_file: pathlib.Path = FAST_ARMS_FILE, arm: str | None = None
+) -> pathlib.Path:
     """The python beside the block's `vllm` (argv[0]): the server's venv."""
-    vllm = pathlib.Path(str(server_block(arms_file)["argv"][0])).expanduser()
+    vllm = pathlib.Path(str(server_block(arms_file, arm)["argv"][0])).expanduser()
     return vllm.parent / "python"
 
 
@@ -234,6 +260,7 @@ def counter_env() -> dict[str, str]:
 def server_token_counts(
     texts: Sequence[str],
     arms_file: pathlib.Path = FAST_ARMS_FILE,
+    arm: str | None = None,
     timeout: float = COUNT_TIMEOUT_S,
 ) -> list[int]:
     """Each text's token count, from the server's own tokenizer code.
@@ -242,8 +269,8 @@ def server_token_counts(
     counter that fails, times out or prints something else. Without a count
     no cap can be proved.
     """
-    python = venv_python(arms_file)
-    model = model_dir(arms_file)
+    python = venv_python(arms_file, arm)
+    model = model_dir(arms_file, arm)
     if not python.is_file():
         raise Refused(
             f"no python at {python} (the vLLM-Omni venv of the server block), "
@@ -365,15 +392,19 @@ class Result:
 
 
 def check_prompt(
-    prompt: str, count: Counter, arms_file: pathlib.Path = FAST_ARMS_FILE
+    prompt: str,
+    count: Counter,
+    arms_file: pathlib.Path = FAST_ARMS_FILE,
+    arm: str | None = None,
 ) -> int:
     """The prompt's token count. Raise Refused if it is empty, not UTF-8, or
     too long."""
+    arm = ARM if arm is None else arm
     text = prompt.strip()
     if not text:
         raise Refused("the prompt is empty")
     utf8_or_refuse(text, "the prompt")
-    [tokens] = count([text], arms_file)
+    [tokens] = count([text], arms_file, arm)
     if tokens > MAX_PROMPT_TOKENS:
         raise Refused(
             f"the prompt is {tokens} tokens; the limit is {MAX_PROMPT_TOKENS} "
@@ -383,21 +414,28 @@ def check_prompt(
 
 
 def build_request(
-    prompt: str, seed: int, arms_file: pathlib.Path = FAST_ARMS_FILE
+    prompt: str,
+    seed: int,
+    arms_file: pathlib.Path = FAST_ARMS_FILE,
+    arm: str | None = None,
 ) -> Request:
-    """The request for the FastWan arm: every field but the prompt and seed
-    comes from the locked arms file, through generate.build_fields."""
+    """The request for the arm: every field but the prompt and seed comes
+    from the locked arms file, through generate.build_fields."""
+    arm = ARM if arm is None else arm
     arms = generate.load_json(arms_file)
     generate.check_arms(arms)
-    arm = arms["arms"][ARM]
-    block = arms["servers"][arm["server"]]
-    fields = generate.build_fields(arm, prompt, seed, str(block["served_model_name"]))
-    return Request(arm, block, fields, str(arms["version"]))
+    spec = arms["arms"][arm]
+    block = arms["servers"][spec["server"]]
+    fields = generate.build_fields(spec, prompt, seed, str(block["served_model_name"]))
+    return Request(spec, block, fields, str(arms["version"]))
 
 
-def default_server(arms_file: pathlib.Path = FAST_ARMS_FILE) -> str:
-    """The FastWan server on this machine, at the port its block names."""
-    port, _model = clip_log.fastwan_server(arms_file)
+def default_server(
+    arms_file: pathlib.Path = FAST_ARMS_FILE, arm: str | None = None
+) -> str:
+    """The arm's server on this machine, at the port its block names."""
+    arm = ARM if arm is None else arm
+    port, _model = clip_log.video_server(arm, arms_file)
     return f"http://127.0.0.1:{port}"
 
 
@@ -425,10 +463,12 @@ def rewrite_or_raw(
     arms_file: pathlib.Path,
     deps: Deps,
     row: dict[str, Any],
+    arm: str | None = None,
 ) -> tuple[str, int]:
     """The prompt to send and its token count: the rewrite when it is good,
     else the raw prompt. Fill the rewrite fields of `row`. Never raises for a
     bad rewrite: a failure falls back to the raw prompt, with its reason."""
+    arm = ARM if arm is None else arm
     server = settings.server.rstrip("/")
     row["rewrite_model"] = settings.model
     row["rewrite_server"] = server
@@ -488,7 +528,7 @@ def rewrite_or_raw(
         )
     t0 = deps.clock()
     try:
-        [tokens] = deps.count_tokens([text], arms_file)
+        [tokens] = deps.count_tokens([text], arms_file, arm)
     except Refused as err:
         return fall_back(f"{clip_log.COUNT_FAILED_PREFIX}: {err}")
     finally:
@@ -605,19 +645,22 @@ def make_clip(
     source_prompt: str | None = None,
     rewrite: RewriteSettings | None = DEFAULT_REWRITE,
     deps: Deps | None = None,
+    arm: str | None = None,
 ) -> Result:
     """Make one clip and write its log line. Never raises for a bad request.
 
     The prompt is rewritten first unless `rewrite` is None (#1566).
     """
+    arm = ARM if arm is None else arm
     deps = deps or Deps()
     out_dir = out_dir.expanduser()
-    server = (server or default_server(arms_file)).rstrip("/")
+    unit = unit_for(arm)
+    server = (server or default_server(arms_file, arm)).rstrip("/")
     seed = deps.seed() if seed is None else seed
     started = deps.now()
     prompt = prompt.strip()
     source = source_prompt.strip() if source_prompt is not None else None
-    request = build_request(prompt, seed, arms_file)
+    request = build_request(prompt, seed, arms_file, arm)
     row: dict[str, Any] = {
         "time": generate.iso(started),
         # What was sent to FastWan: the raw prompt until a rewrite replaces it.
@@ -644,7 +687,7 @@ def make_clip(
         "rewrite_check_failed": None,
         "rewrite_check_reason": None,
         "seed": seed,
-        "arm": ARM,
+        "arm": arm,
         "arms_version": request.version,
         "model": request.arm["model"],
         "revision": request.arm["revision"],
@@ -691,15 +734,15 @@ def make_clip(
                     "a prompt with a source prompt is a rewrite already; "
                     "turn the rewrite off (--no-rewrite)"
                 )
-        row["prompt_tokens"] = check_prompt(prompt, deps.count_tokens, arms_file)
+        row["prompt_tokens"] = check_prompt(prompt, deps.count_tokens, arms_file, arm)
     except Refused as err:
         return done(REFUSED, str(err))
     hold = deps.claim()
-    if hold is None or hold.unit != UNIT:
+    if hold is None or hold.unit != unit:
         holder = f"service {hold.unit}" if hold else "no service"
         return done(
             REFUSED,
-            f"{holder} holds the machine, not {UNIT}. Without its claim, the "
+            f"{holder} holds the machine, not {unit}. Without its claim, the "
             "server on this port may be a benchmark's; start the unit first",
         )
 
@@ -707,9 +750,8 @@ def make_clip(
     if models is None:
         return done(
             SERVER_DOWN,
-            f"no answer from {server}/v1/models. Is "
-            "local-llm-videogen-fastwan.service running, and has it finished "
-            "loading (115-148 s after a start)?",
+            f"no answer from {server}/v1/models. Is {unit} running, and has "
+            "it finished loading (115-148 s after a start)?",
         )
     if request.model not in models:
         return done(
@@ -729,13 +771,14 @@ def make_clip(
             arms_file=arms_file,
             deps=deps,
             row=row,
+            arm=arm,
         )
         if row["rewrite_outcome"] == REWRITE_OK:
             row["prompt"] = loggable(sent[:PROMPT_LOG_CHARS])
             row["prompt_chars"] = len(sent)
             row["prompt_tokens"] = tokens
             row["source_prompt"] = row["raw_prompt"]
-            request = build_request(sent, seed, arms_file)
+            request = build_request(sent, seed, arms_file, arm)
 
     boundary = "videogen-" + uuid.uuid4().hex
     body = generate.encode_multipart(request.fields, None, boundary)
@@ -840,6 +883,12 @@ def main(argv: list[str] | None = None) -> int:
         "is asked for once more; after two flags the first rewrite is still "
         "sent, and the log says so (default off)",
     )
+    p.add_argument(
+        "--arm",
+        choices=list(ARMS),
+        default=ARM,
+        help=f"the video arm and its always-loaded unit (default {ARM}; #1592)",
+    )
     p.add_argument("--seed", type=int, help="default: a random seed, logged")
     p.add_argument("--server", help="default: http://127.0.0.1:<the block's port>")
     p.add_argument(
@@ -887,6 +936,7 @@ def main(argv: list[str] | None = None) -> int:
         timeout=args.timeout,
         source_prompt=args.source_prompt,
         rewrite=rewrite,
+        arm=args.arm,
     ).exit_code
 
 

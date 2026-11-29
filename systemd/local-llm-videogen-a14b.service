@@ -1,0 +1,86 @@
+# #1592: the Wan2.2-T2V-A14B video server with the lightx2v 4-step LoRA,
+# always loaded on the head, :8041. It replaces the FastWan unit
+# (local-llm-videogen-fastwan.service, #1559) once the operator says so.
+# Never run both: A14B peaks at about 82 GiB, FastWan holds about 26 GiB,
+# and the head has about 110 GiB. The FastWan unit's claim stops this one
+# from starting beside it (ExecStartPre below).
+#
+# It serves the `wan-t2v-4step` arm of benchmarks/videogen/fast-arms-v1.json:
+# the #1412 recipe, BF16, both LoRA files fused at startup. The block names
+# the worker, where #1412 and #1585 ran it; `serve.py --exec` runs the block
+# on the machine it runs on, so the head serves the same argv and env, and
+# the locked file (and the #1585 recipe sha256) stays as it is.
+# scripts/videogen/make_clip.py --arm wan-t2v-4step sends it one prompt per
+# clip; clip_log.VIDEO_ARM picks make_clip's default arm and the unit the
+# heartbeat expects loaded.
+#
+# The claim works as in local-llm-videogen-fastwan.service:
+#   - ExecStartPre releases a claim this unit left behind (after a reboot,
+#     the claim file is still there). It cannot release another holder's.
+#   - ExecStartPre `status` refuses to start while anyone else holds the
+#     machine (the FastWan unit included), and `machine_state.py` refuses
+#     unless the machine is FREE. Both run before the model takes any GPU
+#     memory.
+#   - The first ExecStartPost takes the claim for $MAINPID, with --service
+#     naming this unit. If the claim fails, the unit fails and systemd stops
+#     the server.
+#   - ExecStopPost releases it, after a stop or a crash.
+# THIS CLAIM IS NOT AN ORPHAN. Never delete the lock file and never stop the
+# server; only the operator stops this unit (scripts/videogen/README.md,
+# "A14B on the head (#1592)").
+#
+# The LoRA check fails closed. The second ExecStartPost, lora_check.py,
+# waits until /v1/models on 127.0.0.1:8041 lists the served model, then
+# reads this start's server lines from the journal ($INVOCATION_ID) and
+# passes only on exactly two `N lora keys loaded into WanTransformer3DModel`
+# lines with N > 0 and no `Missing loading lora key` or `Skip LoRA` line
+# (the #1585 M6 check, one implementation). Without the LoRA the server
+# runs the base weights at 4 steps and makes a blurred clip with no error.
+# A refusal fails the start, and systemd stops the server. So, unlike the
+# FastWan unit, this unit stays `activating` for the load: about 115 s in
+# the #1412 probe, the fuse included. TimeoutStartSec=900 bounds the claim
+# steps plus lora_check's 780 s wait.
+#
+# MemoryMax and MemorySwapMax are the `scope` of the wan-t2v-4step server
+# block, as for the FastWan unit. tests/test_videogen_a14b_unit.py pins them.
+#
+# ExecStart calls the project venv's python, not `uv run`: `uv run` stays as
+# the parent process, so $MAINPID would be uv and not the server.
+#
+# Install: scripts/videogen/README.md, "A14B on the head (#1592)". The model
+# must be at ~/models/Wan2.2-T2V-A14B-Diffusers and the two LoRA files in
+# ~/models/Wan2.2-Distill-Loras, on the head.
+[Unit]
+Description=local-llm Wan2.2-A14B 4-step video server, always loaded (:8041, #1592)
+Documentation=https://github.com/evanwtf/local-llm/issues/1592
+# A failed start is retried 30 s later (RestartSec). After 3 starts in 10
+# minutes systemd gives up, so the unit does not wait for a benchmark to end
+# and then take the GPU. To start it again: systemctl --user reset-failed,
+# then start.
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+WorkingDirectory=%h/git/local-llm
+Environment=PATH=%h/.local/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin
+Environment=LOCAL_LLM_AGENT=local-llm-videogen-a14b.service
+Environment=LOCAL_LLM_MODEL=none
+Environment=LOCAL_LLM_EFFORT=none
+MemoryMax=115G
+MemorySwapMax=0
+ExecStartPre=-%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py release
+ExecStartPre=%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py status
+ExecStartPre=%h/.local/bin/uv run --frozen --no-sync python scripts/machine_state.py
+ExecStart=%h/git/local-llm/.venv/bin/python scripts/videogen/serve.py --model wan-t2v-4step --exec
+ExecStartPost=%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py acquire --what "Wan2.2-A14B 4-step video server, always loaded (#1592)" --pid ${MAINPID} --service local-llm-videogen-a14b.service
+ExecStartPost=%h/.local/bin/uv run --frozen --no-sync python scripts/videogen/lora_check.py --arm wan-t2v-4step
+ExecStopPost=-%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py release
+TimeoutStartSec=900
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
