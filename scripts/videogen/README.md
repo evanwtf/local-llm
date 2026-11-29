@@ -1480,8 +1480,13 @@ only the scoring differs.
   logprobs under the JSON schema: the value is one token (` true` or
   ` false`), and the other value is in the top list.
 - `clip_judge_eval.py --set spent` judges each clip 3 times (sample-major,
-  resumable) into `$VG/1583/`. It refuses an output inside `$VG/1578/`,
-  `$VG/1562/` or `$VG/1567/`, and any prompt but the frozen one.
+  resumable). It refuses an output inside `$VG/1578/`, `$VG/1562/` or
+  `$VG/1567/`, any prompt but the frozen one, and `--logprobs` outside 1-20.
+  It writes only under `$VG/1583/` or into a new or empty directory. It
+  refuses a directory whose `eval.md` exists: a finished run is a record.
+  A resume must use the same samples, logprobs, model and server.
+- A row with no full P(true) scores as unknown for (b) and (c). Any such
+  row drops (b) and (c) from the gate.
 - The scores: (a) the mean action share over the 3 samples, then the mean
   all-items share; (b) the sum of the action items' P(true), then of all
   items', from one sample; (c) the mean of the (b) sums over the samples.
@@ -1489,9 +1494,12 @@ only the scoring differs.
 
 ```sh
 export VG=~/bench-logs/videogen
-uv run python scripts/videogen/clip_judge_eval.py --set spent
+# Rebuild the report from the stored rows. It sends no request.
 uv run python scripts/videogen/clip_judge_eval.py --set spent \
     --reuse $VG/1583/eval.jsonl --out "$(mktemp -d)/report"
+# A new run: 288 requests to the rewrite unit, into a new directory.
+uv run python scripts/videogen/clip_judge_eval.py --set spent \
+    --out "$(mktemp -d)/spent"
 ```
 
 **Result (2026-11-29, 288 requests, 0 unknown, commit 07dff2c5): FAIL.**
@@ -1505,23 +1513,30 @@ least +0.050 on #1567 (the mean of both blind passes) and above 0 on #1562.
 | (b) P(true), one sample | +0.056 / +0.026, **+0.041** | +0.104 | 0 |
 | (c) P(true), 3 samples | +0.056 / +0.024, **+0.040** | +0.044 | 0 |
 
-- No score reaches +0.050 on #1567. The best is (b), at +0.041.
-- (b) and (c) remove every tie, but they do not beat v1 with a random
-  tie-break. P(true) is nearly binary: only 33 of 2286 items fall between
-  0.05 and 0.95. So it breaks a tie almost at random.
-- v1 with a random tie-break gives +0.052 on #1567, averaged over the 3
-  new samples. The #1578 run gave +0.028. The difference is sampling noise
-  in the judge.
+- None of (a), (b) and (c) reaches +0.050 on #1567. The highest is (b),
+  at +0.041. v1 is the reference, not a candidate.
+- On #1567, (b) and (c) remove every tie but do not beat v1 with a random
+  tie-break. On #1562, (b) does: +0.104 against +0.072. P(true) is nearly
+  binary: only 33 of 2286 items fall between 0.05 and 0.95.
+- One run cannot resolve differences of this size. (b) on each #1567
+  sample alone gives +0.040, +0.023 and +0.060: a range of 0.037. That is
+  more than twice the 0.015 spread between the selectors. The third sample
+  alone would have passed the gate.
+- v1 with a random tie-break gives +0.051, +0.053 and +0.050 on the 3 new
+  samples of #1567. The #1578 run gave +0.028. These data do not show why
+  that run differs.
 - The judge is not stable from one sample to the next. On #1567, 30 of 462
   items flip in at least one of the 3 samples (22 of 180 action items). On
   #1562, 29 of 300 items flip (20 of 102 action items).
 - P(true) is not well calibrated. On items that the blind passes mark false,
-  its mean is 0.54 on #1567 and 0.28 to 0.29 on #1562. Its Brier score
-  (0.140) is almost the same as the plain verdict's (0.142).
+  its mean is 0.54 on #1567 and 0.28 to 0.29 on #1562. On #1567, its Brier
+  score (0.140) is almost the same as the plain verdict's (0.142).
 - These sets are spent: #1562 tuned the prompt, and #1567 measured it in
   #1578. The choice among the scores is in-sample, so a pass would only
   have justified the A/B. Under the #1583 plan, the work stops at step 1.
 
 The report is `$VG/1583/eval.md` (sha256 `b5da07b0…`), with
 `selectors.json` beside it. The rows are in `eval.jsonl` (sha256
-`e02b4dc6…`).
+`e02b4dc6…`). These rows predate the review fixes: they carry no `samples`
+or `p_logprobs` field. `$VG/1583/reuse-review/` holds the same report
+rebuilt with the review's wording and the G of each sample.

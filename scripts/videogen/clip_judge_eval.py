@@ -70,7 +70,10 @@ token logprobs on, into `~/bench-logs/videogen/1583/` (`eval.jsonl`, one row
 per clip and sample, then `eval.md` and `selectors.json`). It uses only the
 frozen v1 prompt, so the selectors below differ in scoring alone. It refuses
 an `--out` inside the #1578 output tree or inside the #1562 or #1567 roots:
-those are records. Both sets are spent evidence, so the disjointness check
+those are records. It writes only under SPENT_OUT or into a new or empty
+directory, never into one whose `eval.md` exists (a finished run is a
+record: rebuild it with `--reuse` into a new `--out`), and a resume must
+use the same samples, logprobs (1-20), model and server. Both sets are spent evidence, so the disjointness check
 does not apply, and the choice among selectors is in-sample. The test-set
 guard above is unchanged. The order is sample-major (every clip once, then
 every clip again), so a partial run still holds whole samples; a rerun
@@ -81,6 +84,10 @@ resumes. The report compares, per set and blind pass, the seed-neutral G of:
 - (b): the sum of the action items' P(true), then of all items', from one
   sample (mean over the samples);
 - (c): the mean over the samples of the (b) sums.
+
+A row with no full P(true) scores as unknown for (b) and (c), and any such
+row drops (b) and (c) from the gate: without logprobs they are not measured.
+`--samples` and `--logprobs` are refused for the dev and test sets.
 
 Any exact tie left is a uniform random pick: the report gives the expected
 value (closed form). The gate (#1583): the best of (a), (b) and (c) has a
@@ -159,6 +166,8 @@ SPENT_OUT = DEFAULT_ROOT / "1583"
 SPENT_SETS: tuple[tuple[str, EvalSet], ...] = (("1562", DEV), ("1567", SETS["test"]))
 SPENT_SAMPLES = 3
 SPENT_LOGPROBS = 20
+#: vLLM's default --max-logprobs is 20; a larger request is a 400.
+MAX_LOGPROBS = 20
 #: The gate the lead posted on #1583 before any v2 code existed.
 SPENT_GATE = Fraction(50, 1000)
 SPENT_BOOTSTRAP_SEED = 1583
@@ -1020,6 +1029,29 @@ def refuse_spent_out(out: pathlib.Path) -> None:
             )
 
 
+def refuse_spent_target(out: pathlib.Path) -> None:
+    """The spent run writes under SPENT_OUT, or into a new or empty
+    directory, or resumes a partial run (a directory holding only
+    eval.jsonl). It never writes into a finished run: its eval.md is a
+    record (#1583 review, M2 and L4)."""
+    resolved = out.expanduser().resolve()
+    if (resolved / "eval.md").exists():
+        raise Refused(
+            f"{resolved / 'eval.md'} exists: that run is finished and its report "
+            "is a record; rebuild it with --reuse into a new --out, or judge "
+            "again into a new --out"
+        )
+    home = SPENT_OUT.expanduser().resolve()
+    if resolved == home or resolved.is_relative_to(home) or not resolved.exists():
+        return
+    names = sorted(p.name for p in resolved.iterdir())
+    if names not in ([], ["eval.jsonl"]):
+        raise Refused(
+            f"{resolved} is outside {home} and holds {names[:5]}; give a new or "
+            "empty --out"
+        )
+
+
 def check_spent_run(
     prompt_file: pathlib.Path,
     prompt: clip_judge.JudgePrompt,
@@ -1034,8 +1066,10 @@ def check_spent_run(
         raise Refused("--clips is for the dev set only")
     if samples < 1:
         raise Refused("--samples must be at least 1")
-    if logprobs < 0:
-        raise Refused("--logprobs must be 0 or more")
+    if not 1 <= logprobs <= MAX_LOGPROBS:
+        # (b) and (c) need P(true); with logprobs off they are not measured
+        # (#1583 review, H1).
+        raise Refused(f"--logprobs must be 1 to {MAX_LOGPROBS} for the spent set")
     if (
         clip_judge.FROZEN_SHA256 is None
         or prompt.sha256 != clip_judge.FROZEN_SHA256
@@ -1058,9 +1092,15 @@ def run_spent(
     deps: clip_judge.Deps | None = None,
 ) -> pathlib.Path:
     """Judge every clip of SPENT_SETS `samples` times, sample-major, into
-    `out/eval.jsonl`, skipping (clip, sample) rows already there."""
+    `out/eval.jsonl`, skipping (clip, sample) rows already there.
+
+    Refused: an `out` with an `eval.md` (a finished run is a record: rebuild
+    with --reuse into a new --out), an `out` outside SPENT_OUT that is not
+    new, empty or a partial spent run (only `eval.jsonl`), and rows from
+    another prompt, logprobs, samples, model or server."""
     refuse_spent_out(out)
     refuse_inside_repo(out)
+    refuse_spent_target(out)
     commit = repo_commit()
     plans = []
     for set_name, eval_set in SPENT_SETS:
@@ -1081,6 +1121,20 @@ def run_spent(
                     f"{path} holds judgments with logprobs {row.get('logprobs')}, "
                     f"not {logprobs}; give a new --out"
                 )
+            stored = row.get("samples")
+            if (stored is not None and stored != samples) or int(
+                row["sample"]
+            ) >= samples:
+                raise Refused(
+                    f"{path} holds judgments for samples {stored or 'unrecorded'} "
+                    f"(sample index {row['sample']}), not {samples}; give a new --out"
+                )
+            for field, want in (("model", model), ("server", server)):
+                if row.get(field) != want:
+                    raise Refused(
+                        f"{path} holds judgments from {field} {row.get(field)}, "
+                        f"not {want}; give a new --out"
+                    )
             done.add(spent_key(row))
     for sample in range(samples):
         for set_name, eval_set, setup, lists in plans:
@@ -1113,6 +1167,7 @@ def run_spent(
                             "set": set_name,
                             "ab": setup.version,
                             "sample": sample,
+                            "samples": samples,
                             "arm": arm,
                             "prompt": name,
                             "seed": seed,
@@ -1144,6 +1199,14 @@ def run_spent(
                             ),
                             "p_missing": list(result.p_missing),
                             "p_note": result.p_note,
+                            "p_logprobs": (
+                                [
+                                    list(pair) if pair is not None else None
+                                    for pair in result.p_logprobs
+                                ]
+                                if result.p_logprobs is not None
+                                else None
+                            ),
                             "raw": result.raw,
                             "seconds": result.seconds,
                             "prompt_tokens": result.prompt_tokens,
@@ -1169,6 +1232,9 @@ class SelectorResult:
     gains: dict[int, PassGain]
     tied: tuple[int, ...]  # per run: prompt-arms whose final tie set has > 1 seed
     lowest: dict[int, PassGain] | None = None  # v1 only: ties to the lowest seed
+    #: Per run: the seed-neutral G (mean of the passes). One run per sample
+    #: for a one-sample selector, so the spread shows sample noise.
+    run_g: tuple[Fraction, ...] = ()
 
     @property
     def g(self) -> Fraction:
@@ -1213,39 +1279,47 @@ def selector_result(
     per_pass: dict[int, list[PassGain]] = {p: [] for p in sorted(blind)}
     lowest_runs: dict[int, list[PassGain]] = {p: [] for p in sorted(blind)}
     tied: list[int] = []
+    run_g: list[Fraction] = []
     for run in runs:
         ties = {pa: tie_set(keys) for pa, keys in run.items()}
         tied.append(sum(len(t) > 1 for t in ties.values()))
+        this_run: list[PassGain] = []
         for p, runs_p in per_pass.items():
             runs_p.append(expected_pass_gain(ties, blind[p], seeds))
+            this_run.append(runs_p[-1])
             lowest_runs[p].append(
                 pass_gain({pa: min(t) for pa, t in ties.items()}, blind[p], seeds)
             )
+        run_g.append(mean_of(this_run))
     return SelectorResult(
         name,
         {p: mean_gain(g) for p, g in per_pass.items()},
         tuple(tied),
         {p: mean_gain(g) for p, g in lowest_runs.items()} if with_lowest else None,
+        tuple(run_g),
     )
 
 
 def p_scores(row: Mapping[str, Any]) -> tuple[list[float], int]:
-    """Per item P(true) of one row, and how many items fell back to the
-    boolean (P missing on an ok row). An unknown row is all 0."""
+    """Per item P(true) of one row, and 1 when the row has no full P(true).
+
+    An unknown row is all 0. So is an ok row with no P(true) for some item
+    (logprobs off, or a token not matched): for (b) and (c) it scores as
+    unknown, never as its verdicts, so a row without logprobs cannot win a
+    tie on its booleans. Such a row also drops (b) and (c) from the gate
+    (build_spent_report): with no logprobs, (b) is not measured at all."""
     items = row.get("items")
+    size = len(items) if items is not None else int(row.get("checklist_size") or 0)
     if row.get("outcome") != clip_judge.OK or items is None:
-        size = int(row.get("checklist_size") or 0)
         return [0.0] * size, 0
-    probs = row.get("p_true") or [None] * len(items)
-    out: list[float] = []
-    fallback = 0
-    for verdict, pt in zip(items, probs, strict=True):
-        if pt is None:
-            out.append(1.0 if verdict else 0.0)
-            fallback += 1
-        else:
-            out.append(float(pt))
-    return out, fallback
+    probs = row.get("p_true")
+    if (
+        not isinstance(probs, list)
+        or len(probs) != len(items)
+        or any(pt is None for pt in probs)
+    ):
+        return [0.0] * size, 1
+    return [float(pt) for pt in probs], 0
 
 
 def p_key(probs: Sequence[float], actions: Sequence[int]) -> tuple[float, float]:
@@ -1277,7 +1351,7 @@ class SpentReport:
 SELECTORS = ("v1", "a", "b", "c")
 CANDIDATES = ("a", "b", "c")
 SELECTOR_NAMES = {
-    "v1": "v1: pre-registered rule, one sample (mean over samples)",
+    "v1": "v1 (reference, not a candidate): one sample, ties uniform (mean)",
     "a": "(a) mean action share over samples, then mean all-items share",
     "b": "(b) sum of action P(true), then all P(true), one sample (mean)",
     "c": "(c) mean over samples of the (b) sums",
@@ -1289,7 +1363,7 @@ def spent_selectors(
     spent: SpentSet,
     samples: int,
 ) -> tuple[dict[str, SelectorResult], list[PromptArm], int]:
-    """(selector -> result, complete prompt-arms, P(true) fallbacks)."""
+    """(selector -> result, complete prompt-arms, rows with no full P(true))."""
     setup = spent.setup
     seeds = setup.seeds
     prompt_arms = [
@@ -1474,15 +1548,21 @@ def build_spent_report(
         len(arms_by[s.name]) == len(s.setup.prompts) * len(s.setup.arms) for s in sets
     ) and {test_name, dev_name} <= set(results)
 
+    # A row with no full P(true) means (b) and (c) are not measured: they
+    # leave the gate, as the #1583 plan says (review H1).
+    no_p = sum(fallbacks.values())
+    candidates = ("a",) if no_p else CANDIDATES
+
     def meets(sel: str) -> bool:
         return (
             complete
+            and sel in candidates
             and results[test_name][sel].g >= SPENT_GATE
             and results[dev_name][sel].g > 0
         )
 
     ranked = sorted(
-        CANDIDATES,
+        candidates,
         key=lambda sel: (
             not meets(sel),
             -(results[test_name][sel].g if test_name in results else Fraction(0)),
@@ -1527,10 +1607,10 @@ def build_spent_report(
             "",
             "| selector | "
             + " | ".join(f"pass {p} G" for p in passes)
-            + " | mean G | bootstrap 95% | still tied (per run) | "
+            + " | mean G | G per run | bootstrap 95% | still tied (per run) | "
             + " | ".join(f"pass {p} above / below / equal" for p in passes)
             + " |",
-            "|---|" + "---|" * (2 * len(passes) + 3),
+            "|---|" + "---|" * (2 * len(passes) + 4),
         ]
         summary["sets"][spent.name] = {}
         for sel in SELECTORS:
@@ -1550,7 +1630,9 @@ def build_spent_report(
             lines.append(
                 f"| {SELECTOR_NAMES[sel]} | "
                 + " | ".join(fmt(sr.gains[p].gain) for p in passes)
-                + f" | **{fmt(sr.g)}** | {lo:+.3f} to {hi:+.3f} | "
+                + f" | **{fmt(sr.g)}** | "
+                + " / ".join(fmt(x) for x in sr.run_g)
+                + f" | {lo:+.3f} to {hi:+.3f} | "
                 + f"{'/'.join(str(t) for t in sr.tied)} | "
                 + " | ".join(counts)
                 + " |"
@@ -1558,6 +1640,7 @@ def build_spent_report(
             summary["sets"][spent.name][sel] = {
                 "g_per_pass": {str(p): float(sr.gains[p].gain) for p in passes},
                 "g": float(sr.g),
+                "g_per_run": [float(x) for x in sr.run_g],
                 "bootstrap95": [lo, hi],
                 "tied_per_run": list(sr.tied),
                 "above_below": {
@@ -1577,8 +1660,8 @@ def build_spent_report(
             ]
         lines += [
             (
-                f"P(true) fell back to the boolean for {fallbacks[spent.name]} "
-                "ok items (no matched logprob)."
+                f"Rows with no full P(true): {fallbacks[spent.name]} (scored as "
+                "unknown for (b) and (c))."
             ),
             "",
         ]
@@ -1598,6 +1681,9 @@ def build_spent_report(
         "|---|---|---|---|---|---|",
     ]
     for sel in CANDIDATES:
+        if sel not in candidates:
+            lines.append(f"| {sel} | not a candidate: no P(true) in {no_p} rows |||||")
+            continue
         if sel in t and sel in d:
             lines.append(
                 f"| {sel} | {fmt(t[sel].g)} | "
@@ -1605,17 +1691,24 @@ def build_spent_report(
                 f"{'yes' if d[sel].g > 0 else 'no'} | "
                 f"{'yes' if meets(sel) else 'no'} |"
             )
+    names = ", ".join(f"({c})" for c in candidates)
+    if passed:
+        finding = (
+            f"**Gate: PASS.** The best selector is ({best}): #1567 G "
+            f"{fmt(t[best].g)}, #1562 G {fmt(d[best].g)}."
+        )
+    elif complete:
+        finding = (
+            f"**Gate: FAIL.** None of {names} reaches {fmt(SPENT_GATE)} on #1567 "
+            "with G > 0 "
+            f"on #1562. The highest on #1567 is ({best}), at {fmt(t[best].g)}."
+        )
+    else:
+        finding = "**Gate: FAIL.** Not every prompt-arm is judged: not a result."
     lines += [
         "",
-        (
-            f"**Gate: {verdict}.** The best selector is ({best})"
-            + (
-                f": #1567 G {fmt(t[best].g)}, #1562 G {fmt(d[best].g)}."
-                if best in t and best in d
-                else "."
-            )
-            + ("" if complete else " Not every prompt-arm is judged: not a result.")
-        ),
+        finding,
+        "v1 is the reference, not a candidate.",
         "",
         "## Sample-to-sample flips (not gated)",
         "",
@@ -1705,7 +1798,13 @@ def build_spent_report(
             f"({len(seconds)} requests)."
         )
     summary.update(
-        gate={"verdict": verdict, "best": best, "complete": complete},
+        gate={
+            "verdict": verdict,
+            "best": best,
+            "complete": complete,
+            "candidates": list(candidates),
+            "rows_without_p_true": no_p,
+        },
         flips=flips_summary,
         calibration=calib_summary,
         logprobs={"items": len(p_all), "missing": missing, "none": none_items},
@@ -1789,7 +1888,7 @@ def main_spent(args: argparse.Namespace) -> int:
                 samples=args.samples,
                 logprobs=args.logprobs,
             )
-            report = spent_report_file(eval_path, out, args.samples, overwrite=True)
+            report = spent_report_file(eval_path, out, args.samples, overwrite=False)
     except Refused as err:
         logger.error("%s", err)
         return 2
@@ -1819,18 +1918,24 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--samples",
         type=int,
-        default=SPENT_SAMPLES,
-        help="spent only: requests per clip",
+        help=f"spent only: requests per clip (default {SPENT_SAMPLES})",
     )
     p.add_argument(
         "--logprobs",
         type=int,
-        default=SPENT_LOGPROBS,
-        help="spent only: top logprobs per token (0 turns them off)",
+        help=f"spent only: top logprobs per token, 1-{MAX_LOGPROBS} "
+        f"(default {SPENT_LOGPROBS})",
     )
     args = p.parse_args(argv)
     if args.set == "spent":
+        if args.samples is None:
+            args.samples = SPENT_SAMPLES
+        if args.logprobs is None:
+            args.logprobs = SPENT_LOGPROBS
         return main_spent(args)
+    if args.samples is not None or args.logprobs is not None:
+        logger.error("--samples and --logprobs are for --set spent only")
+        return 2
     eval_set = SETS[args.set]
     try:
         if args.reuse:

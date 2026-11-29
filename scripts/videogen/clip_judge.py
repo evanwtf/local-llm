@@ -159,6 +159,8 @@ class Judgment:
     p_missing: tuple[int, ...] = ()
     #: Why some or all of `p_true` is None, when logprobs were on.
     p_note: str | None = None
+    #: Per item (logprob of true, logprob of false) at the value token.
+    p_logprobs: tuple[tuple[float | None, float | None] | None, ...] | None = None
 
     @property
     def exit_code(self) -> int:
@@ -440,7 +442,11 @@ def reply_tokens(body: bytes) -> list[Token] | None:
         if not isinstance(tok, dict):
             return None
         text, lp, top = tok.get("token"), tok.get("logprob"), tok.get("top_logprobs")
-        if not isinstance(text, str) or not isinstance(lp, (int, float)):
+        if (
+            not isinstance(text, str)
+            or not isinstance(lp, (int, float))
+            or math.isnan(lp)
+        ):
             return None
         alts: list[tuple[str, float]] = []
         for alt in top if isinstance(top, list) else []:
@@ -448,6 +454,7 @@ def reply_tokens(body: bytes) -> list[Token] | None:
                 isinstance(alt, dict)
                 and isinstance(alt.get("token"), str)
                 and isinstance(alt.get("logprob"), (int, float))
+                and not math.isnan(alt["logprob"])
             ):
                 alts.append((alt["token"], float(alt["logprob"])))
         out.append((text, float(lp), alts))
@@ -480,39 +487,75 @@ def value_offsets(text: str) -> list[int]:
     return offsets
 
 
+#: The largest logprob gap the sigmoid uses: exp(700) is finite, and vLLM
+#: writes -9999.0 for a -inf logprob, so a raw gap can overflow math.exp.
+MAX_GAP = 700.0
+
+
 def p_from_logprobs(lp_true: float | None, lp_false: float | None) -> float:
-    """P(true) from the two logprobs; a missing one has probability 0."""
+    """P(true) from the two logprobs; a missing one has probability 0.
+
+    The gap is clamped to +-MAX_GAP so that the sigmoid never overflows."""
     if lp_true is None:
         return 0.0
     if lp_false is None:
         return 1.0
-    return 1.0 / (1.0 + math.exp(lp_false - lp_true))
+    gap = min(max(lp_false - lp_true, -MAX_GAP), MAX_GAP)
+    return 1.0 / (1.0 + math.exp(gap))
+
+
+@dataclasses.dataclass(frozen=True)
+class ItemProbs:
+    """P(true) per item, read from the value tokens' logprobs."""
+
+    p_true: tuple[float | None, ...]
+    #: Per item (logprob of true, logprob of false); a value missing from
+    #: the top list is None. None for an item with no matched token.
+    logprobs: tuple[tuple[float | None, float | None] | None, ...]
+    missing: tuple[int, ...]  # items whose other value was not in the top list
+    note: str | None
 
 
 def item_p_true(
     content: str, tokens: Sequence[Token], verdicts: Sequence[bool]
-) -> tuple[tuple[float | None, ...], tuple[int, ...], str | None]:
-    """(P(true) per item, items whose other value was missing, a note).
+) -> ItemProbs:
+    """P(true) per item from the reply text and its tokens.
 
-    The tokens must rebuild `content` exactly. Each item's value must sit in
-    one token, as `<prefix>true<suffix>` or `<prefix>false<suffix>`; the other
-    value is looked up as the same prefix and suffix around the other word.
-    An item that cannot be matched gets None, and the note says why.
+    The tokens must rebuild `content` exactly. The item values are found in
+    the text that the parser reads (`strip_thinking(content)`), at its place
+    in `content`, so a `"true":` pair inside a thinking block is not an item.
+    Each item's value must sit in one token, as `<prefix>true<suffix>` or
+    `<prefix>false<suffix>`; the other value is looked up as the same prefix
+    and suffix around the other word. An item that cannot be matched gets
+    None, and the note says why.
     """
-    none: tuple[float | None, ...] = tuple(None for _ in verdicts)
+    none = ItemProbs(
+        tuple(None for _ in verdicts), tuple(None for _ in verdicts), (), None
+    )
     joined = "".join(t[0] for t in tokens)
     # vLLM 0.32 lists the end-of-turn token (`<|im_end|>`) after the text.
     if not joined.startswith(content) or not SPECIAL_TAIL.match(joined[len(content) :]):
-        return none, (), "the tokens do not rebuild the reply text"
-    offsets = value_offsets(content)
+        return dataclasses.replace(
+            none, note="the tokens do not rebuild the reply text"
+        )
+    parsed = strip_thinking(content)
+    base = content.rfind(parsed) if parsed else -1
+    if base < 0:
+        return dataclasses.replace(
+            none, note="the parsed text is not found in the reply text"
+        )
+    offsets = [base + off for off in value_offsets(parsed)]
     if len(offsets) != len(verdicts):
-        return none, (), f"{len(offsets)} item values in the text, not {len(verdicts)}"
+        return dataclasses.replace(
+            none, note=f"{len(offsets)} item values in the text, not {len(verdicts)}"
+        )
     starts: list[int] = []
     pos = 0
     for text, _, _ in tokens:
         starts.append(pos)
         pos += len(text)
     probs: list[float | None] = []
+    pairs: list[tuple[float | None, float | None] | None] = []
     missing: list[int] = []
     notes: list[str] = []
     t = 0
@@ -522,12 +565,14 @@ def item_p_true(
         word = "true" if verdict else "false"
         if t >= len(tokens):
             probs.append(None)
+            pairs.append(None)
             notes.append(f"item {n}: no token")
             continue
         text, lp, alts = tokens[t]
         prefix, rest = text[: off - starts[t]], text[off - starts[t] :]
         if not rest.startswith(word):
             probs.append(None)
+            pairs.append(None)
             notes.append(f"item {n}: the value is split across tokens ({text!r})")
             continue
         suffix = rest[len(word) :]
@@ -537,7 +582,10 @@ def item_p_true(
             missing.append(n)
         lp_true, lp_false = (lp, lp_other) if verdict else (lp_other, lp)
         probs.append(p_from_logprobs(lp_true, lp_false))
-    return tuple(probs), tuple(missing), "; ".join(notes) or None
+        pairs.append((lp_true, lp_false))
+    return ItemProbs(
+        tuple(probs), tuple(pairs), tuple(missing), "; ".join(notes) or None
+    )
 
 
 def judge(
@@ -582,6 +630,7 @@ def judge(
         p_true: tuple[float | None, ...] | None = None,
         p_missing: tuple[int, ...] = (),
         p_note: str | None = None,
+        p_logprobs: tuple[tuple[float | None, float | None] | None, ...] | None = None,
     ) -> Judgment:
         if reason:
             logger.warning("%s: %s: %s", frames_dir.name, outcome, reason)
@@ -599,6 +648,7 @@ def judge(
             p_true,
             p_missing,
             p_note,
+            p_logprobs,
         )
 
     url = server.rstrip("/") + ENDPOINT
@@ -652,14 +702,25 @@ def judge(
             p_true=tuple(None for _ in items),
             p_note="the reply carries no token logprobs",
         )
-    p_true, p_missing, p_note = item_p_true(content, tokens, items)
+    try:
+        probs = item_p_true(content, tokens, items)
+    except (ValueError, TypeError, OverflowError, IndexError) as err:
+        # The verdicts stand; only the probabilities are lost.
+        return done(
+            OK,
+            items=items,
+            reasons=reasons,
+            p_true=tuple(None for _ in items),
+            p_note=f"the logprobs could not be read: {type(err).__name__}: {err}",
+        )
     return done(
         OK,
         items=items,
         reasons=reasons,
-        p_true=p_true,
-        p_missing=p_missing,
-        p_note=p_note,
+        p_true=probs.p_true,
+        p_missing=probs.missing,
+        p_note=probs.note,
+        p_logprobs=probs.logprobs,
     )
 
 
