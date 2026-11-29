@@ -10,10 +10,13 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import math
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from fractions import Fraction
 from typing import Any
 
@@ -133,6 +136,7 @@ def run_judge(tmp_path: pathlib.Path, fake: Fake, **kw: Any) -> clip_judge.Judgm
         server=SERVER,
         model=MODEL,
         deps=fake.deps(),
+        logprobs=kw.pop("logprobs", 0),
     )
 
 
@@ -1084,3 +1088,567 @@ def test_reuse_needs_a_new_out(tmp_path, caplog) -> None:
         "exists; give a new --out",
     )
     assert (out / "eval.md").read_text() == "a record"
+
+
+# --- token logprobs (#1583) --------------------------------------------------
+
+
+def lp_completion(
+    verdicts: list[bool],
+    lps: Mapping[int, tuple[float, float | None]],
+    *,
+    whys: list[str] | None = None,
+    tail: str = "<|im_end|>",
+    logprobs: bool = True,
+) -> bytes:
+    """A reply whose tokens carry logprobs. Each item's value is one token
+    (" true" or " false"); `lps[n]` = (logprob of the chosen value, logprob of
+    the other value or None when it is not in the top list)."""
+    data = reply_items(verdicts)
+    for n, why in enumerate(whys or [], 1):
+        data["items"][n - 1]["why"] = why
+    content = json.dumps(data)
+    pieces = [p for p in re.split(r'("true":)( true| false)', content) if p]
+    tokens = []
+    item = 0
+    for piece in pieces:
+        if piece in (" true", " false"):
+            item += 1
+            chosen, other = lps.get(item, (0.0, -9.0))
+            alt = " false" if piece == " true" else " true"
+            top = [{"token": piece, "logprob": chosen}]
+            if other is not None:
+                top.append({"token": alt, "logprob": other})
+            tokens.append({"token": piece, "logprob": chosen, "top_logprobs": top})
+        else:
+            tokens.append(
+                {"token": piece, "logprob": 0.0, "top_logprobs": [{"token": piece}]}
+            )
+    if tail:
+        tokens.append({"token": tail, "logprob": 0.0, "top_logprobs": []})
+    choice: dict[str, Any] = {
+        "message": {"role": "assistant", "content": content},
+        "finish_reason": "stop",
+    }
+    if logprobs:
+        choice["logprobs"] = {"content": tokens}
+    return json.dumps({"choices": [choice], "usage": {}}).encode()
+
+
+def test_logprobs_give_p_true_at_each_items_value_token(tmp_path) -> None:
+    lps = {1: (-0.1, -2.4), 2: (-0.5, -1.0), 3: (-0.01, -5.0)}
+    fake = Fake([HttpReply(200, lp_completion([T, X, T], lps))])
+    result = run_judge(tmp_path, fake, logprobs=20)
+    [(_, body, _)] = fake.posts
+    assert body["logprobs"] is True and body["top_logprobs"] == 20
+    assert result.items == (True, False, True)
+    assert result.p_true is not None
+    # True chosen: 1 / (1 + e^(lp_false - lp_true)).
+    assert result.p_true[0] == pytest.approx(1 / (1 + math.exp(-2.3)))
+    # False chosen at -0.5, true at -1.0.
+    assert result.p_true[1] == pytest.approx(1 / (1 + math.exp(0.5)))
+    assert result.p_true[2] == pytest.approx(1 / (1 + math.exp(-4.99)))
+    assert result.p_missing == () and result.p_note is None
+
+
+def test_a_missing_alternative_counts_as_probability_zero(tmp_path) -> None:
+    lps = {1: (-0.1, None), 2: (-0.2, None), 3: (-0.3, -3.0)}
+    fake = Fake([HttpReply(200, lp_completion([T, X, T], lps))])
+    result = run_judge(tmp_path, fake, logprobs=5)
+    assert result.p_true is not None
+    assert result.p_true[:2] == (1.0, 0.0)
+    assert result.p_missing == (1, 2)
+
+
+def test_a_true_key_inside_a_why_string_is_not_an_item(tmp_path) -> None:
+    whys = ['it says "true": true here', "plain", 'and "true": false']
+    lps = {1: (-0.1, -3.0), 2: (-0.2, -2.0), 3: (-0.3, -1.0)}
+    fake = Fake([HttpReply(200, lp_completion([T, X, T], lps, whys=whys))])
+    result = run_judge(tmp_path, fake, logprobs=5)
+    assert result.p_note is None
+    assert result.p_true is not None
+    assert result.p_true[0] == pytest.approx(1 / (1 + math.exp(-2.9)))
+    text = json.dumps({"why": 'a "true": true', "true": False})
+    assert clip_judge.value_offsets(text) == [text.rindex("false")]
+
+
+def test_logprobs_absent_leave_the_verdicts_and_say_why(tmp_path) -> None:
+    fake = Fake([HttpReply(200, lp_completion([T, X, T], {}, logprobs=False))])
+    result = run_judge(tmp_path, fake, logprobs=5)
+    assert result.outcome == clip_judge.OK
+    assert result.items == (True, False, True)
+    assert result.p_true == (None, None, None)
+    assert result.p_note == "the reply carries no token logprobs"
+
+
+def test_tokens_that_do_not_rebuild_the_reply_give_no_p_true(tmp_path) -> None:
+    fake = Fake([HttpReply(200, lp_completion([T, X, T], {}, tail="extra text"))])
+    result = run_judge(tmp_path, fake, logprobs=5)
+    assert result.p_true == (None, None, None)
+    assert result.p_note == "the tokens do not rebuild the reply text"
+
+
+def test_a_value_split_across_tokens_is_none_for_that_item() -> None:
+    content = json.dumps(reply_items([T, X]))
+    cut = content.index(" true}") + 3  # " tr" | "ue}..."
+    tokens: list[clip_judge.Token] = [
+        (content[:cut], 0.0, []),
+        (content[cut : content.index(" false")], 0.0, []),
+        (content[content.index(" false") :], -0.1, [(" false", -0.1)]),
+    ]
+    # Rebuild: the last token holds " false}]}" (value plus suffix).
+    got = clip_judge.item_p_true(content, tokens, [T, X])
+    assert got.p_true[0] is None and got.p_true[1] == 0.0
+    assert got.missing == (2,)
+    assert got.logprobs == (None, (None, -0.1))
+    assert got.note is not None and "split across tokens" in got.note
+
+
+def test_without_logprobs_the_request_and_result_are_unchanged(tmp_path) -> None:
+    fake = Fake([HttpReply(200, lp_completion([T, X, T], {}))])
+    result = run_judge(tmp_path, fake)
+    [(_, body, _)] = fake.posts
+    assert "logprobs" not in body and "top_logprobs" not in body
+    assert result.p_true is None and result.p_note is None
+
+
+# --- selector v2 on the spent sets (#1583) -----------------------------------
+
+#: Pass 1 blind action shares: x s1 0, s2 1/2, s3 1; pass 2: x s1 0, s2 0, s3 1.
+#: x sample 0 is a full v1 tie; sample 1 drops s1. P(true) breaks the ties.
+SPENT_X: dict[tuple[int, int], tuple[list[bool], list[float]]] = {
+    (1, 0): ([T, T, T], [0.9, 0.9, 0.9]),  # act P sum 1.8
+    (2, 0): ([T, T, T], [0.9, 0.9, 0.95]),  # 1.85
+    (3, 0): ([T, T, T], [0.9, 0.99, 0.99]),  # 1.98 -> (b) picks s3
+    (1, 1): ([T, T, X], [0.9, 0.9, 0.1]),  # 1.0
+    (2, 1): ([T, T, T], [0.9, 0.9, 0.9]),  # 1.8 -> (b) picks s2
+    (3, 1): ([T, T, T], [0.9, 0.8, 0.8]),  # 1.6
+}
+
+
+def spent_rows(set_name: str = "S") -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for seed in (1, 2, 3):
+        for sample in (0, 1):
+            items, probs = SPENT_X[(seed, sample)]
+            rows.append({"arm": "x", "items": items, "p_true": probs})
+            # y: every seed and sample alike, so every selector ties.
+            rows.append({"arm": "y", "items": [X, X, X], "p_true": [0.1] * 3})
+            for r in rows[-2:]:
+                r.update(
+                    set=set_name,
+                    prompt="p",
+                    seed=seed,
+                    sample=sample,
+                    outcome="ok",
+                    checklist_size=3,
+                    p_missing=[],
+                    p_note=None,
+                    seconds=6.0,
+                )
+    return rows
+
+
+def spent_results() -> dict[str, clip_judge_eval.SelectorResult]:
+    rows_by = {clip_judge_eval.spent_key(r): r for r in spent_rows()}
+    spent = clip_judge_eval.SpentSet("S", fixture_setup(), fixture_passes(BLIND))
+    results, arms, fallbacks = clip_judge_eval.spent_selectors(rows_by, spent, 2)
+    assert arms == [("x", "p"), ("y", "p")] and fallbacks == 0
+    return results
+
+
+def test_v1_breaks_ties_by_expected_value_on_each_sample() -> None:
+    v1 = spent_results()["v1"]
+    # Sample 0: x ties on all 3 seeds -> diff 0. Sample 1: ties {2, 3}:
+    # pass 1 mean(1/2, 1) - 1/2 = 1/4; pass 2 mean(0, 1) - 1/3 = 1/6.
+    assert v1.gains[1].diffs[("x", "p")] == F(1, 8)
+    assert v1.gains[2].diffs[("x", "p")] == F(1, 12)
+    assert v1.gains[1].diffs[("y", "p")] == 0
+    assert v1.tied == (2, 2)
+    # The lowest-seed rule: sample 0 s1 (pass 1: -1/2), sample 1 s2 (0).
+    assert v1.lowest is not None
+    assert v1.lowest[1].diffs[("x", "p")] == F(-1, 4)
+
+
+def test_selector_a_pools_the_samples_before_it_picks() -> None:
+    a = spent_results()["a"]
+    # Mean action share: s1 3/4, s2 1, s3 1; all-items: s2 = s3 -> tie {2, 3}.
+    assert a.gains[1].diffs[("x", "p")] == F(1, 4)
+    assert a.gains[2].diffs[("x", "p")] == F(1, 6)
+    assert a.tied == (2,)  # x {2, 3}, and y
+
+
+def test_selector_b_uses_p_true_from_one_sample_at_a_time() -> None:
+    b = spent_results()["b"]
+    # Sample 0 picks s3 (pass 1 +1/2, pass 2 +2/3); sample 1 picks s2
+    # (pass 1 0, pass 2 -1/3). The mean over the samples:
+    assert b.gains[1].diffs[("x", "p")] == F(1, 4)
+    assert b.gains[2].diffs[("x", "p")] == F(1, 6)
+    assert b.tied == (1, 1)
+
+
+def test_selector_c_averages_the_p_sums_over_the_samples() -> None:
+    c = spent_results()["c"]
+    # Mean action P: s1 1.4, s2 1.825, s3 1.79 -> s2: pass 1 0, pass 2 -1/3.
+    assert c.gains[1].diffs[("x", "p")] == 0
+    assert c.gains[2].diffs[("x", "p")] == F(-1, 3)
+    assert c.tied == (1,)
+
+
+def test_an_exact_tie_left_is_a_uniform_pick_in_expectation() -> None:
+    blind = {1: {("x", "p", s): F(s - 1, 2) for s in (1, 2, 3)}}
+    runs: list[dict[tuple[str, str], dict[int, clip_judge_eval.SeedKey]]] = [
+        {("x", "p"): {1: (0.5, 1.0), 2: (0.5, 1.0), 3: (0.25, 1.0)}}
+    ]
+    r = clip_judge_eval.selector_result("t", runs, blind, [1, 2, 3])
+    # Uniform over {1, 2}: mean(0, 1/2) - mean(0, 1/2, 1) = 1/4 - 1/2.
+    assert r.gains[1].diffs[("x", "p")] == F(-1, 4)
+    assert r.tied == (1,)
+
+
+def test_an_unknown_row_scores_zero_and_a_missing_p_falls_back() -> None:
+    assert clip_judge_eval.p_scores(
+        {"outcome": "unknown", "items": None, "checklist_size": 3}
+    ) == ([0.0, 0.0, 0.0], 0)
+    # A row without a full P(true) scores as unknown, not as its verdicts.
+    assert clip_judge_eval.p_scores(
+        {"outcome": "ok", "items": [T, X], "p_true": [None, 0.2]}
+    ) == ([0.0, 0.0], 1)
+    assert clip_judge_eval.p_scores(
+        {"outcome": "ok", "items": [T, X], "p_true": None}
+    ) == ([0.0, 0.0], 1)
+
+
+def spent_sets() -> list[clip_judge_eval.SpentSet]:
+    return [
+        clip_judge_eval.SpentSet(name, fixture_setup(), fixture_passes(BLIND))
+        for name in ("1562", "1567")
+    ]
+
+
+def test_the_spent_report_states_the_gate_and_the_spent_caveat() -> None:
+    rows = spent_rows("1562") + spent_rows("1567")
+    report = clip_judge_eval.build_spent_report(rows, spent_sets(), 2)
+    # (a): pass 1 (1/4 + 0) / 2 = 1/8, pass 2 1/12; mean 5/48 = +0.104.
+    assert report.results["1567"]["a"].g == F(5, 48)
+    assert report.best == "a" and report.passed
+    assert "**Gate: PASS.** The best selector is (a)" in report.text
+    assert "in-sample choice" in report.text
+    # Flips: x s1 item 3 flips between the samples; 9 x-items + 9 y-items.
+    assert "| #1567 | 18 | 1 | 0.056 |" in report.text
+    assert report.summary["gate"]["verdict"] == "PASS"
+
+
+def test_the_spent_gate_fails_below_the_bar(monkeypatch) -> None:
+    monkeypatch.setattr(clip_judge_eval, "SPENT_GATE", Fraction(1, 2))
+    rows = spent_rows("1562") + spent_rows("1567")
+    report = clip_judge_eval.build_spent_report(rows, spent_sets(), 2)
+    assert not report.passed
+    assert "**Gate: FAIL.**" in report.text
+
+
+def test_calibration_on_a_hand_computed_case() -> None:
+    scores = {("x", "p", 1): rewrite_ab.Score({1: True, 2: False})}
+    rows = [{"arm": "x", "prompt": "p", "seed": 1, "outcome": "ok"}]
+    rows[0].update(items=[T, T], p_true=[0.8, 0.6])
+    c = clip_judge_eval.calibration(rows, scores)
+    assert (c.n_true, c.n_false) == (1, 1)
+    assert c.mean_p_true == pytest.approx(0.8)
+    assert c.mean_p_false == pytest.approx(0.6)
+    assert c.brier_p == pytest.approx((0.04 + 0.36) / 2)
+    assert c.brier_bool == pytest.approx(0.5)
+
+
+# --- the spent run (#1583) ---------------------------------------------------
+
+
+def test_run_spent_is_sample_major_resumable_and_records_p_true(
+    tmp_path, monkeypatch
+) -> None:
+    sets = (
+        ("1562", make_set(tmp_path, "a", "ca")),
+        ("1567", make_set(tmp_path, "b", "cb")),
+    )
+    monkeypatch.setattr(clip_judge_eval, "SPENT_SETS", sets)
+    monkeypatch.setattr(clip_judge_eval, "OUT_ROOT", tmp_path / "1578")
+    prompt = clip_judge.load_prompt(draft_prompt(tmp_path))
+    reply = HttpReply(200, lp_completion([T, X, T], {1: (-0.1, -2.0)}))
+    out = tmp_path / "1583"
+    fake = Fake([reply] * 8)
+    # Two samples of 8 clips; stop after 8 requests (the fake runs dry).
+    with pytest.raises(IndexError):
+        clip_judge_eval.run_spent(
+            out,
+            prompt,
+            server=SERVER,
+            model=MODEL,
+            samples=2,
+            logprobs=5,
+            deps=fake.deps(),
+        )
+    rows = clip_judge_eval.read_rows(out / "eval.jsonl")
+    assert len(rows) == 8 and {r["sample"] for r in rows} == {0}
+    assert [r["set"] for r in rows] == ["1562"] * 4 + ["1567"] * 4
+    assert rows[0]["p_true"][0] == pytest.approx(1 / (1 + math.exp(-1.9)))
+    assert rows[0]["logprobs"] == 5
+    again = Fake([reply] * 8)
+    clip_judge_eval.run_spent(
+        out,
+        prompt,
+        server=SERVER,
+        model=MODEL,
+        samples=2,
+        logprobs=5,
+        deps=again.deps(),
+    )
+    assert len(again.posts) == 8
+    rows = clip_judge_eval.read_rows(out / "eval.jsonl")
+    assert sorted({clip_judge_eval.spent_key(r) for r in rows}) == sorted(
+        clip_judge_eval.spent_key(r) for r in rows
+    )
+    assert len(rows) == 16
+    # Another logprobs setting cannot share the file.
+    with pytest.raises(Refused, match="logprobs 5, not 0"):
+        clip_judge_eval.run_spent(
+            out,
+            prompt,
+            server=SERVER,
+            model=MODEL,
+            samples=2,
+            logprobs=0,
+            deps=Fake([]).deps(),
+        )
+
+
+def test_the_spent_out_guard_refuses_the_1578_tree_and_the_set_roots() -> None:
+    for record in (
+        clip_judge_eval.OUT_ROOT,
+        clip_judge_eval.OUT_ROOT / "test",
+        clip_judge_eval.OUT_ROOT / "spent",
+        clip_judge_eval.SETS["dev"].root / "x",
+        clip_judge_eval.SETS["test"].root,
+    ):
+        with pytest.raises(Refused, match="a record"):
+            clip_judge_eval.refuse_spent_out(record)
+    clip_judge_eval.refuse_spent_out(clip_judge_eval.SPENT_OUT)
+
+
+def test_main_spent_refuses_the_1578_out_before_any_request(
+    monkeypatch, caplog
+) -> None:
+    def boom(*args: Any, **kw: Any) -> Any:
+        raise AssertionError("no request may be sent")
+
+    monkeypatch.setattr(clip_judge, "judge", boom)
+    caplog.set_level("ERROR")
+    refused(
+        caplog,
+        ["--set", "spent", "--out", str(clip_judge_eval.OUT_ROOT / "test")],
+        "a record",
+    )
+
+
+def test_main_spent_refuses_a_draft_prompt(tmp_path, caplog) -> None:
+    caplog.set_level("ERROR")
+    refused(
+        caplog,
+        ["--set", "spent", "--prompt-file", str(draft_prompt(tmp_path))],
+        "runs only with the frozen prompt",
+    )
+
+
+def test_the_1578_guard_still_refuses_a_second_test_run_after_1583(
+    guarded, caplog
+) -> None:
+    # #1583 added --set spent; the #1578 test-set guard must not weaken.
+    guarded.mkdir()
+    (guarded / "eval.md").write_text("the first run's report")
+    refused(caplog, ["--set", "test"], "the test set has run")
+    refused(caplog, ["--set", "test", "--samples", "3"], "for --set spent only")
+
+
+# --- the #1583 review fixes --------------------------------------------------
+
+
+def test_the_qwen_token_split_with_a_decoy_on_the_key_token() -> None:
+    """The tokens vLLM 0.32 gave for Qwen3.6: the key `true` is its own token,
+    and its top list holds a decoy `false`. Only the value token counts."""
+    pieces: list[clip_judge.Token] = [
+        ('{"items": [{"n": 1, "why": "s01: a dog",', 0.0, []),
+        (' "', 0.0, []),
+        ("true", -0.01, [("true", -0.01), ("false", -0.2)]),  # the key: a decoy
+        ('":', 0.0, []),
+        (" true", -0.3, [(" true", -0.3), (" false", -1.5)]),
+        ("},", 0.0, []),
+        (' {"n": 2, "why": "s02: no ball",', 0.0, []),
+        (' "', 0.0, []),
+        ("true", 0.0, [("true", 0.0), ("false", -0.1)]),
+        ('":', 0.0, []),
+        (" false", -0.05, [(" false", -0.05), (" true", -3.0)]),
+        ("}]}", 0.0, []),
+        ("<|im_end|>", 0.0, []),
+    ]
+    content = "".join(t[0] for t in pieces[:-1])
+    verdicts, _ = clip_judge.parse_verdicts(content, 2)
+    got = clip_judge.item_p_true(content, pieces, verdicts)
+    assert got.note is None and got.missing == ()
+    assert got.p_true[0] == pytest.approx(1 / (1 + math.exp(-1.2)))
+    assert got.p_true[1] == pytest.approx(1 / (1 + math.exp(2.95)))
+    assert got.logprobs == ((-0.3, -1.5), (-3.0, -0.05))
+
+
+def test_the_sigmoid_never_overflows() -> None:
+    # vLLM writes -9999.0 for a -inf logprob; exp(9999) overflows.
+    assert clip_judge.p_from_logprobs(0.0, -9999.0) == pytest.approx(1.0)
+    assert clip_judge.p_from_logprobs(-9999.0, 0.0) == pytest.approx(0.0)
+    assert clip_judge.p_from_logprobs(0.0, float("-inf")) == pytest.approx(1.0)
+    assert clip_judge.p_from_logprobs(float("-inf"), 0.0) == pytest.approx(0.0)
+    assert clip_judge.p_from_logprobs(-1e308, 1e308) == pytest.approx(0.0)
+
+
+def test_extreme_or_nan_logprobs_never_raise(tmp_path) -> None:
+    lps = {1: (0.0, -9999.0), 2: (-1e308, 1e308), 3: (0.0, None)}
+    fake = Fake([HttpReply(200, lp_completion([T, X, T], lps))])
+    result = run_judge(tmp_path, fake, logprobs=5)
+    assert result.outcome == clip_judge.OK and result.p_true is not None
+    assert result.p_true[0] == pytest.approx(1.0)
+    nan = lp_completion([T, X, T], {}).replace(b'"logprob": 0.0', b'"logprob": NaN')
+    fake = Fake([HttpReply(200, nan)])
+    result = run_judge(tmp_path, fake, logprobs=5)
+    assert result.outcome == clip_judge.OK
+    assert result.p_note == "the reply carries no token logprobs"
+
+
+def test_true_pairs_inside_a_thinking_block_are_not_items() -> None:
+    reply = json.dumps(reply_items([T, X]))
+    think = '<think>maybe {"true": false} or "true": true</think>\n'
+    content = think + reply
+    tokens: list[clip_judge.Token] = [(think, 0.0, [])]
+    pos = 0
+    for value in (" true", " false"):
+        at = reply.index(value, pos)
+        other = " false" if value == " true" else " true"
+        tokens.append((reply[pos:at], 0.0, []))
+        tokens.append((value, -0.2, [(value, -0.2), (other, -2.0)]))
+        pos = at + len(value)
+    tokens.append((reply[pos:], 0.0, []))
+    got = clip_judge.item_p_true(content, tokens, [T, X])
+    assert got.note is None
+    assert got.p_true[0] == pytest.approx(1 / (1 + math.exp(-1.8)))
+    assert got.p_true[1] == pytest.approx(1 / (1 + math.exp(1.8)))
+
+
+def test_rows_without_p_true_never_pass_through_b_or_c(monkeypatch) -> None:
+    rows = spent_rows("1562") + spent_rows("1567")
+    for r in rows:
+        r["p_true"] = None
+    report = clip_judge_eval.build_spent_report(rows, spent_sets(), 2)
+    assert report.summary["gate"]["candidates"] == ["a"]
+    assert report.summary["gate"]["rows_without_p_true"] == 24
+    assert "| b | not a candidate: no P(true) in 24 rows |" in report.text
+    # Scored as unknown: every seed ties at 0, so (b) is a uniform pick.
+    assert report.results["1567"]["b"].g == 0
+    assert report.best == "a"
+    # With (a) below the bar, nothing passes.
+    monkeypatch.setattr(clip_judge_eval, "SPENT_GATE", Fraction(1, 2))
+    report = clip_judge_eval.build_spent_report(rows, spent_sets(), 2)
+    assert not report.passed
+    assert "**Gate: FAIL.** None of (a) reaches +0.500 on #1567" in report.text
+    assert "v1 is the reference, not a candidate." in report.text
+
+
+def test_the_report_gives_each_runs_g() -> None:
+    results = spent_results()
+    # (b): sample 0 x +1/2 / +2/3 -> mean over arms 1/4, 1/3 -> 7/24;
+    # sample 1 x 0 / -1/3 -> 0, -1/6 -> -1/12.
+    assert results["b"].run_g == (F(7, 24), F(-1, 12))
+
+
+def spent_env(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    sets = (
+        ("1562", make_set(tmp_path, "a", "ca")),
+        ("1567", make_set(tmp_path, "b", "cb")),
+    )
+    monkeypatch.setattr(clip_judge_eval, "SPENT_SETS", sets)
+    monkeypatch.setattr(clip_judge_eval, "OUT_ROOT", tmp_path / "1578")
+    monkeypatch.setattr(clip_judge_eval, "SPENT_OUT", tmp_path / "1583")
+    return clip_judge.load_prompt(draft_prompt(tmp_path))
+
+
+def run_two(out: pathlib.Path, prompt: Any, **kw: Any) -> None:
+    reply = HttpReply(200, lp_completion([T, X, T], {}))
+    args: dict[str, Any] = {
+        "server": SERVER,
+        "model": MODEL,
+        "samples": 1,
+        "logprobs": 5,
+        "deps": Fake([reply] * 8).deps(),
+    }
+    args.update(kw)
+    clip_judge_eval.run_spent(out, prompt, **args)
+
+
+def test_a_finished_spent_run_is_never_judged_or_reported_again(
+    tmp_path, monkeypatch
+) -> None:
+    prompt = spent_env(tmp_path, monkeypatch)
+    out = tmp_path / "1583"
+    run_two(out, prompt)
+    rows = clip_judge_eval.read_rows(out / "eval.jsonl")
+    assert rows[0]["samples"] == 1
+    assert rows[0]["p_logprobs"][0] == [0.0, -9.0]
+    (out / "eval.md").write_text("the record")
+    with pytest.raises(Refused, match="that run is finished"):
+        run_two(out, prompt, deps=Fake([]).deps())
+    with pytest.raises(Refused, match="that run is finished"):
+        run_two(out, prompt, samples=2, deps=Fake([]).deps())
+    assert (out / "eval.md").read_text() == "the record"
+
+
+def test_a_resume_refuses_other_samples_model_or_server(tmp_path, monkeypatch) -> None:
+    prompt = spent_env(tmp_path, monkeypatch)
+    out = tmp_path / "1583" / "run"
+    run_two(out, prompt)
+    with pytest.raises(Refused, match="samples 1"):
+        run_two(out, prompt, samples=2, deps=Fake([]).deps())
+    with pytest.raises(Refused, match="model"):
+        run_two(out, prompt, model="other", deps=Fake([]).deps())
+    with pytest.raises(Refused, match="server"):
+        run_two(out, prompt, server="http://127.0.0.1:1", deps=Fake([]).deps())
+    # Rows from before #1583's review carry no `samples`: their index counts.
+    path = out / "eval.jsonl"
+    old = [dict(r, sample=2) for r in clip_judge_eval.read_rows(path)]
+    for r in old:
+        del r["samples"]
+    path.write_text("".join(json.dumps(r) + "\n" for r in old))
+    with pytest.raises(Refused, match="sample index 2"):
+        run_two(out, prompt, samples=2, deps=Fake([]).deps())
+
+
+def test_the_spent_run_writes_only_to_its_tree_or_a_new_dir(
+    tmp_path, monkeypatch
+) -> None:
+    prompt = spent_env(tmp_path, monkeypatch)
+    busy = tmp_path / "busy"
+    busy.mkdir()
+    (busy / "notes.txt").write_text("someone else's")
+    with pytest.raises(Refused, match="give a new or empty --out"):
+        run_two(busy, prompt, deps=Fake([]).deps())
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    run_two(empty, prompt)  # new and empty: allowed
+    run_two(empty, prompt, deps=Fake([]).deps())  # a partial run resumes
+
+
+def test_spent_flags_are_refused_outside_spent_and_logprobs_bounded(
+    tmp_path, caplog
+) -> None:
+    caplog.set_level("ERROR")
+    refused(caplog, ["--set", "dev", "--samples", "2"], "for --set spent only")
+    refused(caplog, ["--set", "test", "--logprobs", "5"], "for --set spent only")
+    for n in ("0", "21"):
+        refused(
+            caplog,
+            ["--set", "spent", "--logprobs", n, "--out", str(tmp_path / "x")],
+            "--logprobs must be 1 to 20",
+        )
