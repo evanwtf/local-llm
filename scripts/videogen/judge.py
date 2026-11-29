@@ -171,8 +171,7 @@ Use the frames and the strip. Count each defect you see from this fixed list, \
 and name the frame:
 {defects}
 
-Write each defect's type as its list number (for example 3). A number cannot \
-be misread; ingest maps a name too, but refuses a name it cannot place.
+Write each defect's type as its list number, for example 3.
 
 Occlusion is not a defect. A leg hidden behind another dog, or an object that \
 leaves the frame because the camera moves, does not count. Count only a defect \
@@ -181,7 +180,7 @@ you can see clearly.
 ## Report
 Reply with one JSON object and nothing else:
 {{"<id>": {{"items": [{{"n": 1, "true": true, "why": "..."}}, ...], \
-"defects": [{{"type": 1, "frame": "...", "note": "..."}}]}}, ...}}
+"defects": [{{"type": <list number>, "frame": "...", "note": "..."}}]}}, ...}}
 """
 
 
@@ -210,15 +209,14 @@ Count each defect you see from this fixed list. Put where it is in the image \
 in "frame" (for example "lower left"):
 {defects}
 
-Write each defect's type as its list number (for example 3). A number cannot \
-be misread; ingest maps a name too, but refuses a name it cannot place.
+Write each defect's type as its list number, for example 3.
 
 Count only a defect you can see clearly.
 
 ## Report
 Reply with one JSON object and nothing else:
 {{"<id>": {{"items": [{{"n": 1, "true": true, "why": "..."}}, ...], \
-"defects": [{{"type": 1, "frame": "...", "note": "..."}}]}}, ...}}
+"defects": [{{"type": <list number>, "frame": "...", "note": "..."}}]}}, ...}}
 """
 
 INPUTS_TEXT = """
@@ -836,9 +834,9 @@ def blind(
 
 
 #: Defect names judges wrote that are not a prefix of any label (#1565). Each
-#: name (case ignored) maps to words that must all appear in exactly one label
-#: of the run's fixed list. In no label or in two, the name is refused. Add a
-#: name here only after a judge wrote it, and name the issue.
+#: name (case ignored) maps to words that must all start a word in exactly one
+#: label of the run's fixed list. In no label or in two, the name is refused.
+#: Add a name here only after a judge wrote it, and name the issue.
 DEFECT_ALIASES: dict[str, tuple[str, ...]] = {
     "identity change": ("identity",),  # #1562, #1567
     "extra/missing/merged limbs": ("extra", "missing", "merged"),  # #1562
@@ -846,13 +844,30 @@ DEFECT_ALIASES: dict[str, tuple[str, ...]] = {
 }
 #: "3", "3." or "3. name" / "3 name".
 NUMBERED = re.compile(r"^(\d+)\.?(?:\s+(.*))?$")
-#: "name (note)": the note is kept, not matched.
+#: "name (note)": one trailing group, with no bracket inside it.
 WITH_NOTE = re.compile(r"^(.*?)\s*\(([^()]*)\)$")
+#: A prefix needs two words besides a leading article: "the frame" or "a
+#: watermark" names one thing by one word, too little to place a defect.
+ARTICLES = frozenset({"a", "an", "the"})
+#: A prefix that ends on one of these stops mid-phrase ("objects that",
+#: "garbled or"), so it does not count.
+JOINERS = frozenset({"or", "that", "is", "and", "of"})
+#: Words in a note that say nothing about which defect it is.
+NOTE_FILLER = frozenset(
+    {"a", "an", "the", "or", "and", "of", "in", "on", "at", "is", "it", "its"}
+    | {"that", "to", "with", "no", "not", "can", "way", "between", "frame"}
+    | {"frames", "s", "left", "right", "top", "bottom", "lower", "upper"}
+)
 
 
 def fold(text: str) -> str:
     """Case and runs of spaces do not count when names are compared."""
     return " ".join(text.split()).casefold()
+
+
+def starts_a_word(word: str, text: str) -> bool:
+    """Does `word` start a word of `text`? ("appear" is not in "disappear")."""
+    return re.search(rf"\b{re.escape(word)}", text) is not None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -876,101 +891,138 @@ class DefectTypes:
     These forms count, case and extra spaces ignored:
     - the list number, as int or text, with or without a dot;
     - the full label;
-    - a short form: the text before " (", or a prefix of two words or more
-      that ends at a word;
-    - a name in DEFECT_ALIASES;
+    - the text before " (" (the short form), or a name in DEFECT_ALIASES;
+    - a prefix of two words or more that ends at a word, not counting a
+      leading article, and not ending on "or", "that", "is", "and" or "of";
     - "N <name>" or "N. <name>", when the name is entry N.
-    A trailing "(note)" that does not match is kept as a note. A full label
-    wins over every other match. A name that matches two entries, or a number
-    that disagrees with its name, is refused: a guess would put a defect on
-    the wrong line of the score.
+    One trailing "(note)" is kept as a note, but only after a number, a full
+    label, a short form or an alias: after a bare prefix it could hold the
+    rest of another label ("objects merged (malformed body)"). A note word
+    that is in another entry's label and not in this one is refused, and so
+    is a type with two trailing groups. A full label wins over every other
+    match. A name that matches two entries, or a number that disagrees with
+    its name, is refused: a guess would put a defect on the wrong line of
+    the score.
     """
 
     def __init__(self, defects: Sequence[str]) -> None:
         self.labels = list(defects)
-        self.full = {fold(label): n for n, label in enumerate(self.labels, 1)}
-        self.shorts: dict[str, set[int]] = {}
-        for n, label in enumerate(self.labels, 1):
-            forms = {label.split(" (")[0]}
+        self.folded = [fold(label) for label in self.labels]
+        self.full = {label: n for n, label in enumerate(self.folded, 1)}
+        #: Short forms and aliases: a note may follow these.
+        self.named: dict[str, set[int]] = {}
+        #: Word prefixes: no note may follow these.
+        self.prefixes: dict[str, set[int]] = {}
+        for n, label in enumerate(self.folded, 1):
+            if " (" in label:
+                self.named.setdefault(label.split(" (")[0], set()).add(n)
             words = label.split()
-            forms.update(" ".join(words[:k]).rstrip(",") for k in range(2, len(words)))
-            for form in forms:
-                self.shorts.setdefault(fold(form), set()).add(n)
-
-    def aliases(self) -> dict[str, set[int]]:
-        """Each alias -> the entries whose label holds all its words."""
-        folded = [fold(label) for label in self.labels]
-        return {
+            skip = 1 if words and words[0] in ARTICLES else 0
+            for k in range(2 + skip, len(words)):
+                prefix = " ".join(words[:k]).rstrip(",")
+                if prefix.split()[-1] not in JOINERS:
+                    self.prefixes.setdefault(prefix, set()).add(n)
+        self.aliases = {
             alias: {
                 n
-                for n, label in enumerate(folded, 1)
-                if all(word in label for word in words)
+                for n, label in enumerate(self.folded, 1)
+                if all(starts_a_word(word, label) for word in words)
             }
             for alias, words in DEFECT_ALIASES.items()
         }
+        for alias, found in self.aliases.items():
+            self.named.setdefault(alias, set()).update(found)
 
-    def entries_named(self, name: str) -> tuple[set[int], str | None]:
-        """(the entries a name matches, the note in its trailing brackets)."""
+    def entries_named(self, name: str, *, with_note: bool) -> set[int]:
+        """The entries a name matches. Before a note, a prefix does not count."""
         key = fold(name)
         if key in self.full:
-            return {self.full[key]}, None
-        found = set(self.shorts.get(key, set()))
-        found |= self.aliases().get(key, set())
-        if found:
-            return found, None
-        match = WITH_NOTE.match(name.strip())
-        if match and match.group(1):
-            found, _ = self.entries_named(match.group(1))
-            return found, match.group(2).strip() or None
-        return set(), None
+            return {self.full[key]}
+        found = set(self.named.get(key, set()))
+        if not with_note:
+            found |= self.prefixes.get(key, set())
+        return found
+
+    def note_problem(self, note: str, number: int) -> str | None:
+        """Why a note names another entry, or None."""
+        for word in re.findall(r"[a-z0-9']+", note.casefold()):
+            if word in NOTE_FILLER:
+                continue
+            holders = {
+                n
+                for n, label in enumerate(self.folded, 1)
+                if starts_a_word(word, label)
+            }
+            if holders and number not in holders:
+                return f"the note {note!r} names entry {min(holders)}, not {number}"
+        return None
 
     def resolve(self, written: object) -> DefectType | str:
         """The entry a judge's defect type names, or why it is refused."""
         what = f"defect type {written!r}"
         if isinstance(written, bool) or not isinstance(written, (int, str)):
             return f"{what} is not in the fixed list"
-        rest: str | None = None
         if isinstance(written, int):
-            number = written
-        else:
-            found, note = self.entries_named(written)
-            if len(found) == 1:
-                (n,) = found
-                return DefectType(n, self.labels[n - 1], note)
-            if found:
-                return f"{what} matches more than one entry: {sorted(found)}"
-            numbered = NUMBERED.match(written.strip())
+            if not 1 <= written <= len(self.labels):
+                return f"{what} is not in the fixed list (1..{len(self.labels)})"
+            return DefectType(written, self.labels[written - 1])
+        text = written.strip()
+        if fold(text) in self.full:
+            n = self.full[fold(text)]
+            return DefectType(n, self.labels[n - 1])
+        note: str | None = None
+        body = text
+        match = WITH_NOTE.match(text)
+        if match:
+            body, note = match.group(1), match.group(2).strip()
+            if body.rstrip().endswith(")"):
+                return f"{what} has more than one trailing (...) group"
+        elif text.endswith(")"):
+            return f"{what} has a bracket inside its trailing (...) group"
+        with_note = match is not None
+        number: int | None = None
+        rest: str | None = body
+        found = self.entries_named(body, with_note=with_note) if body else set()
+        if not found:
+            numbered = NUMBERED.match(body)
             if not numbered:
                 return f"{what} is not in the fixed list"
             number, rest = int(numbered.group(1)), numbered.group(2)
-        if not 1 <= number <= len(self.labels):
-            return f"{what} is not in the fixed list (1..{len(self.labels)})"
-        label = self.labels[number - 1]
-        if rest is None:
-            return DefectType(number, label)
-        found, note = self.entries_named(rest)
-        if not found:
-            return f"{what}: the name {rest!r} is not in the fixed list"
+            if not 1 <= number <= len(self.labels):
+                return f"{what} is not in the fixed list (1..{len(self.labels)})"
+            if rest is not None:
+                found = self.entries_named(rest, with_note=with_note)
+                if not found:
+                    return f"{what}: the name {rest!r} is not in the fixed list"
         if len(found) > 1:
-            return f"{what}: the name matches more than one entry: {sorted(found)}"
-        (named,) = found
-        if named != number:
-            return f"{what}: the name names {named}, not {number}"
-        return DefectType(number, label, note)
+            return f"{what} matches more than one entry: {sorted(found)}"
+        if found:
+            (named,) = found
+            if number is not None and named != number:
+                return f"{what}: the name names {named}, not {number}"
+            number = named
+        assert number is not None
+        if note:
+            problem = self.note_problem(note, number)
+            if problem:
+                return f"{what}: {problem}"
+        return DefectType(number, self.labels[number - 1], note or None)
 
     def accepted_forms(self) -> list[str]:
         """Every accepted form, for a refusal message."""
-        aliases = self.aliases()
         lines = ["Accepted defect types (case and extra spaces do not count):"]
         for n, label in enumerate(self.labels, 1):
-            also = [label.split(" (")[0]] if " (" in label else []
-            also += [a for a, found in aliases.items() if found == {n}]
-            names = ", ".join(f'"{a}"' for a in also)
-            lines.append(f"  {n}. {label}" + (f"; also {names}" if names else ""))
+            names = [
+                name
+                for name, found in self.named.items()
+                if found == {n} and name != self.folded[n - 1]
+            ]
+            also = ", ".join(f'"{name}"' for name in names)
+            lines.append(f"  {n}. {label}" + (f"; also {also}" if also else ""))
         lines.append(
             '  Or: the number alone (3); "N <name>" or "N. <name>" when the name '
             "is entry N; a prefix of two words or more that only one label "
-            'starts with. A trailing "(note)" is kept as a note.'
+            'starts with. One trailing "(note)" is kept as a note.'
         )
         return lines
 
@@ -1037,6 +1089,9 @@ def check_entry(
         for field in ("frame", "note"):
             if not isinstance(defect.get(field), str):
                 errors.append(f"{run_id}: defect {field} must be text")
+        if defect.get("frame") == defect.get("note") == "...":
+            # The judge copied the template's example, not a defect it saw.
+            errors.append(f"{run_id}: a defect is the template's example (...)")
         if isinstance(found, str):
             continue
         # Keep what the judge wrote beside the mapped entry (#1565).

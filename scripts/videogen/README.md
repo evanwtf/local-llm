@@ -586,11 +586,15 @@ uv run python scripts/videogen/judge.py blind --arms raw rewrite --root "$AB" --
 uv run python scripts/videogen/judge.py blind --arms raw rewrite --root "$AB" --out "$BLIND2"
 mkdir -p "$BLIND1-answers" "$BLIND2-answers"
 for ANSWERS in "$BLIND1-answers"/*.json; do
+    # Skip hand-made copies; ingest the judge's own file.
+    case "$ANSWERS" in *.numbered.json | *.raw.json | *.as-judged.json) continue ;; esac
     uv run python scripts/videogen/judge.py ingest --root "$AB" --blind "$BLIND1" \
         --scores-root "$AB/scores-1" \
         --answers "$ANSWERS" --judge "blind judge meme-v1 pass 1"
 done
 for ANSWERS in "$BLIND2-answers"/*.json; do
+    # Skip hand-made copies; ingest the judge's own file.
+    case "$ANSWERS" in *.numbered.json | *.raw.json | *.as-judged.json) continue ;; esac
     uv run python scripts/videogen/judge.py ingest --root "$AB" --blind "$BLIND2" \
         --scores-root "$AB/scores-2" \
         --answers "$ANSWERS" --judge "blind judge meme-v1 pass 2"
@@ -688,11 +692,15 @@ uv run python scripts/videogen/judge.py blind --arms rewrite-v1 rewrite-v2 --roo
 uv run python scripts/videogen/judge.py blind --arms rewrite-v1 rewrite-v2 --root "$AB" --out "$BLIND2"
 mkdir -p "$BLIND1-answers" "$BLIND2-answers"
 for ANSWERS in "$BLIND1-answers"/*.json; do
+    # Skip hand-made copies; ingest the judge's own file.
+    case "$ANSWERS" in *.numbered.json | *.raw.json | *.as-judged.json) continue ;; esac
     uv run python scripts/videogen/judge.py ingest --root "$AB" --blind "$BLIND1" \
         --scores-root "$AB/scores-1" \
         --answers "$ANSWERS" --judge "blind judge meme-v2 pass 1"
 done
 for ANSWERS in "$BLIND2-answers"/*.json; do
+    # Skip hand-made copies; ingest the judge's own file.
+    case "$ANSWERS" in *.numbered.json | *.raw.json | *.as-judged.json) continue ;; esac
     uv run python scripts/videogen/judge.py ingest --root "$AB" --blind "$BLIND2" \
         --scores-root "$AB/scores-2" \
         --answers "$ANSWERS" --judge "blind judge meme-v2 pass 2"
@@ -1272,7 +1280,7 @@ model made a clip. `judge.py blind` hides it:
   `clip_sha256`. Stale frames stop the command.
 - `OUT/<clip>/PROMPT.md` is the prompt for one judge: the clip's folders in
   a random order, its checklist, and the numbered fixed defect list from
-  `prompts/v1.json`.
+  the prompts file.
 - The key maps each id to its arm, clip, seed, clip path and clip sha256. It
   goes to `$VG/judge/keys/<OUT name>.json`, mode 0600, outside the blind
   tree. Do not give it to the judge.
@@ -1291,14 +1299,20 @@ folder, `<OUT>-answers/<clip>.json`, never inside the blind tree.
   ignored (#1565):
   - the list number: `2`, `"2"` or `"2."`;
   - the full label, or the text before " (" (`body morph`);
-  - a prefix of two words or more that only one label starts with;
+  - a prefix of two words or more that only one label starts with. A
+    leading "a", "an" or "the" does not count as a word, and a prefix that
+    ends on "or", "that", "is", "and" or "of" does not count;
   - a name in `DEFECT_ALIASES` in `judge.py` (`identity change`);
   - `"N <name>"` or `"N. <name>"` (`"3 identity change"`), when the name
     is entry N.
 
-  A trailing `(note)` that is not part of a label is kept as a note
-  (`"identity change (outfit)"`). A name that matches two entries, or a
-  number that disagrees with its name, is an error. The refusal names the
+  One trailing `(note)` is kept as a note (`"identity change (outfit)"`),
+  but only after a number, a full label, a short form or an alias. A note
+  word that is in another entry's label and not in this one is an error
+  (`"visible artifacts (watermark)"`), and so is a second trailing group. A
+  name that matches two entries, or a number that disagrees with its name,
+  is an error. A defect whose `frame` and `note` are both `...` is the
+  template's example, and is an error. The refusal names the
   answer file, the clip id and the bad string, and lists every accepted
   form. The score file stores the full label as `type`, the list number as
   `type_number`, the judge's own text as `type_as_written` when it differs,

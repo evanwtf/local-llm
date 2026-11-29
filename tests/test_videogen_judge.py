@@ -1337,7 +1337,7 @@ def test_defect_types_refuse_a_shared_or_one_word_prefix() -> None:
     assert label_of(types, "objects merg") is None  # does not end at a word
     shared = judge.DefectTypes(["blurry face", "blurry face and hands"])
     assert label_of(shared, "blurry face") == "blurry face"  # the full label wins
-    assert label_of(shared, "blurry face and") == "blurry face and hands"
+    assert label_of(shared, "blurry face and") is None  # ends on "and"
 
 
 # --- the prompt-rewrite A/B (#1562) -----------------------------------------
@@ -1475,7 +1475,8 @@ def test_ingest_records_number_note_and_what_the_judge_wrote(
 ) -> None:
     answers = good_answers(env, blind_dir)
     first = min(answers)
-    answers[first]["defects"][0]["type"] = "3 dog identity changes (collar)"
+    written = "3. dog identity changes between frames (collar)"
+    answers[first]["defects"][0]["type"] = written
     do_ingest(blind_dir, write_answers(tmp_path, answers))
     run = load_key(env, blind_dir)["runs"][first]
     path = scores_of(env) / run["arm"] / f"dog-a-s{run['seed']}.json"
@@ -1483,7 +1484,7 @@ def test_ingest_records_number_note_and_what_the_judge_wrote(
     assert defect["type"] == DEFECTS[2]
     assert defect["type_number"] == 3
     assert defect["type_note"] == "collar"
-    assert defect["type_as_written"] == "3 dog identity changes (collar)"
+    assert defect["type_as_written"] == written
 
 
 def test_ingest_refusal_names_file_clip_string_and_accepted_forms(
@@ -1526,5 +1527,140 @@ def test_blind_prompt_asks_for_the_defect_number(
     env: Env, blind_dir: pathlib.Path
 ) -> None:
     text = (blind_dir / "dog-a" / "PROMPT.md").read_text()
-    assert "list number" in text
-    assert '"type": 1' in text
+    assert "Write each defect's type as its list number, for example 3." in text
+    assert '"type": <list number>' in text
+    assert "ingest" not in text
+
+
+EDIT_V1_DEFECTS = [
+    "garbled or misspelled text",
+    (
+        "an unrequested change (a part of the input that the instruction did "
+        "not ask to change)"
+    ),
+    "a distorted face or body",
+    "visible artifacts (noise, seams, smears, blur patches)",
+    "the frame is cropped, shifted or stretched (compared with image 1)",
+    "a watermark, logo or signature",
+]
+
+
+@pytest.mark.parametrize(
+    ("defects", "written"),
+    [
+        # A note after a bare prefix, or a note that names another entry
+        # (review of #1565). Each was a silent wrong mapping.
+        (ANIMAL_DEFECTS, "the animal's (legs)"),
+        (ANIMAL_DEFECTS, "objects that (merge)"),
+        (ANIMAL_DEFECTS, "body morph (identity change)"),
+        (ANIMAL_DEFECTS, "2 body morph (identity change)"),
+        (ANIMAL_DEFECTS, "2 (identity)"),
+        (ANIMAL_DEFECTS, "feet slide or float (legs)"),
+        (IMAGE_V1_DEFECTS, "malformed body (face)"),
+        (IMAGE_V1_DEFECTS, "visible artifacts (watermark)"),
+        (IMAGE_V1_DEFECTS, "objects merged (malformed body)"),
+        (EDIT_V1_DEFECTS, "visible artifacts (watermark)"),
+        (EDIT_V1_DEFECTS, "the frame (cropped)"),
+        (EDIT_V1_DEFECTS, "the frame (anything)"),
+    ],
+)
+def test_resolve_defect_refuses_a_note_that_names_another_entry(
+    defects: list[str], written: str
+) -> None:
+    found = judge.DefectTypes(defects).resolve(written)
+    assert isinstance(found, str), found
+
+
+@pytest.mark.parametrize(
+    ("defects", "written", "number"),
+    [
+        (ANIMAL_DEFECTS, "identity change (outfit)", 3),
+        (ANIMAL_DEFECTS, "the animal's identity changes between frames (coat)", 3),
+        (ANIMAL_DEFECTS, "3 (outfit)", 3),
+        (ANIMAL_DEFECTS, "body morph (s03, left dog)", 2),
+        (DEFECTS, "dog identity changes between frames (collar)", 3),
+        (IMAGE_V1_DEFECTS, "malformed face or eyes (left eye)", 3),
+    ],
+)
+def test_resolve_defect_keeps_a_note_on_its_own_entry(
+    defects: list[str], written: str, number: int
+) -> None:
+    found = judge.DefectTypes(defects).resolve(written)
+    assert isinstance(found, judge.DefectType), found
+    assert found.number == number
+    assert found.note
+
+
+@pytest.mark.parametrize(
+    ("defects", "written"),
+    [
+        (ANIMAL_DEFECTS, "the animal's"),
+        (ANIMAL_DEFECTS, "objects that"),
+        (IMAGE_V1_DEFECTS, "garbled or"),
+        (EDIT_V1_DEFECTS, "garbled or"),
+        (EDIT_V1_DEFECTS, "the frame"),
+        (EDIT_V1_DEFECTS, "a distorted"),
+        (EDIT_V1_DEFECTS, "a watermark"),
+        (EDIT_V1_DEFECTS, "an unrequested"),
+        (EDIT_V1_DEFECTS, "the frame is"),
+    ],
+)
+def test_resolve_defect_refuses_a_prefix_with_one_real_word(
+    defects: list[str], written: str
+) -> None:
+    assert isinstance(judge.DefectTypes(defects).resolve(written), str)
+
+
+def test_resolve_defect_still_accepts_a_prefix_after_an_article() -> None:
+    types = judge.DefectTypes(EDIT_V1_DEFECTS)
+    for written, number in (
+        ("a distorted face", 3),
+        ("the frame is cropped", 5),
+        ("a watermark, logo", 6),
+        ("an unrequested change", 2),
+    ):
+        found = types.resolve(written)
+        assert isinstance(found, judge.DefectType), written
+        assert found.number == number
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "identity change (outfit) (coat)",
+        "identity change (outfit)(coat)",
+        "3 (a) (b)",
+        "identity change ((outfit))",
+        "identity change " + "(" * 2000 + "outfit" + ")" * 2000,
+        "identity change (" * 2000,
+    ],
+)
+def test_resolve_defect_refuses_more_than_one_trailing_group(written: str) -> None:
+    found = judge.DefectTypes(ANIMAL_DEFECTS).resolve(written)
+    assert isinstance(found, str)
+
+
+def test_alias_words_must_start_a_word() -> None:
+    # "appear" is inside "disappear" but does not start a word of it.
+    types = judge.DefectTypes(["objects disappear or vanish", "feet slide"])
+    assert isinstance(types.resolve("object appears/vanishes"), str)
+    assert judge.starts_a_word("appear", "objects that appear")
+    assert not judge.starts_a_word("appear", "objects disappear")
+
+
+def test_accepted_forms_leave_out_a_short_form_two_entries_share() -> None:
+    lines = judge.DefectTypes(["legs (extra)", "legs (missing)"]).accepted_forms()
+    assert not any('"legs"' in line for line in lines)
+
+
+def test_ingest_refuses_the_template_example(
+    tmp_path: pathlib.Path, env: Env, blind_dir: pathlib.Path
+) -> None:
+    answers = good_answers(env, blind_dir)
+    first = min(answers)
+    answers[first]["defects"][0] = {"type": 1, "frame": "...", "note": "..."}
+    with pytest.raises(judge.Refused, match="template's example"):
+        do_ingest(blind_dir, write_answers(tmp_path, answers))
+    assert all_files(scores_of(env)) == []
+    # The template's own type is not a valid answer either.
+    assert isinstance(judge.DefectTypes(DEFECTS).resolve("<list number>"), str)
