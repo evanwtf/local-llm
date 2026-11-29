@@ -369,11 +369,21 @@ were not run when this section was written.
 export REPO=~/git/local-llm
 export WORKER=10.0.0.2      # the worker's fabric address
 export REWRITE_UNIT=local-llm-videogen-rewrite.service
+export VIDEO_UNIT=local-llm-videogen-fastwan.service   # or ...-a14b.service: the enabled one (#1592)
 
-systemctl --user stop local-llm-videogen-fastwan.service
+systemctl --user stop "$VIDEO_UNIT"
 ssh "$WORKER" systemctl --user stop "$REWRITE_UNIT"
 cd "$REPO" && uv run python scripts/machine_state.py                     # FREE on the head
 ssh "$WORKER" "cd ~/git/local-llm && ~/.local/bin/uv run python scripts/machine_state.py"   # FREE on the worker
+
+# On the operator's word only: tell the heartbeat the operator ordered the stop
+# (#1579). Quote the operator in "reason"; "until" is at most 24 h ahead.
+uv run scripts/cluster_heartbeat.py --set '{"units_stopped": {"units": ["'"$VIDEO_UNIT"'", "'"$REWRITE_UNIT"'"], "reason": "operator: \"<their words>\"", "until": "<ISO 8601 with offset>"}}'
+
+# When the operator says to start them again:
+systemctl --user start "$VIDEO_UNIT"
+ssh "$WORKER" systemctl --user start "$REWRITE_UNIT"
+uv run scripts/cluster_heartbeat.py --set '{"units_stopped": null}'
 ```
 
 ## The rewrite LLM and make_clip.py (#1566)

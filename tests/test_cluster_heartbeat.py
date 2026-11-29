@@ -1680,3 +1680,301 @@ def test_gather_wires_both_ready_reads_into_the_units_line(monkeypatch, tmp_path
     assert "head FastWan (#1559) active, answers in 1 ms" in body
     assert "worker rewrite LLM (#1566) **active, not answering**" in body
     assert "⚠ **Unit not answering:** worker rewrite LLM (#1566) is active 1 h" in body
+
+
+# --- #1579: a stop the operator ordered ----------------------------------------
+
+#: NOW is 09:40 EDT; the stop runs to 13:00 New York time.
+UNTIL = "2026-09-24T13:00:00-04:00"
+STOP = {"units": [REWRITE], "reason": "operator: two-node batch #1580", "until": UNTIL}
+
+
+#: When `--set` wrote the key: 08:50, after the units' last start (08:40,
+#: unit_probe's InactiveExitTimestamp).
+SET_AT = "2026-09-24T08:50:00-04:00"
+SET_AT_S = int(dt.datetime.fromisoformat(SET_AT).timestamp())
+#: The key as `--set` writes it.
+STOPPED = STOP | {"set_at": SET_AT}
+
+
+def op_stop(**over: object) -> hb.OperatorStop | None:
+    return hb.operator_stop({"units_stopped": STOPPED | over}, NOW)
+
+
+@pytest.mark.parametrize(
+    ("value", "why"),
+    [
+        ([REWRITE], "an object"),
+        ({"reason": "r", "until": UNTIL}, "units"),
+        (STOP | {"units": []}, "units"),
+        (STOP | {"units": REWRITE}, "units"),
+        (STOP | {"units": ["local-llm-nope.service"]}, "unknown unit"),
+        (STOP | {"units": ["local-llm-videogen-rewrite"]}, "unknown unit"),
+        (STOP | {"reason": ""}, "reason"),
+        (STOP | {"reason": "   "}, "reason"),
+        ({"units": [REWRITE], "until": UNTIL}, "reason"),
+        (STOP | {"until": "tomorrow"}, "until"),
+        (STOP | {"until": "2026-09-24T13:00:00"}, "offset"),
+        (STOP | {"until": "2026-09-24T09:00:00-04:00"}, "future"),
+        (STOP | {"until": "2026-09-25T09:41:00-04:00"}, "24 h"),
+        (STOP | {"extra": 1}, "unknown key"),
+        (STOPPED, "set_at"),
+        (STOP | {"until": "9999-12-31T23:59:59-05:00"}, "does not parse"),
+    ],
+)
+def test_check_units_stopped_refuses(value, why):
+    with pytest.raises(ValueError, match=why):
+        hb.check_units_stopped(value, NOW)
+
+
+def test_check_units_stopped_takes_a_good_value():
+    hb.check_units_stopped(STOP, NOW)
+    hb.check_units_stopped(STOP | {"units": [FASTWAN, A14B, REWRITE]}, NOW)
+    hb.check_units_stopped(STOP | {"until": "2026-09-25T09:40:00-04:00"}, NOW)
+
+
+def test_set_refuses_a_bad_stop_and_writes_nothing(tmp_path):
+    import json
+
+    state = tmp_path / "hb.json"
+    bad = json.dumps({"units_stopped": STOP | {"units": ["nope.service"]}})
+    with pytest.raises(SystemExit) as e:
+        hb.main(["--state", str(state), "--set", bad])
+    assert e.value.code == 2
+    assert not state.exists()
+
+
+def test_set_writes_a_good_stop_and_null_clears_it(tmp_path):
+    import json
+
+    state = tmp_path / "hb.json"
+    future = (dt.datetime.now().astimezone() + dt.timedelta(hours=2)).isoformat()
+    good = {"units": [REWRITE], "reason": "operator: stop it", "until": future}
+    assert (
+        hb.main(["--state", str(state), "--set", json.dumps({"units_stopped": good})])
+        == 0
+    )
+    written = json.loads(state.read_text())["units_stopped"]
+    set_at = dt.datetime.fromisoformat(written.pop("set_at"))
+    assert written == good
+    assert set_at.tzinfo is not None
+    assert abs(dt.datetime.now().astimezone() - set_at) < dt.timedelta(minutes=1)
+    assert hb.main(["--state", str(state), "--set", '{"units_stopped": null}']) == 0
+    assert json.loads(state.read_text())["units_stopped"] is None
+    assert hb.operator_stop(json.loads(state.read_text()), NOW) is None
+
+
+def test_a_malformed_stop_in_the_state_is_ignored():
+    assert hb.operator_stop({}, NOW) is None
+    assert hb.operator_stop({"units_stopped": None}, NOW) is None
+    assert hb.operator_stop({"units_stopped": {"units": [REWRITE]}}, NOW) is None
+    assert op_stop(until="2026-09-24T13:00:00") is None
+    # An until out of range is malformed, not a crash (L3).
+    assert op_stop(until="9999-12-31T23:59:59-05:00") is None
+
+
+def test_a_stop_without_set_at_is_ignored():
+    """Only cluster_heartbeat.py --set stamps set_at; heartbeat.py --set
+    or a hand edit does not, and the unit then warns."""
+    assert hb.operator_stop({"units_stopped": STOP}, NOW) is None
+    body = hb.render(
+        NOW,
+        head_up(),
+        stopped_worker(None),
+        0.4,
+        {},
+        "x",
+        {"units_stopped": STOP},
+        None,
+    )
+    assert "Unit down" in body and "stopped by the operator" not in body
+
+
+def test_a_three_day_stop_from_another_writer_is_ignored():
+    assert op_stop(until="2026-09-27T09:00:00-04:00") is None
+    # set_at long ago, until near: more than 24 h after set_at.
+    assert op_stop(set_at="2026-09-22T09:00:00-04:00") is None
+
+
+def test_a_unit_started_after_the_key_and_stopped_again_warns():
+    """Someone started it after the operator's stop; another agent, or
+    earlyoom's SIGTERM, stopped it again. That stop is not the operator's."""
+    started = SET_AT_S + 600
+    worker = with_unit(
+        node(5),
+        unit_probe(REWRITE, "inactive", "dead", InactiveExitTimestamp=f"@{started}"),
+    )
+    stop = op_stop()
+    assert "stopped by the operator" not in hb.units_line(
+        head_up(), worker, NOW, stop=stop
+    )
+    alerts = hb.unit_alerts(head_up(), worker, NOW, stop=stop)
+    assert len(alerts) == 1 and alerts[0].startswith("**Unit down:** worker rewrite")
+
+
+def test_an_inactive_unit_that_exited_with_an_error_warns():
+    worker = with_unit(
+        node(5), unit_probe(REWRITE, "inactive", "dead", Result="exit-code")
+    )
+    alerts = hb.unit_alerts(head_up(), worker, NOW, stop=op_stop())
+    assert len(alerts) == 1 and alerts[0].startswith("**Unit down:** worker rewrite")
+    worker = with_unit(
+        node(5), unit_probe(REWRITE, "inactive", "dead", Result="success")
+    )
+    assert hb.unit_alerts(head_up(), worker, NOW, stop=op_stop()) == []
+
+
+def test_an_operator_stop_quiets_the_stopped_unit():
+    worker = stopped_worker(None)
+    stop = op_stop()
+    line = hb.units_line(head_up(), worker, NOW, stop=stop)
+    assert (
+        "worker rewrite LLM (#1566) stopped by the operator:"
+        " operator: two-node batch #1580, until 13:00" in line
+    )
+    assert "**" not in line.removeprefix("**Units:**")
+    assert hb.unit_alerts(head_up(), worker, NOW, stop=stop) == []
+    body = hb.render(
+        NOW, head_up(), worker, 0.4, {}, "x", {"units_stopped": STOPPED}, None
+    )
+    assert "stopped by the operator" in body
+    assert "Unit down" not in body
+
+
+def test_the_operator_stop_takes_precedence_over_the_claim_text():
+    worker = stopped_worker(held_by(BATCH_LOCK))
+    line = hb.units_line(head_up(), worker, NOW, stop=op_stop())
+    assert "stopped by the operator: operator: two-node batch #1580" in line
+    assert "node held" not in line
+    # A claim older than QUIET_MAX_H does not warn while the stop holds.
+    old = BATCH_LOCK | {"started": "2026-09-23T06:00:00-0400"}
+    worker = stopped_worker(held_by(old))
+    assert hb.unit_alerts(head_up(), worker, NOW, stop=op_stop()) == []
+
+
+def test_an_expired_operator_stop_warns():
+    worker = stopped_worker(None)
+    stop = op_stop(until="2026-09-24T09:00:00-04:00")
+    assert stop is not None
+    line = hb.units_line(head_up(), worker, NOW, stop=stop)
+    assert "worker rewrite LLM (#1566) **inactive** (operator stop ended 09:00)" in line
+    assert hb.unit_alerts(head_up(), worker, NOW, stop=stop) == [
+        (
+            "**Operator stop ended:** the operator stop for worker rewrite LLM"
+            " (#1566) ended at 09:00; start it again or extend the stop."
+        )
+    ]
+
+
+def test_a_failed_unit_warns_under_an_operator_stop():
+    worker = stopped_worker(None, active="failed")
+    stop = op_stop()
+    line = hb.units_line(head_up(), worker, NOW, stop=stop)
+    assert "worker rewrite LLM (#1566) **failed**" in line
+    alerts = hb.unit_alerts(head_up(), worker, NOW, stop=stop)
+    assert len(alerts) == 1 and alerts[0].startswith("**Unit down:**")
+
+
+def test_a_stop_for_one_unit_does_not_quiet_the_other():
+    head = with_unit(node(51), unit_probe(FASTWAN, "inactive", "dead"))
+    worker = stopped_worker(None)
+    stop = op_stop()  # names the rewrite unit only
+    line = hb.units_line(head, worker, NOW, stop=stop)
+    assert "head FastWan (#1559) **inactive**" in line
+    assert "worker rewrite LLM (#1566) stopped by the operator" in line
+    alerts = hb.unit_alerts(head, worker, NOW, stop=stop)
+    assert len(alerts) == 1
+    assert alerts[0].startswith("**Unit down:** head FastWan (#1559)")
+
+
+def test_a_cleared_stop_warns_as_before():
+    worker = stopped_worker(None)
+    alerts = hb.unit_alerts(head_up(), worker, NOW, stop=None)
+    assert len(alerts) == 1 and alerts[0].startswith("**Unit down:** worker rewrite")
+    body = hb.render(
+        NOW, head_up(), worker, 0.4, {}, "x", {"units_stopped": None}, None
+    )
+    assert "Unit down" in body
+
+
+def test_the_reason_is_scrubbed():
+    stop = op_stop(reason="operator: copy to /home/someone/x from 192.0.2.7")
+    line = hb.units_line(head_up(), stopped_worker(None), NOW, stop=stop)
+    assert "/home/someone" not in line and "192.0.2.7" not in line
+
+
+def test_the_stop_is_over_when_every_named_unit_is_active():
+    stop = op_stop(units=[FASTWAN, REWRITE])
+    up = with_unit(
+        node(5), unit_probe(REWRITE, "active", ActiveEnterTimestamp=f"@{NOW_S}")
+    )
+    head = with_unit(
+        node(51), unit_probe(FASTWAN, "active", ActiveEnterTimestamp=f"@{NOW_S}")
+    )
+    assert hb.stop_over(stop, head, up) is True
+    # Active since before set_at: the key was set while it ran; keep it.
+    early = with_unit(
+        node(5),
+        unit_probe(REWRITE, "active", ActiveEnterTimestamp=f"@{SET_AT_S - 60}"),
+    )
+    assert hb.stop_over(stop, head, early) is False
+    # No ActiveEnterTimestamp read: not known to have started since.
+    assert (
+        hb.stop_over(stop, head, with_unit(node(5), unit_probe(REWRITE, "active")))
+        is False
+    )
+    assert hb.stop_over(stop, head_up(), stopped_worker(None)) is False
+    # An unread unit is not known to be active.
+    assert hb.stop_over(stop, head_up(), node(5)) is False
+    assert hb.stop_over(None, head_up(), up) is False
+    # A disabled FastWan while A14B serves is not the head's unit (#1592).
+    head = video_head(("inactive", "disabled"), ("active", "enabled"))
+    assert hb.stop_over(stop, head, up) is True
+
+
+def test_gather_drops_a_stop_once_every_named_unit_is_active(monkeypatch, tmp_path):
+    import types
+
+    def run(cmd, timeout=60):
+        if cmd[0] == "bash":
+            return PROBE_IDLE + unit_probe(FASTWAN, "active")
+        if cmd[0] == "ssh":
+            return PROBE_IDLE + unit_probe(
+                REWRITE, "active", ActiveEnterTimestamp=f"@{started}"
+            )
+        return ""
+
+    monkeypatch.setattr(hb, "_run", run)
+    monkeypatch.setattr(hb, "CLIPS_LOG", tmp_path / "absent.jsonl")
+    monkeypatch.setattr(hb.service_claim, "held", lambda: None)
+    monkeypatch.setattr(hb.hb, "read_prs", list)
+    fake = types.ModuleType("dgx_metrics")
+
+    def boom(*_a: object) -> None:
+        raise RuntimeError("no gcx in tests")
+
+    fake.wall_power = boom  # type: ignore[attr-defined]
+    fake.inlet_air_f = boom  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
+    # The key as --set writes it today, and a start after it.
+    real_now = dt.datetime.now().astimezone()
+    key = {
+        "units": [REWRITE],
+        "reason": "operator: batch",
+        "until": (real_now + dt.timedelta(hours=2)).isoformat(),
+        "set_at": (real_now - dt.timedelta(hours=1)).isoformat(),
+    }
+    started = int(real_now.timestamp()) - 600
+    state = {"issue": 1, "units_stopped": key}
+    _body, book = hb.gather("peer", "rtt", state, dry_run=True)
+    assert "the timer clears units_stopped at its next run." in _body
+    assert "the heartbeat cleared" not in _body
+    body, book = hb.gather("peer", "rtt", state)
+    assert book["units_stopped"] is None
+    assert (
+        "- **Changed:** Operator stop over: local-llm-videogen-rewrite.service"
+        " active again; the heartbeat cleared units_stopped." in body
+    )
+    # No stop set: the book does not touch the key.
+    _body, book = hb.gather("peer", "rtt", {"issue": 1})
+    assert "units_stopped" not in book
