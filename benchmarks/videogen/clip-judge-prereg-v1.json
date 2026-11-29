@@ -1,0 +1,36 @@
+{
+  "version": "clip-judge-prereg-v1",
+  "issue": 1578,
+  "status": "locked",
+  "written": "2026-11-29",
+  "question": "Does an automatic clip judge, run on the stored frames, pick a better seed than the seed mean?",
+  "judge": {
+    "server": "http://10.0.0.2:8030/v1",
+    "model": "qwen3.6-35b-a3b-nvfp4",
+    "images": "the frames the blind judges saw: s*.jpg (1 fps) and strip.jpg, checked against meta.json outputs_sha256",
+    "output": "one boolean per checklist item of the clip's prompt, as strict JSON",
+    "request": "temperature 0, a fixed seed, response_format JSON schema if the server takes it, thinking off",
+    "parse_failure": "the clip is 'unknown': counted, and it gets judge action share 0 for selection"
+  },
+  "split": {
+    "dev": "#1562 (rewrite-ab-v1: 6 prompts x 2 arms x 3 seeds = 36 clips); the judge prompt is developed here only, at most about 150 requests in total",
+    "freeze": "benchmarks/videogen/clip-judge-prompt-v1.json, frozen by sha256 in its own commit before the first #1567 request",
+    "test": "#1567 (rewrite-ab-v2: 10 prompts x 2 arms x 3 seeds = 60 clips), run once; no change to the prompt or the parser after that run"
+  },
+  "selection_rule": "for each prompt-arm, pick the seed with the highest judge action share; ties go to the higher judge all-items share, then to the lowest seed number",
+  "primary": {
+    "name": "G",
+    "definition": "for each blind pass, the mean over the 20 prompt-arms of (blind action share of the pick - mean blind action share of the 3 seeds); G is the mean of the two passes",
+    "bar": "G >= +0.040"
+  },
+  "secondary": {
+    "definition": "in each blind pass, the pick is above the seed mean in more prompt-arms than it is below",
+    "must_hold": true
+  },
+  "reported_not_gated": [
+    "per-item agreement and Cohen's kappa against each pass, on all items and on action items",
+    "the unknown count",
+    "seconds per judgment: median and max",
+    "the oracle ceilings for reference (+0.078 and +0.131 cross-pass), recomputed from the stored scores; a difference from these values is reported"
+  ]
+}

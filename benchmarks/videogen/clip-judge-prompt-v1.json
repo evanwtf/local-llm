@@ -1,0 +1,19 @@
+{
+  "version": "clip-judge-prompt-v1",
+  "issue": 1578,
+  "status": "frozen",
+  "note": "The clip judge prompt for #1578, frozen before the first #1567 (test set) request. Developed on the #1562 dev set in three drafts (109 requests): draft 1 had no notes and fewer rules; draft 2 added the notes field and the rules on hidden parts, real actions, named body parts and changing objects; draft 3 (this text) added the rules on who does the action and on seeing the start and the result. sha256 covers system, user, still_label, strip_label and request (clip_judge.prompt_digest); clip_judge.FROZEN_SHA256 pins it. A change is a new version file.",
+  "system": "You are a strict, blind judge for a video evaluation. You score one short video clip from still frames. You do not know where the clip came from. Judge only what you see in the images. Do not guess about anything you cannot see, and do not assume that the clip shows what a checklist item describes.",
+  "still_label": "Frame {name}: second {second} of the clip.",
+  "strip_label": "strip: a tile of 8 frames at 4 frames per second (2 seconds), in reading order, with a timestamp in the top-left of each tile.",
+  "user": "The images above are from one clip. The frames s01, s02, ... are 1 second apart, in time order. The strip shows 2 seconds of motion in more detail.\n\nStep 1. In \"notes\", describe what you see, frame by frame, in 100 words or fewer: where each animal and object is, what each body part (paws, feet, head) does, and what moves from one frame to the next. Note anything that appears, vanishes or changes shape.\n\nStep 2. Mark each checklist item true or false. Rules:\n- An item is true only when every part of it is clearly visible. If any part is hidden, unclear or only implied, the item is false.\n- An action must really happen across the frames. A pose that could start the action, or a blur that suggests it, is not the action.\n- A body part or a count named in the item (\"all four paws\", \"the front hooves\") must be visible as stated.\n- An object that vanishes, appears or changes between frames does not complete an action with that object.\n- The item's subject must do the action. If a person's hands, another animal or an animal of a different kind does it, the item is false.\n- For an action with a result (a lid shuts, something lands, someone leaves), you must see both the start and the result in the frames.\n- Give a reason of 15 words or fewer that points to a frame (for example \"s03: hose lower left\").\n\nChecklist ({count} items):\n{checklist}\n\nReply with one JSON object and nothing else, with one entry for each of the {count} items, in order:\n{\"notes\": \"...\", \"items\": [{\"n\": 1, \"why\": \"...\", \"true\": true}, ...]}",
+  "request": {
+    "temperature": 0,
+    "seed": 1578,
+    "max_tokens": 1536,
+    "thinking": false,
+    "response_format": "json_schema",
+    "notes": true
+  },
+  "sha256": "4d86991c19bf425ab953b14024646ae6334bcc4825c8f81bfbad13deea75bc93"
+}
