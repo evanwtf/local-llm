@@ -38,7 +38,7 @@ every frame `frames.py` makes from it.
 | `generate.py` | Makes one clip: one `POST /v1/videos/sync` to a vLLM-Omni server, with the prompt from `prompts/v1.json` and every other field from [`benchmarks/videogen/arms-v1.json`](../../benchmarks/videogen/arms-v1.json). An I2V arm attaches `frames/<clip>/first.png`, and the script refuses a frame whose sha256 differs from `refs-v1.json`. It refuses a server that serves another model, and a GPU that does not fall to idle within 120 s. It writes `clip.mp4` and `run.json`: the request, the server block, the seed, start and end, wall seconds, outlet energy (Wh), mean and peak GPU power, peak memory, what ffprobe found, the node role and the output sha256. A failure, a clip unlike the arm included, writes `run.json` with the error, leaves no `clip.mp4`, and exits 1. |
 | `batch.py` | Runs `generate.py` for every clip and seed of one arm, in a fixed order. It skips a run whose `run.json` is good, stops at the first failure, and then runs `frames.py` on each clip. |
 | `serve.py` | Logs, or with `--start` launches, the exact vLLM-Omni server command for one model, from the `servers` block of `arms-v1.json`. It refuses a `--boundary-ratio` flag. `--exec` makes the process become the server, for a systemd service (#1559). |
-| `make_clip.py` | Makes one clip from your own prompt on the always-loaded FastWan server (#1559). The request is the `fastwan-t2v` arm, with a random seed unless `--seed` gives one. It refuses a prompt over 512 tokens, counted with the server's own tokenizer code. It writes the clip and one line in `clips.jsonl` per call. |
+| `make_clip.py` | Makes one clip from your own prompt on the always-loaded FastWan server (#1559). The request is the `fastwan-t2v` arm, with a random seed unless `--seed` gives one. By default an LLM on the worker node rewrites the prompt first (#1566); a failed rewrite falls back to the raw prompt, and `--no-rewrite` turns it off. It refuses a prompt over 512 tokens, counted with the server's own tokenizer code. It writes the clip and one line in `clips.jsonl` per call. |
 | `extend_prompt.py` | Rewrites a short prompt into Wan2.2's long form with a local LLM on an OpenAI-compatible endpoint, with Wan2.2's own text-to-video system prompt (#1562). It turns thinking off and logs one line per rewrite. |
 | `rewrite_ab.py` | The prompt-rewrite A/B (#1562): stores one rewrite per meme prompt and seed, makes a raw clip and a rewrite clip per prompt and seed through `make_clip.py` in the layout `judge.py` reads, and reports the paired result of each blind pass. |
 | `t5_count.py` | Counts prompt tokens with the server's own tokenizer code. `make_clip.py` runs it with the vLLM-Omni venv's python. |
@@ -314,13 +314,18 @@ tail -n 1 "$CLIPS/clips.jsonl"
   English words is far over 500 characters but well under 512 tokens.
 - A prompt that is not valid UTF-8 (a lone surrogate) is refused.
 - `--prompt-file FILE` reads a long prompt from a file. `--source-prompt`
-  logs the short prompt that a rewrite came from.
+  logs the short prompt that a rewrite came from. Both mark a stored
+  rewrite, so add `--no-rewrite` (#1566): without it, the LLM rewrites the
+  rewrite, and `--source-prompt` is refused.
 - The script refuses to send unless the unit's claim holds the machine.
   Port 8040 is also H3's, and a clip must never go to a benchmark server.
-- Each call writes one line to `clips.jsonl`: the time, the prompt sent and
-  its token count, the source prompt (or null), the seed, the arm, the model and its revision, the server and its vLLM
-  version, the generate seconds, the server's own seconds, the bytes, the
-  file, the outcome and the error. The clip is `<time>-s<seed>.mp4` in the
+- Each call writes one line to `clips.jsonl`: the time, `prompt` (the
+  prompt sent to FastWan) and its token count, `raw_prompt` (the prompt as
+  given), `source_prompt` (the short prompt that `prompt` was rewritten
+  from, or null), the rewrite fields (see the next section), the seed, the
+  arm, the model and its revision, the server and its vLLM version, the
+  generate seconds, the server's own seconds, the bytes, the file, the
+  outcome and the error. The clip is `<time>-s<seed>.mp4` in the
   same directory; the time has milliseconds, and an existing clip is never
   replaced.
 - `server_down` means no answer from `/v1/models`: the unit is stopped, or
@@ -344,6 +349,142 @@ systemctl --user start "$UNIT"
 `disable` keeps the unit stopped after a reboot. If a reboot leaves the
 claim behind, the next start of the unit releases it. Only the unit's own
 identity can release it.
+
+**A two-node run needs both always-loaded units stopped**: this one on the
+head, and `local-llm-videogen-rewrite.service` on the worker (#1566). The
+head's two-node launchers do not read the worker's claim yet (#1568), so
+nothing stops a two-node start while the worker unit runs. Check both
+nodes before the run. These commands were not run when this section was
+written.
+
+```sh
+export REPO=~/git/local-llm
+export WORKER=10.0.0.2      # the worker's fabric address
+export REWRITE_UNIT=local-llm-videogen-rewrite.service
+
+systemctl --user stop local-llm-videogen-fastwan.service
+ssh "$WORKER" systemctl --user stop "$REWRITE_UNIT"
+cd "$REPO" && uv run python scripts/machine_state.py                     # FREE on the head
+ssh "$WORKER" "cd ~/git/local-llm && ~/.local/bin/uv run python scripts/machine_state.py"   # FREE on the worker
+```
+
+## The rewrite LLM and make_clip.py (#1566)
+
+`make_clip.py` rewrites every prompt by default, as #1562 measured: the
+rewrite raised adherence in both blind passes. The rewrite LLM is
+`systemd/local-llm-videogen-rewrite.service`, always loaded on the **worker
+node**: vLLM 0.32.0 serves Qwen3.6-35B-A3B NVFP4 at `:8030`, with thinking
+off. The head reaches it over the fabric, at `make_clip.REWRITE_SERVER`.
+
+**While the unit runs, it holds the worker.** It takes the worker's machine
+claim on the server's pid, as the FastWan unit does on the head. Never
+delete its lock file, and never stop the server. Only the operator stops
+the unit.
+
+Install and start it once, on the worker node, as the operator's user
+(linger must be on). The model must be at
+`~/models/nvidia--Qwen3.6-35B-A3B-NVFP4-1355db6a`, and vLLM 0.32.0 at
+`~/venvs/vllm-0.32.0`. These commands were not run when the unit was
+written; the first install checks them.
+
+```sh
+export REPO=~/git/local-llm
+export UNIT=local-llm-videogen-rewrite.service
+export LLM=http://127.0.0.1:8030
+
+# The unit's ExecStartPost needs `machine_claim.py acquire --service`,
+# which landed in 6f4fce2c. The log line must show a commit at or after it.
+git -C "$REPO" pull --ff-only
+git -C "$REPO" log -1 --oneline
+cd "$REPO" && uv sync
+cp "$REPO/systemd/$UNIT" ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now "$UNIT"
+
+# Ready when this lists qwen3.6-35b-a3b-nvfp4.
+curl -s "$LLM/v1/models"
+uv run python scripts/machine_state.py
+journalctl --user -u "$UNIT" -n 50 --no-pager
+```
+
+From the head, one rewrite by hand checks the fabric path (not run when
+this section was written):
+
+```sh
+export REPO=~/git/local-llm
+export LLM=http://10.0.0.2:8030
+export TRY=$(mktemp -d)
+
+cd "$REPO"
+uv run python scripts/videogen/extend_prompt.py --server "$LLM" \
+    --model qwen3.6-35b-a3b-nvfp4 --log "$TRY/try.jsonl" \
+    "a corgi in sunglasses surfs a wave at sunset"
+```
+
+**Stop the unit only when the operator asks**, as for the FastWan unit. The
+stop releases the worker's claim. A two-node run needs this unit AND the
+FastWan unit stopped (see the FastWan section). On the worker node:
+
+```sh
+export REPO=~/git/local-llm
+export UNIT=local-llm-videogen-rewrite.service
+
+systemctl --user stop "$UNIT"
+cd "$REPO" && uv run python scripts/machine_state.py      # FREE
+
+# When the operator says to start it again:
+systemctl --user reset-failed "$UNIT"
+systemctl --user start "$UNIT"
+```
+
+While the unit is stopped, make_clip makes each clip from the raw prompt
+(`rewrite_reason` starts with `server_down`).
+
+Make a clip as before; the rewrite is on by default (these commands were
+not run when this section was written: they use the live servers).
+`--no-rewrite` sends the raw prompt. A prompt given with `--source-prompt` is a rewrite
+already, so it needs `--no-rewrite`.
+
+```sh
+export CLIPS=~/bench-logs/videogen/clips
+export PROMPT="a corgi in sunglasses surfs a wave at sunset"
+
+uv run python scripts/videogen/make_clip.py "$PROMPT"
+uv run python scripts/videogen/make_clip.py "$PROMPT" --no-rewrite
+tail -n 1 "$CLIPS/clips.jsonl"
+tail -n 1 "$CLIPS/rewrites.jsonl"
+```
+
+- The rewrite is `extend_prompt.extend()`: Wan2.2's system prompt
+  (unchanged), at most 512 new tokens, no sampling fields, thinking off,
+  and the clip's seed. A rewrite took 1.6-4.5 s in #1562. make_clip waits
+  30 s at most for it (`REWRITE_TIMEOUT_S`).
+- **A good rewrite adds about 5 s to a clip**: about 2 s for the LLM
+  (`rewrite_s`), then about 3 s for the second T5 count
+  (`rewrite_count_s`). The worst case before a fallback is 30 s for the
+  LLM plus 60 s for the count.
+- The rewrite must fit the same 512-token cap as any prompt. The raw
+  prompt must fit too, because it is the fallback.
+- **A failed rewrite does not stop the clip.** No connection, a timeout,
+  an HTTP error, a finish reason other than `stop`, no text, or a rewrite
+  over the cap: the clip is made from the raw prompt, and the log line says
+  why. A bot gets a plain clip rather than no clip. The console shows one
+  WARNING for the fallback; extend_prompt's line about the failure is at
+  INFO.
+- make_clip asks for the rewrite only when a clip can be made: after the
+  raw prompt passes the cap, the FastWan claim holds and the server answers.
+- The rewrite fields in `clips.jsonl`: `rewrite` (the LLM's text when its
+  reply finished with `stop`, also when it was over the cap and not sent;
+  null for a cut-off reply, whose text is in `rewrites.jsonl` only),
+  `rewrite_outcome` (`ok`: the rewrite
+  was sent; `failed`: the raw prompt was sent; `off`: `--no-rewrite`; null:
+  the call stopped before the rewrite step), `rewrite_reason`, `rewrite_s`,
+  `rewrite_tokens`, `rewrite_count_s`, `rewrite_model`, `rewrite_server` and
+  `rewrite_system_sha256`. `prompt` is always what FastWan got.
+  extend_prompt's own line (finish reason, LLM token counts) goes to
+  `rewrites.jsonl` in the same directory.
+- `rewrite_ab.py` turns make_clip's rewrite off: the A/B sends its own
+  stored prompts.
 
 ## Prompt rewrite (#1562)
 

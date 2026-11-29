@@ -208,6 +208,10 @@ EXPECTED_SKIPS = (
         r"needs the vLLM-Omni 0\.32\.0 venv and the FastWan model; only the head "
         r"that serves FastWan has them \(CI does not\)"
     ),
+    # #1566: the rewrite unit's ExecStart is also checked by systemd's own
+    # parser. A runner without systemd keeps the Python split check, which
+    # always runs.
+    r"needs systemd-analyze to parse the unit with systemd's own parser",
 )
 
 

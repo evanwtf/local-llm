@@ -303,9 +303,14 @@ def extend(
     log: pathlib.Path = LOG_FILE,
     system_file: pathlib.Path = SYSTEM_PROMPT_FILE,
     thinking_switch: bool = True,
+    failure_level: int = logging.ERROR,
     deps: Deps | None = None,
 ) -> Rewrite:
-    """Rewrite one prompt and write its log line. Never raises for a bad reply."""
+    """Rewrite one prompt and write its log line. Never raises for a bad reply.
+
+    A failure is logged at `failure_level`. A caller that falls back on its
+    own (make_clip) passes a quieter level and logs the fallback itself.
+    """
     deps = deps or Deps()
     log = log.expanduser()
     server = server.rstrip("/")
@@ -339,7 +344,7 @@ def extend(
             row["rewrite"] = loggable(text[:LOG_CHARS])
         append_line(log, row)
         if error:
-            logger.error("%s: %s", outcome, error)
+            logger.log(failure_level, "%s: %s", outcome, error)
         return Rewrite(
             outcome,
             original,
