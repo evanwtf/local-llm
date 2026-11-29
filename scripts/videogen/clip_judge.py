@@ -78,8 +78,10 @@ logger = logging.getLogger(__name__)
 PROMPT_FILE = BENCH_DIR / "clip-judge-prompt-v1.json"
 #: The sha256 of the frozen judge prompt (#1578), set in the commit that
 #: froze it, before the first #1567 request. clip_judge_eval.py refuses the
-#: test set with any other prompt. None until the freeze.
-FROZEN_SHA256: str | None = None
+#: test set with any other prompt.
+FROZEN_SHA256: str | None = (
+    "4d86991c19bf425ab953b14024646ae6334bcc4825c8f81bfbad13deea75bc93"
+)
 DEFAULT_SERVER = "http://10.0.0.2:8030"
 DEFAULT_MODEL = "qwen3.6-35b-a3b-nvfp4"
 ENDPOINT = "/v1/chat/completions"

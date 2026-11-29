@@ -665,3 +665,18 @@ def test_without_notes_a_notes_key_is_unknown(tmp_path) -> None:
     reply = {"notes": "x", **reply_items([T, T, X])}
     fake = Fake([HttpReply(200, completion(json.dumps(reply)))])
     assert run_judge(tmp_path, fake).outcome == "unknown"
+
+
+# --- the frozen prompt -------------------------------------------------------
+
+
+def test_the_frozen_prompt_matches_its_pinned_sha256() -> None:
+    prompt = clip_judge.load_prompt(clip_judge.PROMPT_FILE)
+    # A known absolute: an edited and re-sealed file fails here.
+    assert prompt.sha256 == (
+        "4d86991c19bf425ab953b14024646ae6334bcc4825c8f81bfbad13deea75bc93"
+    )
+    assert prompt.sha256 == clip_judge.FROZEN_SHA256
+    assert prompt.request["temperature"] == 0
+    assert prompt.request["thinking"] is False
+    assert prompt.request["response_format"] == "json_schema"
