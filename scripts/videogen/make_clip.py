@@ -2,7 +2,8 @@
 
     make_clip.py "a corgi surfs a wave at sunset"
     make_clip.py "a corgi surfs a wave at sunset" --seed 7
-    make_clip.py --prompt-file rewrite.txt --source-prompt "a corgi surfs a wave"
+    make_clip.py "a corgi surfs a wave at sunset" --no-rewrite
+    make_clip.py --prompt-file rewrite.txt --source-prompt "a corgi surfs a wave" --no-rewrite
     make_clip.py "..." --server http://127.0.0.1:8040 --out-dir ~/bench-logs/videogen/clips
 
 One `POST /v1/videos/sync` to the server that
@@ -12,6 +13,20 @@ from `generate.build_fields` and the `fastwan-t2v` arm of
 guidance are read from the locked file, never copied here. The prompt is
 yours, and the seed is random unless `--seed` gives one. `--prompt-file`
 reads a long prompt (a rewrite, #1562) from a file.
+
+**The rewrite (#1566).** By default an LLM rewrites the prompt first:
+`extend_prompt.extend()` with Wan2.2's own system prompt and the request
+#1562 measured, seeded with the clip's seed. The LLM is the one that
+`systemd/local-llm-videogen-rewrite.service` keeps loaded on the worker node
+(`--rewrite-server`, `--rewrite-model`). The rewrite has `REWRITE_TIMEOUT_S`
+at most. A rewrite that fails in any way (no connection, a timeout, an HTTP
+error, a finish reason other than `stop`, no text, over the token cap) does
+not stop the clip: the clip is made from the raw prompt, and the log line
+says why. `--no-rewrite` sends the raw prompt. A prompt given with
+`--source-prompt` is a rewrite already, so it needs `--no-rewrite`.
+extend_prompt's own log line goes to `<out-dir>/rewrites.jsonl`. The rewrite
+is asked for only when a clip can be made: after the raw prompt fits the cap
+(it is the fallback), the claim holds and the server answers.
 
 The prompt may have at most 512 tokens, the end token included. The text
 encoder drops the rest with no warning. The count uses the server's own
@@ -27,13 +42,24 @@ benchmark server.
 
 The clip goes to `<out-dir>/<time with ms>-s<seed>.mp4` (never over an
 existing file), and one JSON line per call goes to `<out-dir>/clips.jsonl`:
-the time with its offset, the prompt sent (at most 4000 characters, with its
-full length and its token count), the source prompt (`--source-prompt`: the
-short prompt a rewrite came from, else null), the seed, the arm, the model
-and its locked revision, the server and its vLLM version, the generate
-seconds, the server's own seconds (`x-inference-time-s`), the bytes, the
-outcome and the error. A failed call also writes its line, with no clip. The directory is outside every git work tree
-(the script refuses one inside): the repository is public.
+the time with its offset, `prompt`: the prompt sent to FastWan (at most 4000
+characters, with its full length and its token count), `raw_prompt`: the
+prompt as given, `source_prompt`: the short prompt that `prompt` was
+rewritten from (the raw prompt after a good rewrite, `--source-prompt`, else
+null), the rewrite fields (below), the seed, the arm, the model and its
+locked revision, the server and its vLLM version, the generate seconds, the
+server's own seconds (`x-inference-time-s`), the bytes, the outcome and the
+error. A failed call also writes its line, with no clip. The directory is
+outside every git work tree (the script refuses one inside): the repository
+is public.
+
+The rewrite fields: `rewrite` (the LLM's text, also when it was over the cap
+and not sent, else null), `rewrite_outcome` (`ok`: the rewrite was sent;
+`failed`: the raw prompt was sent; `off`: no rewrite was asked for; null:
+the call stopped before the rewrite step), `rewrite_reason` (why it failed
+or was off), `rewrite_s`, `rewrite_tokens` (its T5 count), `rewrite_model`,
+`rewrite_server` and `rewrite_system_sha256`. A rewrite failure is not a clip
+failure: `outcome` and `error` describe the clip only.
 
 Exit codes: 0 a clip, 1 the request failed (server down, timeout, HTTP
 error, not a clip), 2 refused before any request (empty or too long prompt,
@@ -63,8 +89,9 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 sys.path.insert(0, str(REPO / "scripts"))
 
+import node_image
 import service_claim
-from videogen import generate
+from videogen import extend_prompt, generate
 from videogen.common import (
     DEFAULT_ROOT,
     FAST_ARMS_FILE,
@@ -106,6 +133,23 @@ PROMPT_LOG_CHARS = 4000
 #: Seeds are drawn from [0, 2**31): a signed 32-bit int, which every
 #: generator in the stack accepts.
 SEED_LIMIT = 2**31
+
+#: The rewrite LLM (#1566). systemd/local-llm-videogen-rewrite.service keeps
+#: it loaded on the worker node, and the head reaches it over the fabric
+#: (node_image.WORKER_IP: one definition of the worker's address).
+#: tests/test_videogen_rewrite_unit.py pins the port and the model to the unit.
+REWRITE_UNIT = "local-llm-videogen-rewrite.service"
+REWRITE_PORT = 8030
+REWRITE_MODEL = "qwen3.6-35b-a3b-nvfp4"
+REWRITE_SERVER = f"http://{node_image.WORKER_IP}:{REWRITE_PORT}"
+#: Seconds to wait for a rewrite. Each of the 18 rewrites of #1562 took
+#: 1.6-4.5 s. A failed rewrite falls back to the raw prompt, so a short wait
+#: costs one plain clip, and a long one delays every clip behind it.
+REWRITE_TIMEOUT_S = 30.0
+#: extend_prompt's own log, beside clips.jsonl.
+REWRITE_LOG_NAME = "rewrites.jsonl"
+REWRITE_OK, REWRITE_FAILED, REWRITE_OFF = "ok", "failed", "off"
+REWRITE_OFF_REASON = "the rewrite is off (--no-rewrite, or rewrite=None)"
 
 OK, SERVER_DOWN, TIMEOUT, FAILED, REFUSED = (
     "ok",
@@ -232,6 +276,21 @@ class Deps:
     seed: Callable[[], int] = lambda: random.SystemRandom().randrange(SEED_LIMIT)
     claim: Callable[[], service_claim.Hold | None] = service_claim.held
     count_tokens: Counter = server_token_counts
+    #: The rewrite LLM's chat endpoint (extend_prompt's HTTP boundary).
+    rewrite_post: extend_prompt.Post = extend_prompt.urllib_post
+
+
+@dataclasses.dataclass(frozen=True)
+class RewriteSettings:
+    """Where the rewrite goes. `make_clip(rewrite=None)` turns it off."""
+
+    server: str = REWRITE_SERVER
+    model: str = REWRITE_MODEL
+    timeout: float = REWRITE_TIMEOUT_S
+
+
+#: The default for every caller, not only the CLI (#1566).
+DEFAULT_REWRITE = RewriteSettings()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -315,6 +374,66 @@ def is_timeout(err: BaseException) -> bool:
     return isinstance(err, TimeoutError) or isinstance(reason, TimeoutError)
 
 
+def rewrite_or_raw(
+    raw: str,
+    raw_tokens: int,
+    *,
+    seed: int,
+    settings: RewriteSettings,
+    out_dir: pathlib.Path,
+    arms_file: pathlib.Path,
+    deps: Deps,
+    row: dict[str, Any],
+) -> tuple[str, int]:
+    """The prompt to send and its token count: the rewrite when it is good,
+    else the raw prompt. Fill the rewrite fields of `row`. Never raises for a
+    bad rewrite: a failure falls back to the raw prompt, with its reason."""
+    server = settings.server.rstrip("/")
+    row["rewrite_model"] = settings.model
+    row["rewrite_server"] = server
+
+    def fall_back(reason: str) -> tuple[str, int]:
+        row["rewrite_outcome"] = REWRITE_FAILED
+        row["rewrite_reason"] = loggable(reason[:PROMPT_LOG_CHARS])
+        logger.warning(
+            "the rewrite failed, so the clip uses the raw prompt: %s", reason
+        )
+        return raw, raw_tokens
+
+    try:
+        system = extend_prompt.load_system_prompt()
+    except Refused as err:
+        return fall_back(f"{extend_prompt.REFUSED}: {err}")
+    row["rewrite_system_sha256"] = system.sha256
+    result = extend_prompt.extend(
+        raw,
+        server=server,
+        model=settings.model,
+        seed=seed,
+        timeout=settings.timeout,
+        log=out_dir / REWRITE_LOG_NAME,
+        deps=extend_prompt.Deps(post=deps.rewrite_post, now=deps.now, clock=deps.clock),
+    )
+    row["rewrite_s"] = result.seconds
+    if result.outcome != extend_prompt.OK or result.text is None:
+        return fall_back(f"{result.outcome}: {result.error}")
+    text = result.text
+    row["rewrite"] = loggable(text[:PROMPT_LOG_CHARS])
+    try:
+        [tokens] = deps.count_tokens([text], arms_file)
+    except Refused as err:
+        return fall_back(f"the rewrite's tokens could not be counted: {err}")
+    row["rewrite_tokens"] = tokens
+    if tokens > MAX_PROMPT_TOKENS:
+        return fall_back(
+            f"over the token cap: the rewrite is {tokens} tokens; the limit is "
+            f"{MAX_PROMPT_TOKENS} (the end token included)"
+        )
+    row["rewrite_outcome"] = REWRITE_OK
+    logger.info("rewrite: %.1f s, %d tokens: %s", result.seconds or 0.0, tokens, text)
+    return text, tokens
+
+
 def make_clip(
     prompt: str,
     *,
@@ -324,9 +443,13 @@ def make_clip(
     timeout: float = TIMEOUT_S,
     arms_file: pathlib.Path = FAST_ARMS_FILE,
     source_prompt: str | None = None,
+    rewrite: RewriteSettings | None = DEFAULT_REWRITE,
     deps: Deps | None = None,
 ) -> Result:
-    """Make one clip and write its log line. Never raises for a bad request."""
+    """Make one clip and write its log line. Never raises for a bad request.
+
+    The prompt is rewritten first unless `rewrite` is None (#1566).
+    """
     deps = deps or Deps()
     out_dir = out_dir.expanduser()
     server = (server or default_server(arms_file)).rstrip("/")
@@ -337,12 +460,22 @@ def make_clip(
     request = build_request(prompt, seed, arms_file)
     row: dict[str, Any] = {
         "time": generate.iso(started),
+        # What was sent to FastWan: the raw prompt until a rewrite replaces it.
         "prompt": loggable(prompt[:PROMPT_LOG_CHARS]),
         "prompt_chars": len(prompt),
         "prompt_tokens": None,
+        "raw_prompt": loggable(prompt[:PROMPT_LOG_CHARS]),
         "source_prompt": (
             loggable(source[:PROMPT_LOG_CHARS]) if source is not None else None
         ),
+        "rewrite": None,
+        "rewrite_outcome": REWRITE_OFF if rewrite is None else None,
+        "rewrite_reason": REWRITE_OFF_REASON if rewrite is None else None,
+        "rewrite_s": None,
+        "rewrite_tokens": None,
+        "rewrite_model": None,
+        "rewrite_server": None,
+        "rewrite_system_sha256": None,
         "seed": seed,
         "arm": ARM,
         "arms_version": request.version,
@@ -386,6 +519,11 @@ def make_clip(
     try:
         if source is not None:
             utf8_or_refuse(source, "the source prompt")
+            if rewrite is not None:
+                raise Refused(
+                    "a prompt with a source prompt is a rewrite already; "
+                    "turn the rewrite off (--no-rewrite)"
+                )
         row["prompt_tokens"] = check_prompt(prompt, deps.count_tokens, arms_file)
     except Refused as err:
         return done(REFUSED, str(err))
@@ -413,6 +551,24 @@ def make_clip(
             "holds the port",
         )
     row["vllm"] = generate.vllm_version(server, deps.get)
+
+    if rewrite is not None:
+        sent, tokens = rewrite_or_raw(
+            prompt,
+            row["prompt_tokens"],
+            seed=seed,
+            settings=rewrite,
+            out_dir=out_dir,
+            arms_file=arms_file,
+            deps=deps,
+            row=row,
+        )
+        if row["rewrite_outcome"] == REWRITE_OK:
+            row["prompt"] = loggable(sent[:PROMPT_LOG_CHARS])
+            row["prompt_chars"] = len(sent)
+            row["prompt_tokens"] = tokens
+            row["source_prompt"] = row["raw_prompt"]
+            request = build_request(sent, seed, arms_file)
 
     boundary = "videogen-" + uuid.uuid4().hex
     body = generate.encode_multipart(request.fields, None, boundary)
@@ -483,7 +639,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument(
         "--source-prompt",
-        help="the short prompt a rewrite came from; logged beside the prompt sent",
+        help="the short prompt a rewrite came from; logged beside the prompt "
+        "sent. The prompt is a rewrite already, so this needs --no-rewrite",
+    )
+    p.add_argument(
+        "--no-rewrite",
+        action="store_true",
+        help="send the prompt as given; by default an LLM rewrites it first",
+    )
+    p.add_argument(
+        "--rewrite-server",
+        default=REWRITE_SERVER,
+        help=f"the rewrite LLM's base URL (default {REWRITE_SERVER})",
+    )
+    p.add_argument(
+        "--rewrite-model",
+        default=REWRITE_MODEL,
+        help=f"the rewrite LLM's served model name (default {REWRITE_MODEL})",
     )
     p.add_argument("--seed", type=int, help="default: a random seed, logged")
     p.add_argument("--server", help="default: http://127.0.0.1:<the block's port>")
@@ -499,6 +671,16 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     if (args.prompt is None) == (args.prompt_file is None):
         p.error("give a prompt or --prompt-file, not both and not neither")
+    if args.source_prompt is not None and not args.no_rewrite:
+        p.error(
+            "--source-prompt says the prompt is a rewrite already; "
+            "add --no-rewrite to send it as given"
+        )
+    rewrite = (
+        None
+        if args.no_rewrite
+        else RewriteSettings(server=args.rewrite_server, model=args.rewrite_model)
+    )
     if args.prompt_file is not None:
         try:
             prompt = args.prompt_file.expanduser().read_text(encoding="utf-8")
@@ -514,6 +696,7 @@ def main(argv: list[str] | None = None) -> int:
         out_dir=args.out_dir,
         timeout=args.timeout,
         source_prompt=args.source_prompt,
+        rewrite=rewrite,
     ).exit_code
 
 

@@ -909,6 +909,10 @@ the turn with the chat heartbeat when it is due (§3a).
   #1559) holds the head while it runs, so two-node benchmarks cannot run.
   Stop it only when the operator asks, with the commands in
   [`scripts/videogen/README.md`](../scripts/videogen/README.md#fastwan-server-and-make_clippy-1559).
+- **The always-loaded rewrite LLM** (`local-llm-videogen-rewrite.service`,
+  #1566) holds the worker the same way, for `make_clip.py`. Stop it only
+  when the operator asks
+  ([`scripts/videogen/README.md`](../scripts/videogen/README.md#the-rewrite-llm-and-make_clippy-1566)).
 - **Step 2b, the fabric** (this machine only):
 
   ```sh

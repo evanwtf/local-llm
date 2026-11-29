@@ -1,0 +1,111 @@
+# #1566: the prompt-rewrite LLM, always loaded on the WORKER node, :8030.
+#
+# vLLM 0.32.0 serves Qwen3.6-35B-A3B NVFP4 with the flags of the #1562 A/B:
+# thinking off, the qwen3 reasoning parser, fp8 KV cache, 32768 context.
+# scripts/videogen/make_clip.py on the head sends it each short prompt and
+# makes the clip from the rewrite (make_clip.REWRITE_SERVER, over the fabric).
+# If this unit is down, make_clip makes the clip from the raw prompt.
+#
+# While this unit runs, it holds the worker's machine claim
+# (scripts/machine_claim.py), so no benchmark can start on the worker. While
+# the FastWan unit holds the head, two-node runs cannot start anyway (#1566).
+# machine_state.py shows the server, with its memory, as the occupant: the
+# claim names the service's main pid, and ExecStart execs vllm itself.
+#
+# THIS CLAIM IS NOT AN ORPHAN. Its lock file names this unit (`service`) and
+# the server's pid and start time. Never delete the lock file and never stop
+# the server; only the operator stops this unit (see
+# scripts/videogen/README.md, "The rewrite LLM and make_clip.py").
+#
+# The claim works as in local-llm-videogen-fastwan.service:
+#   - ExecStartPre releases a claim this unit left behind (after a reboot,
+#     the claim file is still there). It cannot release another holder's.
+#   - ExecStartPre `status` refuses to start while anyone else holds the
+#     machine, and `machine_state.py` refuses unless the machine is FREE.
+#     Both run before the model takes any GPU memory.
+#   - ExecStartPost takes the claim for $MAINPID, with --service naming this
+#     unit. If the claim fails, the unit fails and systemd stops the server.
+#   - ExecStopPost releases it, after a stop or a crash.
+# The identity below names this unit. It is a service, not an agent session,
+# so model and effort are "none".
+#
+# --host 0.0.0.0, as every vLLM start in this repo binds
+# (scripts/dgx_server.py PROFILES["vllm"], and the FastWan block). The head
+# reaches it at the worker's fabric address. A bind to that one address
+# would fail the start while the fabric link is down, and would hide the
+# server from the worker's own 127.0.0.1 checks (machine_health.py probes
+# :8030 there).
+#
+# --gpu-memory-utilization 0.25, measured on the worker node for #1566
+# (2026-11-28T21:32:00-0500, vLLM 0.32.0, these flags): weights 20.28 GiB;
+# KV cache 4.69 GiB = 348,532 tokens, so 10.64 requests of 32,768 tokens fit
+# at once (above --max-num-seqs 8). The node's available memory fell from
+# 116 to 83 GiB: about 33 GiB used. Ready 184 s after the start, with a warm
+# autotune cache. One rewrite took 1.8-2.0 s. For comparison: 0.35 used
+# about 46 GiB (KV 16.9 GiB, 1.26 M tokens), and the 0.6 of #1562 about
+# 76 GiB.
+#
+# MemoryMax=48G: 15 GiB (45%) over the 33 GiB measured. The 33 GiB is the
+# steady state after the load; the peak during the load (autotune, graph
+# capture) was not measured. If the kernel kills the server at that limit,
+# the journal shows an OOM kill, and the limit needs the peak measured.
+#
+# The start. The first start with a cold autotune cache took about 10
+# minutes in #1562; a warm one, 184 s. ExecStartPost does NOT wait for the
+# server to be ready: it takes the claim at once, because the load itself
+# takes the GPU memory, and that is the window the claim protects (the
+# FastWan unit does the same). With Type=simple, systemd counts the start
+# as done when ExecStartPost exits, so TimeoutStartSec bounds only the
+# ExecStartPre and ExecStartPost steps, not the model load. It is 900 s,
+# so that a later change to wait for /v1/models before the start is done
+# (or Type=notify) cannot kill a cold first start. Readiness is
+# `curl -s http://127.0.0.1:8030/v1/models` listing the model; make_clip
+# needs no wait, because a rewrite server that is not ready yet falls back
+# to the raw prompt.
+#
+# --default-chat-template-kwargs: systemd splits ExecStart as a shell does
+# for quotes, so the single quotes give vllm the JSON as one argument.
+# tests/test_videogen_rewrite_unit.py proves the split.
+#
+# Install (as the operator's user, on the worker node; linger must be on).
+# The model must be at ~/models/nvidia--Qwen3.6-35B-A3B-NVFP4-1355db6a, and
+# vLLM 0.32.0 at ~/venvs/vllm-0.32.0:
+#   uv sync
+#   cp systemd/local-llm-videogen-rewrite.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now local-llm-videogen-rewrite.service
+[Unit]
+Description=local-llm prompt-rewrite LLM for make_clip, always loaded (:8030, #1566)
+Documentation=https://github.com/evanwtf/local-llm/issues/1566
+# A failed start is retried 30 s later (RestartSec). After 3 starts in 10
+# minutes systemd gives up, so the unit does not wait for a benchmark to end
+# and then take the GPU. To start it again: systemctl --user reset-failed,
+# then start.
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+WorkingDirectory=%h/git/local-llm
+Environment=PATH=%h/.local/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin
+Environment=CUDACXX=/usr/local/cuda/bin/nvcc
+Environment=LOCAL_LLM_AGENT=local-llm-videogen-rewrite.service
+Environment=LOCAL_LLM_MODEL=none
+Environment=LOCAL_LLM_EFFORT=none
+# 45% over the measured 33 GiB (see the header).
+MemoryMax=48G
+MemorySwapMax=0
+ExecStartPre=-%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py release
+ExecStartPre=%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py status
+ExecStartPre=%h/.local/bin/uv run --frozen --no-sync python scripts/machine_state.py
+ExecStart=%h/venvs/vllm-0.32.0/bin/vllm serve %h/models/nvidia--Qwen3.6-35B-A3B-NVFP4-1355db6a --served-model-name qwen3.6-35b-a3b-nvfp4 --host 0.0.0.0 --port 8030 --gpu-memory-utilization 0.25 --max-model-len 32768 --max-num-seqs 8 --kv-cache-dtype fp8 --reasoning-parser qwen3 --default-chat-template-kwargs '{"enable_thinking": false}'
+ExecStartPost=%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py acquire --what "prompt-rewrite LLM for make_clip, always loaded (#1566)" --pid ${MAINPID} --service local-llm-videogen-rewrite.service
+ExecStopPost=-%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py release
+TimeoutStartSec=900
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

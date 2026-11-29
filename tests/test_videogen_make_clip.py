@@ -1,11 +1,14 @@
 """scripts/videogen/make_clip.py: one prompt, one clip, one log line (#1559).
 
-Nothing here reaches a server: the HTTP calls, the clock and the seed are
-fakes. The unit file tests read systemd/local-llm-videogen-fastwan.service.
+Nothing here reaches a server: the HTTP calls (the clip and the rewrite),
+the clock and the seed are fakes. The unit file tests read
+systemd/local-llm-videogen-fastwan.service; the rewrite unit has its own file,
+tests/test_videogen_rewrite_unit.py.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import pathlib
 import re
@@ -19,8 +22,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
+import node_image
 import service_claim
-from videogen import generate, make_clip
+from videogen import extend_prompt, generate, make_clip
 
 UNIT = ROOT / "systemd" / "local-llm-videogen-fastwan.service"
 MODEL = "FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers"
@@ -60,14 +64,29 @@ class Fake:
         reply: generate.Reply | None = None,
         error: BaseException | None = None,
         hold: service_claim.Hold | None = FASTWAN_HOLD,
+        chat: extend_prompt.HttpReply | None = None,
+        chat_error: BaseException | None = None,
+        ticks: list[float] | None = None,
     ) -> None:
         self.models = [MODEL] if models is None else models
         self.reply = reply or generate.Reply(200, {}, MP4)
         self.error = error
         self.hold = hold
+        self.chat = chat or chat_reply(REWRITE)
+        self.chat_error = chat_error
         self.gets: list[str] = []
         self.posts: list[tuple[str, bytes, str, float]] = []
-        self.ticks = iter([100.0, 207.5])
+        self.chats: list[tuple[str, dict[str, Any], float]] = []
+        # Then one second a tick, for the calls a test does not time.
+        self.ticks = itertools.chain(ticks or [100.0, 207.5], itertools.count(300.0))
+
+    def chat_post(
+        self, url: str, body: bytes, timeout: float
+    ) -> extend_prompt.HttpReply:
+        self.chats.append((url, json.loads(body), timeout))
+        if self.chat_error is not None:
+            raise self.chat_error
+        return self.chat
 
     def get(self, url: str, timeout: float) -> str | None:
         self.gets.append(url)
@@ -102,12 +121,31 @@ class Fake:
             seed=lambda: 424242,
             claim=lambda: self.hold,
             count_tokens=word_counts,
+            rewrite_post=self.chat_post,
         )
+
+
+#: What the fake rewrite LLM answers by default.
+REWRITE = "Golden hour, wide shot. A corgi in sunglasses rides a surfboard on a wave."
+#: The rewrite server the tests name; never contacted.
+LLM = "http://10.0.0.2:8030"
+
+
+def chat_reply(content: str, finish: str | None = "stop") -> extend_prompt.HttpReply:
+    """A chat completion as vLLM returns it."""
+    body = {
+        "choices": [{"message": {"content": content}, "finish_reason": finish}],
+        "usage": {"prompt_tokens": 900, "completion_tokens": 40},
+    }
+    return extend_prompt.HttpReply(200, json.dumps(body).encode())
 
 
 def run(
     tmp_path: pathlib.Path, fake: Fake, prompt: str = "a corgi surfs", **kw: Any
 ) -> make_clip.Result:
+    """One clip with the rewrite off, unless the test names one: the tests
+    before #1566 are about the clip, not the rewrite."""
+    kw.setdefault("rewrite", None)
     return make_clip.make_clip(
         prompt,
         server="http://127.0.0.1:8040",
@@ -173,7 +211,16 @@ def test_a_clip_is_saved_and_logged(tmp_path) -> None:
         "prompt": "a corgi surfs",
         "prompt_chars": 13,
         "prompt_tokens": 4,
+        "raw_prompt": "a corgi surfs",
         "source_prompt": None,
+        "rewrite": None,
+        "rewrite_outcome": "off",
+        "rewrite_reason": "the rewrite is off (--no-rewrite, or rewrite=None)",
+        "rewrite_s": None,
+        "rewrite_tokens": None,
+        "rewrite_model": None,
+        "rewrite_server": None,
+        "rewrite_system_sha256": None,
         "seed": 424242,
         "arm": "fastwan-t2v",
         "arms_version": "fast-v1",
@@ -388,9 +435,11 @@ def test_the_count_uses_the_arms_file_given(tmp_path) -> None:
         server="http://127.0.0.1:8040",
         out_dir=tmp_path / "out",
         arms_file=other,
+        rewrite=make_clip.RewriteSettings(server=LLM),
         deps=deps,
     )
-    assert seen == [other]
+    # The raw prompt, then the rewrite: both against the file given.
+    assert seen == [other, other]
 
 
 # --- the counter in the server's venv ----------------------------------------
@@ -549,6 +598,10 @@ def test_the_cli_passes_its_flags(monkeypatch, tmp_path) -> None:
     assert got["out_dir"] == tmp_path
     assert got["timeout"] == 60.0
     assert got["source_prompt"] is None
+    # The rewrite is on by default, at the worker's rewrite server.
+    assert got["rewrite"] == make_clip.RewriteSettings(
+        server=make_clip.REWRITE_SERVER, model="qwen3.6-35b-a3b-nvfp4"
+    )
 
 
 def test_the_cli_reads_a_prompt_file_and_a_source_prompt(monkeypatch, tmp_path) -> None:
@@ -562,7 +615,13 @@ def test_the_cli_reads_a_prompt_file_and_a_source_prompt(monkeypatch, tmp_path) 
     text = 'Golden hour. A corgi rides a board\non a wave, with "quotes".'
     (tmp_path / "p.txt").write_text(text)
     rc = make_clip.main(
-        ["--prompt-file", str(tmp_path / "p.txt"), "--source-prompt", "a corgi"]
+        [
+            "--prompt-file",
+            str(tmp_path / "p.txt"),
+            "--source-prompt",
+            "a corgi",
+            "--no-rewrite",
+        ]
     )
     assert rc == 0
     assert got["prompt"] == text
@@ -631,3 +690,330 @@ def test_the_unit_holds_a_claim_on_the_server_pid_for_its_life() -> None:
 def test_the_unit_names_no_host_or_user() -> None:
     text = UNIT.read_text()
     assert not re.search(r"192\.168\.|/home/|\.internal\b", text)
+
+
+# --- the rewrite (#1566) -----------------------------------------------------
+#
+# make_clip rewrites the prompt by default. A failed rewrite never stops the
+# clip: the clip is made from the raw prompt, and the row says why.
+
+
+def rw_run(
+    tmp_path: pathlib.Path, fake: Fake, prompt: str = "a corgi surfs", **kw: Any
+) -> make_clip.Result:
+    """One clip with the rewrite on, at the fake LLM."""
+    kw.setdefault("rewrite", make_clip.RewriteSettings(server=LLM))
+    return make_clip.make_clip(
+        prompt,
+        server="http://127.0.0.1:8040",
+        out_dir=tmp_path,
+        deps=fake.deps(),
+        **kw,
+    )
+
+
+def sent_prompt(fake: Fake) -> str:
+    """The prompt field of the one request sent to FastWan."""
+    [(_, body, content_type, _)] = fake.posts
+    boundary = content_type.split("boundary=", 1)[1]
+    part = body.split(f"--{boundary}".encode())
+    for chunk in part:
+        if b'name="prompt"' in chunk:
+            return chunk.split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n", 1)[0].decode()
+    raise AssertionError("no prompt field")
+
+
+def system_sha() -> str:
+    return extend_prompt.load_system_prompt().sha256
+
+
+def test_the_default_rewrite_server_is_the_worker_on_the_fabric() -> None:
+    """One definition of the worker's address: node_image.WORKER_IP."""
+    assert make_clip.REWRITE_SERVER == f"http://{node_image.WORKER_IP}:8030"
+    assert make_clip.REWRITE_SERVER == "http://10.0.0.2:8030"
+    assert make_clip.REWRITE_MODEL == "qwen3.6-35b-a3b-nvfp4"
+    assert make_clip.DEFAULT_REWRITE == make_clip.RewriteSettings(
+        make_clip.REWRITE_SERVER, make_clip.REWRITE_MODEL, make_clip.REWRITE_TIMEOUT_S
+    )
+
+
+def test_the_rewrite_timeout_is_short() -> None:
+    """A rewrite took 1.6-4.5 s in #1562. The clip falls back, so do not wait
+    minutes for a rewrite that will not come."""
+    assert make_clip.REWRITE_TIMEOUT_S <= 60.0
+    assert make_clip.REWRITE_TIMEOUT_S < make_clip.TIMEOUT_S
+
+
+def test_the_function_rewrites_by_default(tmp_path) -> None:
+    """The default is the rewrite, for every caller, not only the CLI."""
+    fake = Fake(ticks=[10.0, 12.5, 100.0, 207.5])
+    result = make_clip.make_clip(
+        "a corgi surfs",
+        server="http://127.0.0.1:8040",
+        out_dir=tmp_path,
+        deps=fake.deps(),
+    )
+    assert result.outcome == make_clip.OK
+    assert len(fake.chats) == 1
+    assert fake.chats[0][0] == make_clip.REWRITE_SERVER + "/v1/chat/completions"
+    assert sent_prompt(fake) == REWRITE
+
+
+def test_a_good_rewrite_is_sent_and_logged(tmp_path) -> None:
+    fake = Fake(ticks=[10.0, 12.5, 100.0, 207.5])
+    result = rw_run(tmp_path, fake, seed=7)
+    assert result.outcome == make_clip.OK
+    assert result.generate_s == 107.5
+    # The request #1562 used: upstream's messages and limit, the clip's seed,
+    # thinking off, no sampling fields.
+    [(url, body, timeout)] = fake.chats
+    assert url == LLM + "/v1/chat/completions"
+    assert timeout == make_clip.REWRITE_TIMEOUT_S
+    assert body["seed"] == 7
+    assert body["model"] == "qwen3.6-35b-a3b-nvfp4"
+    assert body["max_tokens"] == 512
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert body["messages"][1] == {"role": "user", "content": "a corgi surfs"}
+    assert body["messages"][0]["content"] == extend_prompt.load_system_prompt().text
+    assert "temperature" not in body and "top_p" not in body
+    # FastWan gets the rewrite.
+    assert sent_prompt(fake) == REWRITE
+    row = log_rows(tmp_path)[0]
+    assert row["prompt"] == REWRITE
+    assert row["prompt_chars"] == len(REWRITE)
+    assert row["prompt_tokens"] == word_count(REWRITE)
+    assert row["raw_prompt"] == "a corgi surfs"
+    assert row["source_prompt"] == "a corgi surfs"
+    assert row["rewrite"] == REWRITE
+    assert row["rewrite_outcome"] == "ok"
+    assert row["rewrite_reason"] is None
+    assert row["rewrite_s"] == 2.5
+    assert row["rewrite_tokens"] == word_count(REWRITE)
+    assert row["rewrite_model"] == "qwen3.6-35b-a3b-nvfp4"
+    assert row["rewrite_server"] == LLM
+    assert row["rewrite_system_sha256"] == system_sha()
+    assert row["seed"] == 7
+    # extend_prompt's own log goes beside clips.jsonl.
+    [rw] = [
+        json.loads(line)
+        for line in (tmp_path / make_clip.REWRITE_LOG_NAME).read_text().splitlines()
+    ]
+    assert rw["outcome"] == "ok" and rw["seed"] == 7
+
+
+def test_no_rewrite_sends_the_raw_prompt_and_asks_no_llm(tmp_path) -> None:
+    fake = Fake()
+    result = rw_run(tmp_path, fake, rewrite=None)
+    assert result.outcome == make_clip.OK
+    assert fake.chats == []
+    assert sent_prompt(fake) == "a corgi surfs"
+    row = log_rows(tmp_path)[0]
+    assert row["prompt"] == row["raw_prompt"] == "a corgi surfs"
+    assert row["source_prompt"] is None
+    assert row["rewrite"] is None
+    assert row["rewrite_outcome"] == "off"
+    assert row["rewrite_reason"] == "the rewrite is off (--no-rewrite, or rewrite=None)"
+    assert row["rewrite_model"] is None and row["rewrite_server"] is None
+    assert not (tmp_path / make_clip.REWRITE_LOG_NAME).exists()
+
+
+def assert_fell_back(
+    tmp_path: pathlib.Path, fake: Fake, result: make_clip.Result, reason: str
+) -> dict[str, Any]:
+    """The clip is made from the raw prompt, and the row says why."""
+    assert result.outcome == make_clip.OK
+    assert result.exit_code == 0
+    assert result.error is None
+    assert sent_prompt(fake) == "a corgi surfs"
+    row = log_rows(tmp_path)[0]
+    assert row["prompt"] == row["raw_prompt"] == "a corgi surfs"
+    assert row["prompt_tokens"] == 4
+    assert row["source_prompt"] is None
+    assert row["rewrite_outcome"] == "failed"
+    assert reason in row["rewrite_reason"]
+    assert row["rewrite_model"] == "qwen3.6-35b-a3b-nvfp4"
+    assert row["rewrite_server"] == LLM
+    assert row["outcome"] == "ok" and row["error"] is None
+    return row
+
+
+@pytest.mark.parametrize(
+    "kw, reason",
+    [
+        ({"chat_error": ConnectionRefusedError(111, "refused")}, "server_down: "),
+        ({"chat_error": TimeoutError("timed out")}, "timeout: no rewrite after 30 s"),
+        (
+            {"chat_error": urllib.error.URLError(TimeoutError("timed out"))},
+            "timeout: ",
+        ),
+        (
+            {"chat": extend_prompt.HttpReply(404, b"model not found")},
+            "failed: HTTP 404: model not found",
+        ),
+        (
+            {"chat": extend_prompt.HttpReply(200, b"<html>")},
+            "failed: the reply is not a chat completion",
+        ),
+        ({"chat": chat_reply(REWRITE, "length")}, "truncated: "),
+        ({"chat": chat_reply(REWRITE, "content_filter")}, "failed: the finish reason"),
+        ({"chat": chat_reply(REWRITE, None)}, "failed: the finish reason"),
+        ({"chat": chat_reply("")}, "empty: "),
+        ({"chat": chat_reply("<think>only thinking</think>")}, "empty: "),
+    ],
+)
+def test_every_rewrite_failure_falls_back_to_the_raw_prompt(
+    tmp_path, kw, reason
+) -> None:
+    fake = Fake(**kw)
+    result = rw_run(tmp_path, fake)
+    row = assert_fell_back(tmp_path, fake, result, reason)
+    assert row["rewrite"] is None
+    assert row["rewrite_tokens"] is None
+
+
+def test_the_rewrite_seconds_are_logged_on_a_failure_too(tmp_path) -> None:
+    fake = Fake(chat_error=TimeoutError("x"), ticks=[10.0, 40.0, 100.0, 207.5])
+    row = assert_fell_back(tmp_path, fake, rw_run(tmp_path, fake), "timeout")
+    assert row["rewrite_s"] == 30.0
+
+
+def test_a_rewrite_over_the_token_cap_falls_back(tmp_path) -> None:
+    """The rewrite must fit the same 512-token T5 cap as any prompt."""
+    long = " ".join(["fog"] * make_clip.MAX_PROMPT_TOKENS)  # 513 tokens, 2051 chars
+    fake = Fake(chat=chat_reply(long))
+    row = assert_fell_back(tmp_path, fake, rw_run(tmp_path, fake), "513 tokens")
+    assert "512" in row["rewrite_reason"]
+    # The rewrite that was not sent is kept, with its count.
+    assert row["rewrite"] == long
+    assert row["rewrite_tokens"] == 513
+
+
+def test_a_rewrite_at_the_token_cap_is_sent(tmp_path) -> None:
+    text = " ".join(["cinematic"] * (make_clip.MAX_PROMPT_TOKENS - 1))  # 512
+    fake = Fake(chat=chat_reply(text))
+    assert rw_run(tmp_path, fake).outcome == make_clip.OK
+    assert sent_prompt(fake) == text
+    assert log_rows(tmp_path)[0]["prompt_tokens"] == 512
+
+
+def test_a_rewrite_the_counter_cannot_count_falls_back(tmp_path) -> None:
+    calls: list[list[str]] = []
+
+    def count(texts: Any, arms_file: pathlib.Path) -> list[int]:
+        calls.append(list(texts))
+        if len(calls) > 1:
+            raise make_clip.Refused("the token counter exited 1: boom")
+        return [word_count(t) for t in texts]
+
+    fake = Fake()
+    deps = fake.deps()
+    deps.count_tokens = count
+    result = make_clip.make_clip(
+        "a corgi surfs",
+        server="http://127.0.0.1:8040",
+        out_dir=tmp_path,
+        rewrite=make_clip.RewriteSettings(server=LLM),
+        deps=deps,
+    )
+    assert calls == [["a corgi surfs"], [REWRITE]]
+    row = assert_fell_back(tmp_path, fake, result, "could not be counted")
+    assert "boom" in row["rewrite_reason"]
+
+
+def test_a_changed_system_prompt_falls_back(tmp_path, monkeypatch) -> None:
+    def refuse(path: pathlib.Path = extend_prompt.SYSTEM_PROMPT_FILE) -> Any:
+        raise make_clip.Refused("the upstream copy was changed")
+
+    monkeypatch.setattr(extend_prompt, "load_system_prompt", refuse)
+    fake = Fake()
+    assert_fell_back(tmp_path, fake, rw_run(tmp_path, fake), "upstream copy")
+    assert fake.chats == []
+
+
+def test_a_rewrite_failure_is_logged_as_a_warning(tmp_path, caplog) -> None:
+    fake = Fake(chat_error=ConnectionRefusedError(111, "refused"))
+    with caplog.at_level("WARNING", logger=make_clip.logger.name):
+        rw_run(tmp_path, fake)
+    assert any(
+        r.levelname == "WARNING" and "raw prompt" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+@pytest.mark.parametrize(
+    "fake_kw, prompt",
+    [
+        ({"models": ["<down>"]}, "a corgi surfs"),
+        ({"models": ["MiniMaxAI/MiniMax-H3"]}, "a corgi surfs"),
+        ({"hold": None}, "a corgi surfs"),
+        ({}, ""),
+        ({}, "x " * make_clip.MAX_PROMPT_TOKENS),
+    ],
+)
+def test_no_rewrite_is_asked_for_when_no_clip_can_be_made(
+    tmp_path, fake_kw, prompt
+) -> None:
+    """The raw prompt must fit (it is the fallback), and FastWan must be up
+    and claimed, before the LLM does any work."""
+    fake = Fake(**fake_kw)
+    result = rw_run(tmp_path, fake, prompt=prompt)
+    assert result.outcome != make_clip.OK
+    assert fake.chats == []
+    row = log_rows(tmp_path)[0]
+    assert row["rewrite_outcome"] is None
+    assert row["rewrite"] is None
+
+
+def test_a_source_prompt_with_the_rewrite_on_is_refused(tmp_path) -> None:
+    """A prompt with a source prompt is a rewrite already; rewriting it again
+    is a mistake, not a default."""
+    fake = Fake()
+    result = rw_run(tmp_path, fake, source_prompt="a corgi")
+    assert result.outcome == make_clip.REFUSED
+    assert "--no-rewrite" in (result.error or "")
+    assert fake.chats == [] and fake.posts == [] and fake.gets == []
+
+
+def test_a_failed_clip_after_a_good_rewrite_keeps_the_rewrite_fields(
+    tmp_path,
+) -> None:
+    fake = Fake(
+        reply=generate.Reply(500, {}, b"CUDA out of memory"),
+        ticks=[10.0, 12.5, 100.0, 207.5],
+    )
+    result = rw_run(tmp_path, fake)
+    assert result.outcome == make_clip.FAILED
+    row = log_rows(tmp_path)[0]
+    assert row["rewrite_outcome"] == "ok"
+    assert row["prompt"] == REWRITE
+
+
+def test_the_cli_turns_the_rewrite_off(monkeypatch) -> None:
+    got: dict[str, Any] = {}
+
+    def fake_make_clip(prompt: str, **kw: Any) -> make_clip.Result:
+        got.update(kw)
+        return make_clip.Result(make_clip.OK, 3, None, 1.0, None)
+
+    monkeypatch.setattr(make_clip, "make_clip", fake_make_clip)
+    assert make_clip.main(["a corgi", "--no-rewrite"]) == 0
+    assert got["rewrite"] is None
+
+
+def test_the_cli_names_the_rewrite_server_and_model(monkeypatch) -> None:
+    got: dict[str, Any] = {}
+
+    def fake_make_clip(prompt: str, **kw: Any) -> make_clip.Result:
+        got.update(kw)
+        return make_clip.Result(make_clip.OK, 3, None, 1.0, None)
+
+    monkeypatch.setattr(make_clip, "make_clip", fake_make_clip)
+    argv = ["a corgi", "--rewrite-server", LLM + "/", "--rewrite-model", "other"]
+    assert make_clip.main(argv) == 0
+    assert got["rewrite"] == make_clip.RewriteSettings(server=LLM + "/", model="other")
+
+
+def test_the_cli_wants_no_rewrite_beside_a_source_prompt() -> None:
+    with pytest.raises(SystemExit) as exc:
+        make_clip.main(["a long rewrite", "--source-prompt", "a corgi"])
+    assert exc.value.code == 2

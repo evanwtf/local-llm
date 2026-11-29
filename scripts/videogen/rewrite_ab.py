@@ -29,7 +29,8 @@ That is the layout `judge.py blind --arms raw rewrite --root ROOT` reads.
 The judge scores each clip against the short prompt's checklist.
 
 `clips` sends each request through `make_clip.make_clip`, so its checks hold:
-the FastWan unit's claim, the served model, and the token cap. Before the
+the FastWan unit's claim, the served model, and the token cap. It turns
+make_clip's own rewrite off (#1566): both arms send the stored prompts. Before the
 first clip, it takes `clips.lock` (a second `clips` refuses), checks that
 `rewrites.json` belongs to this A/B and its prompts, and counts every
 prompt's tokens. One over the cap stops it before any request. The order is
@@ -483,6 +484,9 @@ def clips_locked(
                     out_dir=root / CLIPS,
                     timeout=timeout,
                     source_prompt=short if arm == REWRITE else None,
+                    # The A/B sends its own stored rewrites. make_clip's
+                    # default rewrite (#1566) would rewrite the raw arm.
+                    rewrite=None,
                 )
                 if result.outcome != make_clip.OK or result.clip is None:
                     logger.error("%s %s-s%d: %s", arm, name, seed, result.error)
