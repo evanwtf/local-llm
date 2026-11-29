@@ -40,6 +40,17 @@ reply, a 4xx); `error` (no connection, a timeout or a 5xx: the server could
 not answer, so a caller may retry; #1578's pre-registration counts only a
 parse failure as unknown). `judge` never raises for a bad reply.
 
+**Token probabilities (#1583).** With `logprobs=N` (`--logprobs N`), the
+request also asks for the top N token logprobs, and an `ok` judgment carries
+`p_true`: per item, P(true) = exp(lp_true) / (exp(lp_true) + exp(lp_false)),
+read at the token that holds the item's `true`/`false` value. The verdicts
+still come from the parsed text alone, so the parser stays strict. When the
+other value is not among the top N, its probability counts as 0 and the item
+is listed in `p_missing`. When the tokens cannot be matched to the items
+(the tokens do not rebuild the reply, a value is split across tokens),
+`p_true` holds None for those items and `p_note` says why. With logprobs off
+(the default) the request and the result are as before.
+
 Exit codes: 0 ok, 1 unknown or error, 2 refused before any request.
 """
 
@@ -52,6 +63,7 @@ import hashlib
 import http.client
 import json
 import logging
+import math
 import pathlib
 import re
 import sys
@@ -140,6 +152,15 @@ class Judgment:
     completion_tokens: int | None
     finish_reason: str | None
     images: dict[str, str]  # file name -> sha256
+    #: Per item P(true) from the token logprobs (#1583); None when logprobs
+    #: were off or the reply is not ok.
+    p_true: tuple[float | None, ...] | None = None
+    #: Items (1-based) whose other value was not in the top logprobs.
+    p_missing: tuple[int, ...] = ()
+    #: Why some or all of `p_true` is None, when logprobs were on.
+    p_note: str | None = None
+    #: Per item (logprob of true, logprob of false) at the value token.
+    p_logprobs: tuple[tuple[float | None, float | None] | None, ...] | None = None
 
     @property
     def exit_code(self) -> int:
@@ -286,9 +307,11 @@ def build_body(
     *,
     model: str,
     images: Mapping[str, bytes],
+    logprobs: int = 0,
 ) -> dict[str, Any]:
     """The chat request: the system text, then each image after its label,
-    then the checklist. `images` maps a frame name to its bytes."""
+    then the checklist. `images` maps a frame name to its bytes. `logprobs`
+    > 0 asks for that many top logprobs per token; 0 adds nothing."""
     content: list[dict[str, Any]] = []
     second = 0
     for frame in frames:
@@ -330,6 +353,9 @@ def build_body(
                 "schema": reply_schema(len(checklist), bool(req["notes"])),
             },
         }
+    if logprobs > 0:
+        body["logprobs"] = True
+        body["top_logprobs"] = logprobs
     return body
 
 
@@ -395,6 +421,173 @@ def parse_verdicts(
     return tuple(verdicts), tuple(reasons)
 
 
+#: One generated token: (text, logprob, [(alternative text, logprob), ...]).
+Token = tuple[str, float, list[tuple[str, float]]]
+#: Special tokens that may follow the reply text in the token list.
+SPECIAL_TAIL = re.compile(r"^(?:<\|[^|<>]*\|>)*$")
+
+
+def reply_tokens(body: bytes) -> list[Token] | None:
+    """The tokens of the first choice with their top logprobs, or None when
+    the reply carries no usable `logprobs.content`."""
+    try:
+        data = json.loads(body)
+        content = data["choices"][0]["logprobs"]["content"]
+    except (ValueError, TypeError, KeyError, IndexError):
+        return None
+    if not isinstance(content, list):
+        return None
+    out: list[Token] = []
+    for tok in content:
+        if not isinstance(tok, dict):
+            return None
+        text, lp, top = tok.get("token"), tok.get("logprob"), tok.get("top_logprobs")
+        if (
+            not isinstance(text, str)
+            or not isinstance(lp, (int, float))
+            or math.isnan(lp)
+        ):
+            return None
+        alts: list[tuple[str, float]] = []
+        for alt in top if isinstance(top, list) else []:
+            if (
+                isinstance(alt, dict)
+                and isinstance(alt.get("token"), str)
+                and isinstance(alt.get("logprob"), (int, float))
+                and not math.isnan(alt["logprob"])
+            ):
+                alts.append((alt["token"], float(alt["logprob"])))
+        out.append((text, float(lp), alts))
+    return out
+
+
+def value_offsets(text: str) -> list[int]:
+    """The character offset of each value of a `"true"` key in a JSON text,
+    in order. Strings are skipped with their escapes, so a `"true": true`
+    inside a `why` or `notes` string is not counted."""
+    offsets: list[int] = []
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] != '"':
+            i += 1
+            continue
+        j = i + 1
+        while j < n and text[j] != '"':
+            j += 2 if text[j] == "\\" else 1
+        literal = text[i + 1 : j]
+        i = j + 1
+        k = i
+        while k < n and text[k] in " \t\r\n":
+            k += 1
+        if literal == "true" and k < n and text[k] == ":":
+            k += 1
+            while k < n and text[k] in " \t\r\n":
+                k += 1
+            offsets.append(k)
+    return offsets
+
+
+#: The largest logprob gap the sigmoid uses: exp(700) is finite, and vLLM
+#: writes -9999.0 for a -inf logprob, so a raw gap can overflow math.exp.
+MAX_GAP = 700.0
+
+
+def p_from_logprobs(lp_true: float | None, lp_false: float | None) -> float:
+    """P(true) from the two logprobs; a missing one has probability 0.
+
+    The gap is clamped to +-MAX_GAP so that the sigmoid never overflows."""
+    if lp_true is None:
+        return 0.0
+    if lp_false is None:
+        return 1.0
+    gap = min(max(lp_false - lp_true, -MAX_GAP), MAX_GAP)
+    return 1.0 / (1.0 + math.exp(gap))
+
+
+@dataclasses.dataclass(frozen=True)
+class ItemProbs:
+    """P(true) per item, read from the value tokens' logprobs."""
+
+    p_true: tuple[float | None, ...]
+    #: Per item (logprob of true, logprob of false); a value missing from
+    #: the top list is None. None for an item with no matched token.
+    logprobs: tuple[tuple[float | None, float | None] | None, ...]
+    missing: tuple[int, ...]  # items whose other value was not in the top list
+    note: str | None
+
+
+def item_p_true(
+    content: str, tokens: Sequence[Token], verdicts: Sequence[bool]
+) -> ItemProbs:
+    """P(true) per item from the reply text and its tokens.
+
+    The tokens must rebuild `content` exactly. The item values are found in
+    the text that the parser reads (`strip_thinking(content)`), at its place
+    in `content`, so a `"true":` pair inside a thinking block is not an item.
+    Each item's value must sit in one token, as `<prefix>true<suffix>` or
+    `<prefix>false<suffix>`; the other value is looked up as the same prefix
+    and suffix around the other word. An item that cannot be matched gets
+    None, and the note says why.
+    """
+    none = ItemProbs(
+        tuple(None for _ in verdicts), tuple(None for _ in verdicts), (), None
+    )
+    joined = "".join(t[0] for t in tokens)
+    # vLLM 0.32 lists the end-of-turn token (`<|im_end|>`) after the text.
+    if not joined.startswith(content) or not SPECIAL_TAIL.match(joined[len(content) :]):
+        return dataclasses.replace(
+            none, note="the tokens do not rebuild the reply text"
+        )
+    parsed = strip_thinking(content)
+    base = content.rfind(parsed) if parsed else -1
+    if base < 0:
+        return dataclasses.replace(
+            none, note="the parsed text is not found in the reply text"
+        )
+    offsets = [base + off for off in value_offsets(parsed)]
+    if len(offsets) != len(verdicts):
+        return dataclasses.replace(
+            none, note=f"{len(offsets)} item values in the text, not {len(verdicts)}"
+        )
+    starts: list[int] = []
+    pos = 0
+    for text, _, _ in tokens:
+        starts.append(pos)
+        pos += len(text)
+    probs: list[float | None] = []
+    pairs: list[tuple[float | None, float | None] | None] = []
+    missing: list[int] = []
+    notes: list[str] = []
+    t = 0
+    for n, (off, verdict) in enumerate(zip(offsets, verdicts, strict=True), 1):
+        while t < len(tokens) and starts[t] + len(tokens[t][0]) <= off:
+            t += 1
+        word = "true" if verdict else "false"
+        if t >= len(tokens):
+            probs.append(None)
+            pairs.append(None)
+            notes.append(f"item {n}: no token")
+            continue
+        text, lp, alts = tokens[t]
+        prefix, rest = text[: off - starts[t]], text[off - starts[t] :]
+        if not rest.startswith(word):
+            probs.append(None)
+            pairs.append(None)
+            notes.append(f"item {n}: the value is split across tokens ({text!r})")
+            continue
+        suffix = rest[len(word) :]
+        other = prefix + ("false" if verdict else "true") + suffix
+        lp_other = next((a_lp for a, a_lp in alts if a == other), None)
+        if lp_other is None:
+            missing.append(n)
+        lp_true, lp_false = (lp, lp_other) if verdict else (lp_other, lp)
+        probs.append(p_from_logprobs(lp_true, lp_false))
+        pairs.append((lp_true, lp_false))
+    return ItemProbs(
+        tuple(probs), tuple(pairs), tuple(missing), "; ".join(notes) or None
+    )
+
+
 def judge(
     frames_dir: pathlib.Path,
     checklist: Sequence[str],
@@ -404,9 +597,11 @@ def judge(
     model: str = DEFAULT_MODEL,
     timeout: float = TIMEOUT_S,
     deps: Deps | None = None,
+    logprobs: int = 0,
 ) -> Judgment:
     """Judge one clip. Raise Refused only before any request (bad frames, an
-    empty checklist); a bad reply is `unknown` and no connection is `error`."""
+    empty checklist); a bad reply is `unknown` and no connection is `error`.
+    `logprobs` > 0 also asks for token logprobs and fills `p_true`."""
     deps = deps or Deps()
     if not checklist:
         raise Refused("the checklist is empty")
@@ -416,7 +611,9 @@ def judge(
     for f in frames:
         if hashlib.sha256(images[f.name]).hexdigest() != f.sha256:
             raise Refused(f"{f.path} changed after it was checked")
-    body = build_body(prompt, checklist, frames, model=model, images=images)
+    body = build_body(
+        prompt, checklist, frames, model=model, images=images, logprobs=logprobs
+    )
     state: dict[str, Any] = {
         "seconds": None,
         "prompt_tokens": None,
@@ -430,6 +627,10 @@ def judge(
         reason: str | None = None,
         items: tuple[bool, ...] | None = None,
         reasons: tuple[str, ...] | None = None,
+        p_true: tuple[float | None, ...] | None = None,
+        p_missing: tuple[int, ...] = (),
+        p_note: str | None = None,
+        p_logprobs: tuple[tuple[float | None, float | None] | None, ...] | None = None,
     ) -> Judgment:
         if reason:
             logger.warning("%s: %s: %s", frames_dir.name, outcome, reason)
@@ -444,6 +645,10 @@ def judge(
             state["completion_tokens"],
             state["finish_reason"],
             shas,
+            p_true,
+            p_missing,
+            p_note,
+            p_logprobs,
         )
 
     url = server.rstrip("/") + ENDPOINT
@@ -486,7 +691,37 @@ def judge(
         len(items),
         state["seconds"],
     )
-    return done(OK, items=items, reasons=reasons)
+    if logprobs <= 0:
+        return done(OK, items=items, reasons=reasons)
+    tokens = reply_tokens(reply.body)
+    if tokens is None:
+        return done(
+            OK,
+            items=items,
+            reasons=reasons,
+            p_true=tuple(None for _ in items),
+            p_note="the reply carries no token logprobs",
+        )
+    try:
+        probs = item_p_true(content, tokens, items)
+    except (ValueError, TypeError, OverflowError, IndexError) as err:
+        # The verdicts stand; only the probabilities are lost.
+        return done(
+            OK,
+            items=items,
+            reasons=reasons,
+            p_true=tuple(None for _ in items),
+            p_note=f"the logprobs could not be read: {type(err).__name__}: {err}",
+        )
+    return done(
+        OK,
+        items=items,
+        reasons=reasons,
+        p_true=probs.p_true,
+        p_missing=probs.missing,
+        p_note=probs.note,
+        p_logprobs=probs.logprobs,
+    )
 
 
 def load_checklist(prompts_file: pathlib.Path, clip: str) -> list[str]:
@@ -539,6 +774,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--model", default=DEFAULT_MODEL)
     p.add_argument("--prompt-file", type=pathlib.Path, default=PROMPT_FILE)
     p.add_argument("--timeout", type=float, default=TIMEOUT_S)
+    p.add_argument(
+        "--logprobs",
+        type=int,
+        default=0,
+        metavar="N",
+        help="also ask for the top N token logprobs and log P(true) per item",
+    )
     args = p.parse_args(argv)
     if args.seal:
         return seal(args.seal)
@@ -554,13 +796,24 @@ def main(argv: list[str] | None = None) -> int:
             server=args.server,
             model=args.model,
             timeout=args.timeout,
+            logprobs=args.logprobs,
         )
     except Refused as err:
         logger.error("%s", err)
         return 2
     if result.items is not None and result.reasons is not None:
-        for n, (verdict, why) in enumerate(zip(result.items, result.reasons), 1):
-            logger.info("%d. %s: %s", n, verdict, why)
+        probs = result.p_true or tuple(None for _ in result.items)
+        for n, (verdict, why, pt) in enumerate(
+            zip(result.items, result.reasons, probs, strict=True), 1
+        ):
+            p_text = "" if pt is None else f" (P(true) {pt:.4f})"
+            logger.info("%d. %s%s: %s", n, verdict, p_text, why)
+        if result.p_missing or result.p_note:
+            logger.info(
+                "logprobs: other value missing for %s; %s",
+                list(result.p_missing),
+                result.p_note,
+            )
     return result.exit_code
 
 
