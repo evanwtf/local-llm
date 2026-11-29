@@ -112,13 +112,14 @@ def _run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
 runner: Runner = _run
 
 
-def status_command(timeout_s: int | None = None) -> str:
+def status_command(timeout_s: int | None = None, kill_after_s: int = 2) -> str:
     """The remote shell line. `FIND_UV` finds uv where ssh's PATH does not.
 
-    `timeout_s` bounds the `uv run` on the node (`timeout N`), for a caller
-    that must not wait the whole ssh call on it (the cluster heartbeat, #1574).
+    `timeout_s` bounds the `uv run` on the node (`timeout -k K N`), for a
+    caller that must not wait the whole ssh call on it (the cluster
+    heartbeat, #1574).
     """
-    bound = "" if timeout_s is None else f"timeout {timeout_s} "
+    bound = "" if timeout_s is None else f"timeout -k {kill_after_s} {timeout_s} "
     return (
         f"{node_claims.FIND_UV}cd {node_claims.REMOTE_REPO} && {bound}"
         '"$UV" run --frozen --no-sync python scripts/machine_claim.py status --json'
