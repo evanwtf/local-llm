@@ -19,7 +19,9 @@ or the LLM rewrites it again.
 `extend_prompt.extend()` with Wan2.2's own system prompt and the request
 #1562 measured, seeded with the clip's seed. The LLM is the one that
 `systemd/local-llm-videogen-rewrite.service` keeps loaded on the worker node
-(`--rewrite-server`, `--rewrite-model`). A good rewrite adds about 5 s to
+(`--rewrite-server`, `--rewrite-model`). `--rewrite-system` chooses the
+system prompt variant: `v1` (the default, upstream's text) or `v2` (#1567:
+upstream plus one rule that keeps the user's objects and action). A good rewrite adds about 5 s to
 a clip: about 2 s for the LLM, then about 3 s for a second T5 count (a new
 python process in the server's venv). The worst case before a fallback is
 `REWRITE_TIMEOUT_S` plus `COUNT_TIMEOUT_S`. A rewrite that fails in any way (no connection, a timeout, an HTTP
@@ -63,8 +65,8 @@ rewrite was sent; `failed`: the raw prompt was sent; `off`: no rewrite was
 asked for; null: the call stopped before the rewrite step),
 `rewrite_reason` (why it failed or was off), `rewrite_s` (the LLM's
 seconds), `rewrite_tokens` (its T5 count), `rewrite_count_s` (the seconds
-of that count), `rewrite_model`, `rewrite_server` and
-`rewrite_system_sha256`. A rewrite failure is not a clip
+of that count), `rewrite_model`, `rewrite_server`, `rewrite_system` (the system prompt
+variant) and `rewrite_system_sha256`. A rewrite failure is not a clip
 failure: `outcome` and `error` describe the clip only.
 
 Exit codes: 0 a clip, 1 the request failed (server down, timeout, HTTP
@@ -294,6 +296,8 @@ class RewriteSettings:
     server: str = REWRITE_SERVER
     model: str = REWRITE_MODEL
     timeout: float = REWRITE_TIMEOUT_S
+    #: The system prompt variant (#1567). v1 until the #1567 A/B decides.
+    system: str = extend_prompt.DEFAULT_SYSTEM
 
 
 #: The default for every caller, not only the CLI (#1566).
@@ -398,6 +402,7 @@ def rewrite_or_raw(
     server = settings.server.rstrip("/")
     row["rewrite_model"] = settings.model
     row["rewrite_server"] = server
+    row["rewrite_system"] = settings.system
 
     def fall_back(reason: str) -> tuple[str, int]:
         row["rewrite_outcome"] = REWRITE_FAILED
@@ -408,7 +413,9 @@ def rewrite_or_raw(
         return raw, raw_tokens
 
     try:
-        system = extend_prompt.load_system_prompt()
+        system = extend_prompt.load_system_prompt(
+            extend_prompt.variant_file(settings.system)
+        )
     except Refused as err:
         return fall_back(f"{extend_prompt.REFUSED}: {err}")
     row["rewrite_system_sha256"] = system.sha256
@@ -419,6 +426,7 @@ def rewrite_or_raw(
         seed=seed,
         timeout=settings.timeout,
         log=out_dir / REWRITE_LOG_NAME,
+        system_variant=settings.system,
         # make_clip logs the fallback as a WARNING; a handled failure is no
         # ERROR line on a clip that worked.
         failure_level=logging.INFO,
@@ -489,6 +497,7 @@ def make_clip(
         "rewrite_count_s": None,
         "rewrite_model": None,
         "rewrite_server": None,
+        "rewrite_system": None,
         "rewrite_system_sha256": None,
         "seed": seed,
         "arm": ARM,
@@ -672,6 +681,13 @@ def main(argv: list[str] | None = None) -> int:
         default=REWRITE_MODEL,
         help=f"the rewrite LLM's served model name (default {REWRITE_MODEL})",
     )
+    p.add_argument(
+        "--rewrite-system",
+        choices=list(extend_prompt.SYSTEM_PROMPTS),
+        default=extend_prompt.DEFAULT_SYSTEM,
+        help="the rewrite's system prompt variant (default "
+        f"{extend_prompt.DEFAULT_SYSTEM}; v2 is #1567's, opt-in)",
+    )
     p.add_argument("--seed", type=int, help="default: a random seed, logged")
     p.add_argument("--server", help="default: http://127.0.0.1:<the block's port>")
     p.add_argument(
@@ -694,7 +710,11 @@ def main(argv: list[str] | None = None) -> int:
     rewrite = (
         None
         if args.no_rewrite
-        else RewriteSettings(server=args.rewrite_server, model=args.rewrite_model)
+        else RewriteSettings(
+            server=args.rewrite_server,
+            model=args.rewrite_model,
+            system=args.rewrite_system,
+        )
     )
     if args.prompt_file is not None:
         try:

@@ -59,6 +59,8 @@ the arms, its prompts file and its prompt list.
 `raw` and `rewrite`, and names `prompts/meme-v1.json`. `rewrite_ab.py` writes
 their runs under its own root, so `blind --arms raw rewrite --root AB` scores
 both arms against the short prompts' checklists, the same way as any clip.
+`rewrite-ab-v2.json` (#1567) does the same for the arms `rewrite-v1` and
+`rewrite-v2` on `prompts/meme-v2.json`.
 """
 
 from __future__ import annotations
@@ -107,12 +109,16 @@ ARMS_FILE = REPO / "benchmarks" / "videogen" / "arms-v1.json"
 #: The prompt-rewrite A/B (#1562): arms `raw` and `rewrite`, run by
 #: rewrite_ab.py, scored against the short prompts of meme-v1.json.
 REWRITE_AB_FILE = REPO / "benchmarks" / "videogen" / "rewrite-ab-v1.json"
+#: Rewrite v1 against rewrite v2 (#1567): arms `rewrite-v1` and `rewrite-v2`,
+#: scored against the short prompts of meme-v2.json.
+REWRITE_AB_V2_FILE = REPO / "benchmarks" / "videogen" / "rewrite-ab-v2.json"
 ARMS_FILES = (
     ARMS_FILE,
     FAST_ARMS_FILE,
     IMAGE_ARMS_FILE,
     EDIT_ARMS_FILE,
     REWRITE_AB_FILE,
+    REWRITE_AB_V2_FILE,
 )
 REFUSED = 2
 IMAGE = "image.png"

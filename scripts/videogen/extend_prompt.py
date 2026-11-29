@@ -14,6 +14,15 @@ URL, the upstream commit and the license (Apache-2.0) are in
 `benchmarks/videogen/wan22-t2v-en-system-prompt.json`. The script checks the
 text against the sha256 recorded there before each run.
 
+**Variants (#1567).** `--system` chooses the system prompt: `v1` (the
+default) is the upstream text above. `v2` is the upstream text, unchanged,
+with one rule appended: keep the user's characters, objects and action, and
+add no prop, vehicle, material or style that changes how the action looks.
+It is in `wan22-t2v-en-system-prompt-v2.json` and departs from upstream.
+The script refuses v2 unless its text is the v1 text plus that rule, and
+matches its own sha256. An unknown variant is refused. The log line records
+the variant and its sha256.
+
 **The request** follows upstream's local extender
 (`QwenPromptExpander.extend`): a system message, a user message with the
 prompt, and at most 512 new tokens. Upstream sets no temperature, so the
@@ -40,11 +49,12 @@ instead, and its caller decides.
 **The log.** Each call appends one JSON line to `--log` (default
 `~/bench-logs/videogen/rewrites.jsonl`, outside every git work tree): the
 time with its offset, the original, the rewrite, the model, the server, the
-seed, the seconds, the prompt and completion tokens when the server returns
+system prompt variant and its sha256, the seed, the seconds, the prompt and completion tokens when the server returns
 them, the finish reason, the outcome and the error.
 
 Exit codes: 0 a rewrite, 1 the request failed, 2 refused before any request
-(an empty prompt, a log inside a git work tree, a changed system prompt).
+(an empty prompt, a log inside a git work tree, a changed system prompt, an
+unknown variant).
 """
 
 from __future__ import annotations
@@ -85,6 +95,12 @@ logger = logging.getLogger(__name__)
 
 #: Wan2.2's system prompt, with its source and license.
 SYSTEM_PROMPT_FILE = BENCH_DIR / "wan22-t2v-en-system-prompt.json"
+#: Rewrite v2 (#1567): the upstream text plus one appended rule. Not upstream.
+SYSTEM_PROMPT_V2_FILE = BENCH_DIR / "wan22-t2v-en-system-prompt-v2.json"
+#: The system prompt variants, by name. make_clip's default stays v1 until
+#: the #1567 A/B decides.
+SYSTEM_PROMPTS = {"v1": SYSTEM_PROMPT_FILE, "v2": SYSTEM_PROMPT_V2_FILE}
+DEFAULT_SYSTEM = "v1"
 ENDPOINT = "/v1/chat/completions"
 LOG_FILE = DEFAULT_ROOT / "rewrites.jsonl"
 #: Upstream's `max_new_tokens=512` (QwenPromptExpander.extend).
@@ -172,8 +188,29 @@ class Rewrite:
         return 2 if self.outcome == REFUSED else 1
 
 
+def variant_file(variant: str) -> pathlib.Path:
+    """The file of a system prompt variant. Raise Refused for an unknown one."""
+    try:
+        return SYSTEM_PROMPTS[variant]
+    except KeyError:
+        raise Refused(
+            f"unknown system prompt variant {variant!r}; "
+            f"known: {', '.join(SYSTEM_PROMPTS)}"
+        ) from None
+
+
+def load_variant(variant: str) -> SystemPrompt:
+    """The system prompt of a variant, checked as load_system_prompt checks."""
+    return load_system_prompt(variant_file(variant))
+
+
 def load_system_prompt(path: pathlib.Path = SYSTEM_PROMPT_FILE) -> SystemPrompt:
-    """The system prompt. Raise Refused if its text does not match its sha256."""
+    """The system prompt. Raise Refused if its text does not match its sha256.
+
+    A file with an `appended_rule` (v2, #1567) must also be its `base_file`'s
+    text, unchanged, plus that rule and a newline: a recomputed sha alone
+    would hide an edit to the upstream part.
+    """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as err:
@@ -187,6 +224,17 @@ def load_system_prompt(path: pathlib.Path = SYSTEM_PROMPT_FILE) -> SystemPrompt:
             f"{path}: the text has sha256 {digest}, not the recorded "
             f"{data.get('text_sha256')}; the upstream copy was changed"
         )
+    rule = data.get("appended_rule")
+    if rule is not None:
+        base = load_system_prompt(path.parent / str(data.get("base_file")))
+        if (
+            base.sha256 != data.get("base_sha256")
+            or text != base.text + str(rule) + "\n"
+        ):
+            raise Refused(
+                f"{path}: the text is not the base file's text plus its "
+                "appended rule; the base part was changed"
+            )
     return SystemPrompt(text, digest, str(data["commit"]), str(data["source"]))
 
 
@@ -301,7 +349,8 @@ def extend(
     seed: int | None = None,
     timeout: float = TIMEOUT_S,
     log: pathlib.Path = LOG_FILE,
-    system_file: pathlib.Path = SYSTEM_PROMPT_FILE,
+    system_variant: str = DEFAULT_SYSTEM,
+    system_file: pathlib.Path | None = None,
     thinking_switch: bool = True,
     failure_level: int = logging.ERROR,
     deps: Deps | None = None,
@@ -310,6 +359,8 @@ def extend(
 
     A failure is logged at `failure_level`. A caller that falls back on its
     own (make_clip) passes a quieter level and logs the fallback itself.
+    `system_variant` names the system prompt (#1567); `system_file`, for
+    tests, reads another file under that name.
     """
     deps = deps or Deps()
     log = log.expanduser()
@@ -325,6 +376,7 @@ def extend(
         "seed": seed,
         "max_tokens": MAX_TOKENS,
         "thinking_switch": thinking_switch,
+        "system_prompt_variant": system_variant,
         "system_prompt_sha256": None,
         "upstream_commit": None,
         "seconds": None,
@@ -368,7 +420,9 @@ def extend(
     if not is_utf8(original):
         return done(REFUSED, "the prompt is not valid UTF-8 text (a lone surrogate)")
     try:
-        system = load_system_prompt(system_file)
+        system = load_system_prompt(
+            system_file if system_file is not None else variant_file(system_variant)
+        )
     except Refused as err:
         return done(REFUSED, str(err))
     row["system_prompt_sha256"] = system.sha256
@@ -444,6 +498,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="leave chat_template_kwargs out, for a server that refuses it",
     )
+    p.add_argument(
+        "--system",
+        choices=list(SYSTEM_PROMPTS),
+        default=DEFAULT_SYSTEM,
+        help=f"the system prompt variant (default {DEFAULT_SYSTEM}; v2 is #1567's)",
+    )
     args = p.parse_args(argv)
     result = extend(
         args.prompt,
@@ -452,6 +512,7 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         timeout=args.timeout,
         log=args.log,
+        system_variant=args.system,
         thinking_switch=not args.no_thinking_switch,
     )
     if result.text is not None:
