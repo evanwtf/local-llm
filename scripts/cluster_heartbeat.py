@@ -822,20 +822,151 @@ def stopped_for(
     return other_holder(spec, n, now)
 
 
+#: The longest stop `--set` takes (#1579): a stop that runs longer needs
+#: the operator's word again, and the heartbeat then warns.
+STOP_MAX_H = 24
+#: The keys of `units_stopped`, and nothing else.
+STOP_KEYS = frozenset({"units", "reason", "until"})
+
+
+@dataclass(frozen=True)
+class OperatorStop:
+    """A stop the operator ordered (#1579): the `units_stopped` state key."""
+
+    units: frozenset[str]
+    reason: str
+    until: dt.datetime
+
+    def hhmm(self) -> str:
+        return self.until.astimezone(NEW_YORK).strftime("%H:%M")
+
+    def applies(self, spec: AlwaysLoaded, u: UnitState | None) -> bool:
+        """It names the unit, and the unit is `inactive`. A `failed` unit
+        always warns: the operator stopped it, it did not fail."""
+        return (
+            spec.unit in self.units
+            and u is not None
+            and u.load != "not-found"
+            and u.active == "inactive"
+        )
+
+    def ended(self, now: dt.datetime) -> bool:
+        return now >= self.until
+
+
+class StopRefused(ValueError):
+    """A `units_stopped` value that `--set` refuses (#1579)."""
+
+
+def _until(value: object) -> dt.datetime:
+    if not isinstance(value, str):
+        raise StopRefused("units_stopped.until must be an ISO 8601 string")
+    try:
+        until = dt.datetime.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"units_stopped.until does not parse: {value!r}") from None
+    if until.tzinfo is None:
+        raise ValueError(f"units_stopped.until has no UTC offset: {value!r}")
+    return until
+
+
+def check_units_stopped(value: object, now: dt.datetime) -> None:
+    """Refuse a `units_stopped` value that `--set` must not write (#1579).
+
+    It is an object with exactly `units` (a non-empty list of known unit
+    names), `reason` (non-empty text) and `until` (ISO 8601 with an offset,
+    in the future, at most STOP_MAX_H ahead). Raises ValueError with why.
+    """
+    if not isinstance(value, dict):
+        raise StopRefused("units_stopped must be an object or null")
+    if extra := set(value) - STOP_KEYS:
+        raise ValueError(f"units_stopped has an unknown key: {sorted(extra)}")
+    units = value.get("units")
+    if not isinstance(units, list) or not units:
+        raise ValueError("units_stopped.units must be a non-empty list")
+    known = sorted(s.unit for s in ALWAYS_LOADED)
+    for unit in units:
+        if unit not in known:
+            raise ValueError(f"unknown unit {unit!r}; known: {', '.join(known)}")
+    reason = value.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("units_stopped.reason must be non-empty text")
+    until = _until(value.get("until"))
+    if until <= now:
+        raise ValueError(f"units_stopped.until must be in the future: {until}")
+    if until - now > dt.timedelta(hours=STOP_MAX_H):
+        raise ValueError(
+            f"units_stopped.until must be at most {STOP_MAX_H} h ahead: {until}"
+        )
+
+
+def operator_stop(state: Mapping[str, object]) -> OperatorStop | None:
+    """The state's `units_stopped`, or None when it is unset or malformed.
+    `--set` checks the value; a hand edit that breaks it gives the
+    warnings, the safe answer."""
+    value = state.get("units_stopped")
+    if not isinstance(value, dict):
+        return None
+    units, reason = value.get("units"), value.get("reason")
+    if not isinstance(units, list) or not isinstance(reason, str) or not reason:
+        return None
+    try:
+        until = _until(value.get("until"))
+    except ValueError:
+        return None
+    return OperatorStop(frozenset(str(u) for u in units), reason, until)
+
+
+def _stop_text(stop: OperatorStop) -> str:
+    return _trim(scrub_holder(stop.reason, (platform.node(),)))
+
+
+def stop_over(stop: OperatorStop | None, head: Node, worker: Node) -> bool:
+    """True when every unit the stop names, of those the heartbeat reports
+    (`current`), was read `active`: the operator's stop is over. A named
+    video unit that is not the head's enabled one does not count (#1592).
+    """
+    if stop is None:
+        return False
+    nodes = _nodes(head, worker)
+    named = [s for s in current(head) if s.unit in stop.units]
+    if not named:
+        return False
+    for spec in named:
+        u = _unit_state(spec, nodes[spec.node])
+        if u is None or u.active != "active":
+            return False
+    return True
+
+
 def units_line(
     head: Node,
     worker: Node,
     now: dt.datetime,
     rewrites: RewriteShare | None = None,
+    stop: OperatorStop | None = None,
 ) -> str:
     """The **Units:** line: each always-loaded unit's state, and the
-    make_clip rewrites of the window when there are any."""
+    make_clip rewrites of the window when there are any. A unit the
+    operator stopped (`stop`, #1579) says so; this text takes precedence
+    over the other holder's claim (#1574)."""
     nodes = _nodes(head, worker)
     parts = []
     for spec in current(head):
         n = nodes[spec.node]
         u = _unit_state(spec, n)
         text = unit_text(u, now)
+        if stop is not None and stop.applies(spec, u):
+            if stop.ended(now):
+                parts.append(
+                    f"{spec.label} **{text}** (operator stop ended {stop.hhmm()})"
+                )
+            else:
+                parts.append(
+                    f"{spec.label} stopped by the operator: {_stop_text(stop)},"
+                    f" until {stop.hhmm()}"
+                )
+            continue
         if (held := stopped_for(spec, u, n, now)) is not None:
             text = "**stopped**" if held.too_long else "stopped"
             parts.append(f"{spec.label} {text} ({held.phrase()})")
@@ -855,8 +986,14 @@ def units_line(
     return line + "."
 
 
-def unit_alerts(head: Node, worker: Node, now: dt.datetime) -> list[str]:
+def unit_alerts(
+    head: Node, worker: Node, now: dt.datetime, stop: OperatorStop | None = None
+) -> list[str]:
     """One warning per always-loaded unit that is down (`unit_down`).
+
+    An `inactive` unit the operator stopped (`stop`, #1579) does not warn
+    until the stop's `until`; past it, a short warning asks to start the
+    unit or extend the stop. This comes before the claim rule below.
 
     A unit stopped while another holder has its node (`stopped_for`, #1574)
     does not warn for QUIET_MAX_H; past that it warns that the claim may
@@ -880,6 +1017,13 @@ def unit_alerts(head: Node, worker: Node, now: dt.datetime) -> list[str]:
             )
             continue
         if not unit_down(u, now):
+            continue
+        if stop is not None and stop.applies(spec, u):
+            if stop.ended(now):
+                out.append(
+                    f"**Operator stop ended:** the operator stop for {spec.label}"
+                    f" ended at {stop.hhmm()}; start it again or extend the stop."
+                )
             continue
         if (held := stopped_for(spec, u, n, now)) is not None:
             if held.too_long:
@@ -1284,7 +1428,8 @@ def render(
     extra = []
     if serving:
         extra.append(f"**Serving:** {serving}.")
-    extra.append(units_line(head, worker, now, rewrites))
+    stop = operator_stop(state)
+    extra.append(units_line(head, worker, now, rewrites, stop))
     eo = [
         f"{name} {n.earlyoom or 'unknown'}" if n.reachable else f"{name} unreachable"
         for name, n in (("head", head), ("worker", worker))
@@ -1326,7 +1471,7 @@ def render(
             log_age_min=log_age_min,
             stale_min=STALE_NOTES_MIN,
         )
-        + unit_alerts(head, worker, now)
+        + unit_alerts(head, worker, now, stop)
         + [a for a in [rewrite_alert(rewrites)] if a],
         extra=extra,
         on_gpu=occupant,
@@ -1395,6 +1540,20 @@ def gather(peer: str, rtt_target: str, state: dict) -> tuple[str, dict]:
     idle = pair_idle(outlet, head, worker)
     merged = state | hb.idle_power_updates(state, idle, now)
     merged["single_node"] = single_node(merged, service_claim.held())
+    book_keys = ["idle_power_since"]
+    stop = operator_stop(merged)
+    if stop is not None and stop_over(stop, head, worker):
+        # The operator's stop is over (#1579): drop the key, so a later stop
+        # of the same unit needs the operator's word again. Say so once.
+        merged["units_stopped"] = None
+        merged["notes"] = [
+            *(merged.get("notes") or []),
+            (
+                f"Operator stop over: {', '.join(sorted(stop.units))} active"
+                " again; the heartbeat cleared units_stopped."
+            ),
+        ]
+        book_keys.append("units_stopped")
     body = render(
         now,
         head,
@@ -1409,7 +1568,7 @@ def gather(peer: str, rtt_target: str, state: dict) -> tuple[str, dict]:
         ambient_f=ambient_f,
         rewrites=read_rewrite_share(CLIPS_LOG, now),
     )
-    return body, {k: merged.get(k) for k in ("idle_power_since",)}
+    return body, {k: merged.get(k) for k in book_keys}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1434,6 +1593,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         updates = json.loads(args.set)
         if not isinstance(updates, dict):
             ap.error("--set takes a JSON object")
+        if updates.get("units_stopped") is not None:
+            try:
+                check_units_stopped(
+                    updates["units_stopped"], dt.datetime.now().astimezone()
+                )
+            except ValueError as e:
+                ap.error(str(e))
         state = write_state(args.state, updates, dt.datetime.now().astimezone())
         print(json.dumps(state, indent=2))
         return 0
