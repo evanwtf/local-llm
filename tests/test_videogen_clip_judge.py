@@ -7,9 +7,12 @@ files under tmp_path.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import pathlib
+import shutil
+import subprocess
 import sys
 from fractions import Fraction
 from typing import Any
@@ -291,11 +294,24 @@ def test_an_http_error_and_a_non_completion_are_unknown(tmp_path) -> None:
     assert result.outcome == clip_judge.UNKNOWN
 
 
-def test_a_timeout_is_unknown_and_no_connection_is_error(tmp_path) -> None:
+def test_no_connection_a_timeout_and_a_5xx_are_error(tmp_path) -> None:
+    # The pre-registration counts only a parse failure as unknown; a server
+    # that cannot answer is an error, which stops the eval so it can resume.
     result = run_judge(tmp_path, Fake(error=TimeoutError("slow")))
-    assert result.outcome == clip_judge.UNKNOWN
+    assert result.outcome == clip_judge.ERROR
     result = run_judge(tmp_path, Fake(error=ConnectionRefusedError("down")))
     assert result.outcome == clip_judge.ERROR
+    for status in (500, 503):
+        result = run_judge(tmp_path, Fake([HttpReply(status, b"overloaded")]))
+        assert result.outcome == clip_judge.ERROR, status
+        assert f"HTTP {status}" in str(result.reason)
+
+
+def test_deep_nesting_is_unknown_not_a_crash(tmp_path) -> None:
+    deep = "[" * 100000 + "]" * 100000
+    result = run_judge(tmp_path, Fake([HttpReply(200, completion(deep))]))
+    assert result.outcome == clip_judge.UNKNOWN
+    assert "nests too deeply" in str(result.reason)
 
 
 # --- selection ---------------------------------------------------------------
@@ -485,8 +501,17 @@ def test_a_partial_set_is_never_a_pass() -> None:
 # --- the run over a set ------------------------------------------------------
 
 
-def make_set(tmp_path: pathlib.Path) -> clip_judge_eval.EvalSet:
-    """An A/B file, its prompts, and runs with frames for arms x and y."""
+def make_set(
+    tmp_path: pathlib.Path,
+    subdir: str = "set",
+    clip_prefix: str = "clip",
+    scores: dict[int, dict[tuple[str, int], list[bool]]] | None = None,
+) -> clip_judge_eval.EvalSet:
+    """An A/B file, its prompts, and runs with frames for arms x and y,
+    under tmp_path/subdir. A clip's bytes are clip_prefix + arm + seed, so two
+    sets with one prefix share their clips. `scores` writes the blind passes:
+    pass -> (arm, seed) -> items."""
+    tmp_path = tmp_path / subdir
     bench = tmp_path / "bench"
     (bench / "prompts").mkdir(parents=True)
     (bench / "prompts" / "t.json").write_text(
@@ -528,7 +553,7 @@ def make_set(tmp_path: pathlib.Path) -> clip_judge_eval.EvalSet:
             name = f"p-s{seed}"
             out = root / "out" / arm / name
             out.mkdir(parents=True)
-            clip = f"clip{arm}{seed}".encode()
+            clip = f"{clip_prefix}{arm}{seed}".encode()
             (out / "clip.mp4").write_bytes(clip)
             (out / "run.json").write_text(
                 json.dumps(
@@ -540,6 +565,14 @@ def make_set(tmp_path: pathlib.Path) -> clip_judge_eval.EvalSet:
             meta = json.loads(meta_path.read_text())
             meta["clip_sha256"] = sha(clip)
             meta_path.write_text(json.dumps(meta))
+            for p, by_run in (scores or {}).items():
+                score = root / f"scores-{p}" / arm / f"{name}.json"
+                score.parent.mkdir(parents=True, exist_ok=True)
+                items = [
+                    {"n": n, "true": v, "why": ""}
+                    for n, v in enumerate(by_run[(arm, seed)], 1)
+                ]
+                score.write_text(json.dumps({"clip_sha256": sha(clip), "items": items}))
     return clip_judge_eval.EvalSet(ab, root, tmp_path / "out")
 
 
@@ -630,12 +663,6 @@ def test_run_set_refuses_a_file_from_another_prompt(tmp_path) -> None:
         )
 
 
-def test_the_test_set_refuses_an_unfrozen_prompt(tmp_path, monkeypatch) -> None:
-    draft = draft_prompt(tmp_path)
-    monkeypatch.setattr(clip_judge, "FROZEN_SHA256", "0" * 64)
-    assert clip_judge_eval.main(["--set", "test", "--prompt-file", str(draft)]) == 2
-
-
 def test_the_prereg_file_holds_the_bar() -> None:
     data = json.loads(clip_judge_eval.PREREG.read_text())
     assert data["primary"]["bar"] == "G >= +0.040"
@@ -680,3 +707,380 @@ def test_the_frozen_prompt_matches_its_pinned_sha256() -> None:
     assert prompt.request["temperature"] == 0
     assert prompt.request["thinking"] is False
     assert prompt.request["response_format"] == "json_schema"
+
+
+# --- seed-neutral selection (#1578 review, H1) -------------------------------
+
+
+def test_final_ties_are_the_seeds_tied_on_both_shares() -> None:
+    shares = {1: (F(1, 2), F(1, 1)), 2: (F(1, 1), F(1, 2)), 3: (F(1, 1), F(1, 2))}
+    assert clip_judge_eval.final_ties(shares) == [2, 3]
+    shares[3] = (F(1, 1), F(2, 3))
+    assert clip_judge_eval.final_ties(shares) == [3]
+
+
+def tied_rows() -> list[dict[str, Any]]:
+    """fixture_rows with x s2 = [T, T, T]: x's s2 and s3 now tie on both shares."""
+    rows = fixture_rows()
+    for r in rows:
+        if (r["arm"], r["seed"]) == ("x", 2):
+            r["items"] = [T, T, T]
+    return rows
+
+
+def test_the_seed_neutral_gain_is_the_mean_over_the_final_ties() -> None:
+    passes = fixture_passes(BLIND)
+    blind = {
+        p: {k: v.fraction([2, 3]) for k, v in sc.items()} for p, sc in passes.items()
+    }
+    ties = {("x", "p"): [2, 3], ("y", "p"): [2]}
+    # Pass 1, x: mean(1/2, 1) - 1/2 = 1/4; y: s2 0 - 1/2 = -1/2.
+    one = clip_judge_eval.expected_pass_gain(ties, blind[1], [1, 2, 3])
+    assert one.diffs == {("x", "p"): F(1, 4), ("y", "p"): F(-1, 2)}
+    # Pass 2, x: mean(0, 1) - 1/3 = 1/6; y: 1/2 - 1/3 = 1/6.
+    two = clip_judge_eval.expected_pass_gain(ties, blind[2], [1, 2, 3])
+    assert two.diffs == {("x", "p"): F(1, 6), ("y", "p"): F(1, 6)}
+
+
+def test_the_report_gives_the_seed_neutral_rows() -> None:
+    report = clip_judge_eval.build_report(
+        tied_rows(), fixture_setup(), fixture_passes(BLIND)
+    )
+    # The rule picks x s2 (lowest of the tie): pass 1 0, pass 2 -1/3.
+    # Seed-neutral: pass 1 (1/4 - 1/2) / 2 = -1/8; pass 2 (1/6 + 1/6) / 2 = 1/6.
+    assert (
+        "| seed-neutral: uniform over the final ties (expected) | -0.125 | +0.167 "
+        "| +0.021 |" in report.text
+    )
+    # Always s1: pass 1 (-1/2 + 1/2) / 2 = 0; pass 2 (-1/3 - 1/3) / 2 = -1/3.
+    assert "| always s1 | +0.000 | -0.333 | -0.167 |" in report.text
+    assert "Ties: 2 of 2 prompt-arms tie on judge action share" in report.text
+    assert "1 fall to the lowest-seed rule (0 of them to s1)" in report.text
+
+
+def test_the_random_null_is_exact_on_a_hand_computed_case() -> None:
+    passes = fixture_passes(BLIND)
+    blind = {
+        p: {k: v.fraction([2, 3]) for k, v in sc.items()} for p, sc in passes.items()
+    }
+    # Per seed, the mean over passes of (pick - seed mean):
+    # x: s1 -5/12, s2 -1/6, s3 7/12; y: s1 1/12, s2 -1/6, s3 1/12.
+    # G = (x + y) / 2 >= 5/24 needs x + y >= 5/12: only x = s3 does it,
+    # with any y. 3 of 9 equally likely outcomes.
+    arms = [("x", "p"), ("y", "p")]
+    p = clip_judge_eval.random_null_p(arms, blind, [1, 2, 3], F(5, 24))
+    assert p == F(1, 3)
+    assert clip_judge_eval.random_null_p(arms, blind, [1, 2, 3], F(-10, 1)) == 1
+
+
+def test_the_report_states_the_judges_leniency() -> None:
+    report = clip_judge_eval.build_report(
+        fixture_rows(), fixture_setup(), fixture_passes(BLIND)
+    )
+    # Judge, on the 5 known clips: 2 + 2 + 3 + 1 + 0 = 8 of 15 true.
+    # Pass 1 on the same clips: 1 + 2 + 3 + 1 + 2 = 9; pass 2: 0+1+2+1+1 = 5.
+    assert (
+        "the judge marked 8/15 items true (0.533); the blind passes, on the "
+        "same items: pass 1 9/15 (0.600), pass 2 5/15 (0.333)." in report.text
+    )
+
+
+# --- agreement (#1578 review, L4) --------------------------------------------
+
+
+def test_agreement_and_kappa_on_a_hand_computed_case() -> None:
+    report = clip_judge_eval.build_report(
+        fixture_rows(), fixture_setup(), fixture_passes(BLIND)
+    )
+    # Pass 1, the 5 known clips. All items: x1 2, x2 1, x3 3, y2 3, y3 1 =
+    # 10 of 15 agree; judge 8 true, blind 9 true: pe = (72 + 42) / 225, so
+    # kappa = (150 - 114) / (225 - 114) = 36/111 = 0.324. Action items 2-3:
+    # x1 1, x2 1, x3 2, y2 2, y3 1 = 7 of 10; judge 5 true, blind 4: pe 0.5,
+    # kappa 0.4. An item filter off by one (items 1-2) gives 6 of 10.
+    assert "| 1 | 15 | 10/15 (0.667) | 0.324 | 7/10 (0.700) | 0.400 |" in report.text
+
+
+# --- sensitivity -------------------------------------------------------------
+
+
+def test_sensitivity_without_shared_topics_and_leave_one_out() -> None:
+    gains = {
+        1: clip_judge_eval.PassGain(
+            {("a", "p"): F(1, 2), ("a", "q"): F(0, 1), ("a", "r"): F(-1, 4)},
+            F(0, 1),
+            F(0, 1),
+        ),
+        2: clip_judge_eval.PassGain(
+            {("a", "p"): F(1, 4), ("a", "q"): F(1, 4), ("a", "r"): F(-1, 4)},
+            F(0, 1),
+            F(0, 1),
+        ),
+    }
+    lines = clip_judge_eval.sensitivity_lines(
+        [("a", "p"), ("a", "q"), ("a", "r")], gains, ["r"], {}
+    )
+    text = "\n".join(lines)
+    # Without r: pass 1 (1/2 + 0) / 2 = 1/4, pass 2 1/4; mean 1/4.
+    assert "(r; 2 prompt-arms): G +0.250 / +0.250, mean +0.250." in text
+    # Per arm (mean of passes): p 3/8, q 1/8, r -1/4. Leave p out: -1/16;
+    # leave q out: 1/16; leave r out: 1/4.
+    assert "Leave one prompt out: G from -0.062 to +0.250." in text
+    assert "The top 3 prompt-arms give 0.250 of the 0.250 total" in text
+
+
+# --- the run over a set: shared clips (#1578 review, M4) ----------------------
+
+
+def test_a_set_that_holds_a_clip_of_its_disjoint_set_is_refused(tmp_path) -> None:
+    dev = make_set(tmp_path, "dev")
+    same = make_set(tmp_path, "test")  # the same clip bytes as dev
+    test_set = dataclasses.replace(same, disjoint_from=(dev,))
+    prompt = clip_judge.load_prompt(draft_prompt(tmp_path))
+    fake = Fake(good())
+    with pytest.raises(Refused, match=r"x p-s1 is x p-s1 of ab.json"):
+        clip_judge_eval.run_set(
+            "test",
+            test_set,
+            test_set.out,
+            prompt,
+            server=SERVER,
+            model=MODEL,
+            deps=fake.deps(),
+        )
+    assert fake.posts == []
+    other = make_set(tmp_path, "test2", clip_prefix="fresh")
+    clean = dataclasses.replace(other, disjoint_from=(dev,))
+    clip_judge_eval.run_set(
+        "test", clean, clean.out, prompt, server=SERVER, model=MODEL, deps=fake.deps()
+    )
+    assert len(fake.posts) == 4
+
+
+def test_each_row_records_the_repo_commit(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(clip_judge_eval, "repo_commit", lambda: "abc123-dirty")
+    eval_set = make_set(tmp_path)
+    prompt = clip_judge.load_prompt(draft_prompt(tmp_path))
+    path = clip_judge_eval.run_set(
+        "dev",
+        eval_set,
+        eval_set.out,
+        prompt,
+        server=SERVER,
+        model=MODEL,
+        deps=Fake(good()).deps(),
+    )
+    rows = clip_judge_eval.read_rows(path)
+    assert {r["repo_commit"] for r in rows} == {"abc123-dirty"}
+
+
+def test_run_set_stops_on_a_timeout_and_a_5xx(tmp_path) -> None:
+    for n, fake in enumerate(
+        (Fake(error=TimeoutError("slow")), Fake([HttpReply(502, b"bad gateway")]))
+    ):
+        eval_set = make_set(tmp_path, f"s{n}")
+        prompt = clip_judge.load_prompt(draft_prompt(tmp_path))
+        with pytest.raises(Refused, match="rerun to resume"):
+            clip_judge_eval.run_set(
+                "dev",
+                eval_set,
+                eval_set.out,
+                prompt,
+                server=SERVER,
+                model=MODEL,
+                deps=fake.deps(),
+            )
+        path = eval_set.out / "eval.jsonl"
+        assert not path.exists() or path.read_text() == ""
+
+
+# --- repo_commit (#1578 review, L1) -------------------------------------------
+
+
+def git(repo: pathlib.Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_an_untracked_running_script_makes_the_commit_dirty(tmp_path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    (repo / "README").write_text("x")
+    git(repo, "add", "README")
+    git(repo, "commit", "-q", "-m", "init")
+    script = repo / "judge.py"
+    other = repo / "notes.txt"
+    other.write_text("an untracked file that is not a running script")
+    assert not clip_judge_eval.repo_commit(repo, [script]).endswith("-dirty")
+    script.write_text("print()")  # untracked, as dev draft 1's code was
+    assert clip_judge_eval.repo_commit(repo, [script]).endswith("-dirty")
+    git(repo, "add", "judge.py")
+    git(repo, "commit", "-q", "-m", "add")
+    assert not clip_judge_eval.repo_commit(repo, [script]).endswith("-dirty")
+    script.write_text("print(1)")  # tracked and changed
+    assert clip_judge_eval.repo_commit(repo, [script]).endswith("-dirty")
+
+
+# --- report_file reads each pass from its own directory (L4) ------------------
+
+
+def test_report_file_reads_pass_1_from_scores_1(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(clip_judge_eval, "SETS", {})
+    # Action items 2-3. Pass 1: x s2 is best (1 vs 0); pass 2: x s1 is best.
+    scores = {
+        1: {
+            ("x", 1): [T, X, X],
+            ("x", 2): [T, T, T],
+            ("y", 1): [T, X, X],
+            ("y", 2): [T, X, X],
+        },
+        2: {
+            ("x", 1): [T, T, T],
+            ("x", 2): [T, X, X],
+            ("y", 1): [T, X, X],
+            ("y", 2): [T, X, X],
+        },
+    }
+    eval_set = make_set(tmp_path, scores=scores)
+    prompt = clip_judge.load_prompt(draft_prompt(tmp_path))
+    # The judge says x s2 is best and sees nothing in y.
+    replies = [
+        HttpReply(200, completion(json.dumps(reply_items(v))))
+        for v in ([T, X, X], [T, T, T], [T, X, X], [T, X, X])
+    ]
+    path = clip_judge_eval.run_set(
+        "dev",
+        eval_set,
+        eval_set.out,
+        prompt,
+        server=SERVER,
+        model=MODEL,
+        deps=Fake(replies).deps(),
+    )
+    report = clip_judge_eval.report_file(path, eval_set, tmp_path / "r" / "eval.md")
+    # Pick x s2: pass 1 1 - 1/2 = +1/2; pass 2 0 - 1/2 = -1/2. y: 0 both.
+    assert report.gains[1].diffs[("x", "p")] == F(1, 2)
+    assert report.gains[2].diffs[("x", "p")] == F(-1, 2)
+
+
+def test_report_file_refuses_an_existing_report(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(clip_judge_eval, "SETS", {})
+    out_md = tmp_path / "r" / "eval.md"
+    out_md.parent.mkdir()
+    out_md.write_text("a record")
+    eval_set = make_set(tmp_path)
+    with pytest.raises(Refused, match="exists"):
+        clip_judge_eval.report_file(tmp_path / "none.jsonl", eval_set, out_md)
+    assert out_md.read_text() == "a record"
+
+
+# --- the test-set guard (#1578 review, M2, M3, L2, L8) ------------------------
+
+
+class RunSetCalled(Exception):
+    """run_set was reached: the guard let the run through."""
+
+
+@pytest.fixture
+def guarded(tmp_path, monkeypatch, caplog) -> pathlib.Path:
+    """A test set under tmp_path, and a run_set that raises if reached."""
+    out = tmp_path / "test-out"
+    test_set = clip_judge_eval.EvalSet(
+        clip_judge_eval.SETS["test"].ab_file, tmp_path / "root", out
+    )
+    monkeypatch.setattr(clip_judge_eval, "SETS", {"test": test_set})
+
+    def boom(*args: Any, **kw: Any) -> pathlib.Path:
+        raise RunSetCalled
+
+    monkeypatch.setattr(clip_judge_eval, "run_set", boom)
+    caplog.set_level("ERROR")
+    return out
+
+
+def refused(caplog: pytest.LogCaptureFixture, argv: list[str], match: str) -> None:
+    caplog.clear()
+    assert clip_judge_eval.main(argv) == 2
+    assert match in caplog.text, caplog.text
+
+
+def test_the_guard_lets_the_pre_registered_run_through(guarded) -> None:
+    # The positive control: without it, every refusal below could be vacuous.
+    with pytest.raises(RunSetCalled):
+        clip_judge_eval.main(["--set", "test"])
+
+
+def test_the_guard_refuses_a_draft_prompt(guarded, tmp_path, caplog) -> None:
+    draft = draft_prompt(tmp_path)
+    refused(
+        caplog,
+        ["--set", "test", "--prompt-file", str(draft)],
+        "runs only with the frozen prompt",
+    )
+
+
+def test_the_guard_refuses_the_frozen_prompt_at_another_path(
+    guarded, tmp_path, caplog
+) -> None:
+    copy = tmp_path / "copy.json"
+    shutil.copyfile(clip_judge.PROMPT_FILE, copy)
+    assert clip_judge.load_prompt(copy).sha256 == clip_judge.FROZEN_SHA256
+    refused(
+        caplog,
+        ["--set", "test", "--prompt-file", str(copy)],
+        "runs only with the frozen prompt",
+    )
+
+
+def test_the_guard_refuses_another_out(guarded, tmp_path, caplog) -> None:
+    refused(
+        caplog,
+        ["--set", "test", "--out", str(tmp_path / "elsewhere")],
+        "writes only to",
+    )
+
+
+def test_the_guard_refuses_clips(guarded, caplog) -> None:
+    refused(
+        caplog,
+        ["--set", "test", "--clips", "goat-scooter"],
+        "--clips is for the dev set only",
+    )
+
+
+def test_the_guard_refuses_another_server_or_model(guarded, caplog) -> None:
+    refused(
+        caplog,
+        ["--set", "test", "--server", "http://127.0.0.1:9000"],
+        "runs only on http://10.0.0.2:8030/v1",
+    )
+    refused(caplog, ["--set", "test", "--model", "other-vlm"], "runs only with")
+    # The pre-registered URL with or without /v1 and a slash is the same one.
+    for server in ("http://10.0.0.2:8030/", "http://10.0.0.2:8030/v1"):
+        with pytest.raises(RunSetCalled):
+            clip_judge_eval.main(["--set", "test", "--server", server])
+
+
+def test_the_guard_refuses_a_second_test_run(guarded, caplog) -> None:
+    guarded.mkdir()
+    (guarded / "eval.md").write_text("the first run's report")
+    refused(caplog, ["--set", "test"], "the test set has run")
+
+
+def test_reuse_needs_a_new_out(tmp_path, caplog) -> None:
+    caplog.set_level("ERROR")
+    jsonl = tmp_path / "eval.jsonl"
+    jsonl.write_text("")
+    refused(caplog, ["--set", "test", "--reuse", str(jsonl)], "--reuse needs --out")
+    out = tmp_path / "old"
+    out.mkdir()
+    (out / "eval.md").write_text("a record")
+    refused(
+        caplog,
+        ["--set", "test", "--reuse", str(jsonl), "--out", str(out)],
+        "exists; give a new --out",
+    )
+    assert (out / "eval.md").read_text() == "a record"

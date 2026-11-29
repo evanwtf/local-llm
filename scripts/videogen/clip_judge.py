@@ -35,9 +35,10 @@ repeated key, a number where a boolean belongs, a cut-off reply) is
 extend_prompt.py does.
 
 **Outcomes.** `ok` (every item has a verdict); `unknown` (the server
-answered, or timed out, but gave no usable verdict); `error` (no connection:
-the judge was never asked, so a caller may retry). `judge` never raises for
-a bad reply.
+answered, but the reply gives no usable verdict: a parse failure, a cut-off
+reply, a 4xx); `error` (no connection, a timeout or a 5xx: the server could
+not answer, so a caller may retry; #1578's pre-registration counts only a
+parse failure as unknown). `judge` never raises for a bad reply.
 
 Exit codes: 0 ok, 1 unknown or error, 2 refused before any request.
 """
@@ -361,6 +362,10 @@ def parse_verdicts(
         raise
     except ValueError as err:
         raise ValueError(f"not one JSON value: {err}") from err
+    except RecursionError as err:
+        # json.loads recurses once per nesting level: `[[[[...` is a bad
+        # reply, not a crash.
+        raise ValueError("the JSON nests too deeply") from err
     keys = {"notes", "items"} if notes else {"items"}
     if not isinstance(data, dict) or set(data) != keys:
         raise ValueError(
@@ -448,12 +453,14 @@ def judge(
     except (OSError, ValueError, http.client.HTTPException) as err:
         state["seconds"] = round(deps.clock() - t0, 3)
         if is_timeout(err):
-            return done(UNKNOWN, f"no reply after {timeout:g} s")
+            return done(ERROR, f"no reply after {timeout:g} s")
         return done(ERROR, f"the request failed: {type(err).__name__}: {err}")
     state["seconds"] = round(deps.clock() - t0, 3)
     if reply.status != 200:
         text = reply.body[:2000].decode("utf-8", "replace")
-        return done(UNKNOWN, f"HTTP {reply.status}: {text}")
+        # A 5xx is the server's failure, not the judge's verdict.
+        outcome = ERROR if reply.status >= 500 else UNKNOWN
+        return done(outcome, f"HTTP {reply.status}: {text}")
     try:
         content, finish, prompt_tokens, completion_tokens = parse_reply(reply.body)
     except (ValueError, TypeError, AttributeError) as err:
