@@ -397,8 +397,7 @@ def build_request(
 
 def default_server(arms_file: pathlib.Path = FAST_ARMS_FILE) -> str:
     """The FastWan server on this machine, at the port its block names."""
-    arms = generate.load_json(arms_file)
-    port = arms["servers"][arms["arms"][ARM]["server"]]["port"]
+    port, _model = clip_log.fastwan_server(arms_file)
     return f"http://127.0.0.1:{port}"
 
 

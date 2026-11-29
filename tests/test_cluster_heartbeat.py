@@ -1165,13 +1165,18 @@ def test_gather_wires_both_claims_into_the_units_line(monkeypatch, tmp_path):
 # GETs /v1/models of its active unit's server and checks the unit's model is
 # listed. The ready line shapes below were read 2026-11-29: both servers
 # loaded, a closed port, a 404, a listener that never replies, no curl.
+# The fourth field is /health's code (vLLM-Omni: 200 {"status":"healthy"};
+# vLLM: 200, empty body; vLLM-Omni with a dead engine or stage: 503).
 
-READY_OK = "200 0.000872 1"
-READY_REFUSED = "000 0.000148 0"
-READY_HUNG = "000 3.002866 0"
-READY_404 = "404 0.001055 0"
-READY_OTHER_MODEL = "200 0.000971 0"
-READY_NO_CURL = " 0"
+READY_OK = "200 0.000872 1 200"
+READY_FAST = "200 0.000312 1 200"
+READY_REFUSED = "000 0.000148 0 000"
+READY_HUNG = "000 3.002866 0 000"
+READY_404 = "404 0.001055 0 200"
+READY_OTHER_MODEL = "200 0.000971 0 200"
+READY_UNHEALTHY = "200 0.000912 1 503"
+READY_HEALTH_HUNG = "200 0.000912 1 000"
+READY_NO_CURL = " 0 "
 
 
 def ready_unit(
@@ -1190,17 +1195,25 @@ def ready_pair(ready: str | None, active_min: float = 120) -> tuple[hb.Node, hb.
 
 
 def test_parse_ready_reads_the_real_line_shapes():
-    assert hb.parse_ready(READY_OK) == hb.Ready(200, 0.000872, True)
-    assert hb.parse_ready(READY_REFUSED) == hb.Ready(0, 0.000148, False)
-    assert hb.parse_ready(READY_HUNG) == hb.Ready(0, 3.002866, False)
-    assert hb.parse_ready(READY_404) == hb.Ready(404, 0.001055, False)
-    assert hb.parse_ready(READY_OTHER_MODEL) == hb.Ready(200, 0.000971, False)
+    assert hb.parse_ready(READY_OK) == hb.Ready(200, 0.000872, True, 200)
+    assert hb.parse_ready(READY_REFUSED) == hb.Ready(0, 0.000148, False, 0)
+    assert hb.parse_ready(READY_HUNG) == hb.Ready(0, 3.002866, False, 0)
+    assert hb.parse_ready(READY_404) == hb.Ready(404, 0.001055, False, 200)
+    assert hb.parse_ready(READY_OTHER_MODEL) == hb.Ready(200, 0.000971, False, 200)
+    assert hb.parse_ready(READY_UNHEALTHY) == hb.Ready(200, 0.000912, True, 503)
+    ok, sick = hb.parse_ready(READY_OK), hb.parse_ready(READY_UNHEALTHY)
+    assert ok is not None and ok.answers
+    assert sick is not None and not sick.answers
 
 
 @pytest.mark.parametrize(
     "garbled",
     [
         READY_NO_CURL,
+        "200 0.1 1",
+        "200 0.1 1 20",
+        "200 0.1 1 ok",
+        "200 0.1 1 200 extra",
         "",
         "200",
         "200 0.1",
@@ -1220,7 +1233,7 @@ def test_parse_ready_garbled_is_unknown(garbled):
 def test_parse_probe_reads_the_ready_line_and_the_active_time():
     n = hb.parse_probe(PROBE_IDLE + ready_unit(REWRITE, READY_OK, active_min=30))
     u = n.units[REWRITE]
-    assert u.ready == hb.Ready(200, 0.000872, True)
+    assert u.ready == hb.Ready(200, 0.000872, True, 200)
     assert u.active_since == NOW_S - 1800
     n = hb.parse_probe(PROBE_IDLE + ready_unit(REWRITE, READY_NO_CURL))
     assert n.units[REWRITE].ready is None and n.units[REWRITE].active == "active"
@@ -1233,6 +1246,8 @@ def test_the_probe_reads_each_active_unit_with_a_timeout():
     worker = hb.probe(hb.units_on("worker"))
     port, model = hb.clip_log.fastwan_server()
     assert f"curl -s -m {hb.READY_CURL_S}" in head
+    assert f"http://127.0.0.1:{port}/health" in head
+    assert head.count(f"timeout -k 2 {hb.READY_TIMEOUT_S} curl") == 2
     assert f"timeout -k 2 {hb.READY_TIMEOUT_S} curl" in head
     assert f"http://127.0.0.1:{port}/v1/models" in head
     assert f"grep -cF '\"{model}\"'" in head
@@ -1260,14 +1275,18 @@ def test_the_probe_runs_in_bash_and_prints_one_ready_line(tmp_path):
 
     tool("systemctl", "exit 0")
     body = '{"object":"list","data":[{"id":"qwen3.6-35b-a3b-nvfp4"}]}'
-    tool("curl", f"printf '%s\\n200 0.000971' '{body}'")
+    tool(
+        "curl",
+        'case "$*" in *health*) printf 200 ;;'
+        f" *) printf '%s\\n200 0.000971' '{body}' ;; esac",
+    )
     spec = hb.ALWAYS_LOADED[1]
     env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}"}
     cmd = hb.ready_command(spec).removeprefix("; ")
     out = subprocess.run(
         ["bash", "-c", cmd], capture_output=True, text=True, env=env, check=False
     )
-    assert out.stdout == f"ready:{REWRITE}=200 0.000971 1\n"
+    assert out.stdout == f"ready:{REWRITE}=200 0.000971 1 200\n"
     (bindir / "curl").unlink()
     tool("curl", "exit 127")
     out = subprocess.run(
@@ -1293,7 +1312,16 @@ def test_a_server_that_answers_shows_its_time():
 
 
 def test_a_slow_answer_reads_in_seconds():
-    head, worker = ready_pair("200 1.25 1")
+    head, worker = ready_pair("200 1.25 1 200")
+    assert "(#1566) active, answers in 1.2 s." in hb.units_line(head, worker, NOW)
+    head, worker = ready_pair(READY_FAST)
+    assert "(#1566) active, answers in <1 ms." in hb.units_line(head, worker, NOW)
+    head, worker = ready_pair("200 0.0006 1 200")
+    assert "(#1566) active, answers in 1 ms." in hb.units_line(head, worker, NOW)
+
+
+def test_the_slow_answer_reads_in_seconds_too():
+    head, worker = ready_pair("200 1.25 1 200")
     assert "(#1566) active, answers in 1.2 s." in hb.units_line(head, worker, NOW)
 
 
@@ -1304,15 +1332,17 @@ def test_a_slow_answer_reads_in_seconds():
         (READY_REFUSED, "no connection"),
         (READY_404, "HTTP 404"),
         (READY_OTHER_MODEL, "it lists another model"),
+        (READY_UNHEALTHY, "health check failed (HTTP 503)"),
+        (READY_HEALTH_HUNG, "health check failed (no reply)"),
     ],
 )
-def test_not_answering_past_15_minutes_warns(ready, why):
-    head, worker = ready_pair(ready, active_min=16)
+def test_not_answering_past_20_minutes_warns(ready, why):
+    head, worker = ready_pair(ready, active_min=21)
     line = hb.units_line(head, worker, NOW)
     assert "worker rewrite LLM (#1566) **active, not answering**." in line
     [alert] = hb.unit_alerts(head, worker, NOW)
     assert alert.startswith(
-        "**Unit not answering:** worker rewrite LLM (#1566) is active 16 min,"
+        "**Unit not answering:** worker rewrite LLM (#1566) is active 21 min,"
         f" but its server on :8030 does not answer ({why}):"
     )
     assert "raw prompt" in alert
@@ -1320,9 +1350,9 @@ def test_not_answering_past_15_minutes_warns(ready, why):
     assert "- ⚠ **Unit not answering:** worker rewrite LLM (#1566)" in body
 
 
-def test_not_answering_inside_15_minutes_is_loading_not_a_warning():
-    """vLLM loads after the unit is active: 184 s warm for the rewrite LLM."""
-    for minutes in (0, 3, 15):
+def test_not_answering_inside_20_minutes_is_loading_not_a_warning():
+    """vLLM loads after the unit is active: the rewrite LLM took 537 s."""
+    for minutes in (0, 3, 20):
         head, worker = ready_pair(READY_REFUSED, active_min=minutes)
         line = hb.units_line(head, worker, NOW)
         assert f"(#1566) active, not answering yet ({minutes} min)." in line
@@ -1345,23 +1375,56 @@ def test_a_missing_or_garbled_read_is_unknown_never_a_warning(ready):
     assert hb.unit_alerts(head, worker, NOW) == []
 
 
-def test_no_active_time_never_warns():
-    """Without ActiveEnterTimestamp the grace cannot be judged: no ⚠."""
-    worker = with_unit(node(5), unit_probe(REWRITE, "active") + f"ready:{REWRITE}=")
-    worker.units[REWRITE].ready = hb.Ready(0, 3.0, False)
+def test_no_active_time_is_unknown_and_never_warns():
+    """Without ActiveEnterTimestamp the grace cannot be judged: unknown."""
+    worker = with_unit(
+        node(5), unit_probe(REWRITE, "active") + f"ready:{REWRITE}={READY_HUNG}\n"
+    )
+    assert worker.units[REWRITE].ready is not None
     head = with_unit(node(51), ready_unit(FASTWAN, READY_OK))
-    assert "(#1566) active, not answering." in hb.units_line(head, worker, NOW)
+    assert "(#1566) active, readiness unknown." in hb.units_line(head, worker, NOW)
     assert hb.unit_alerts(head, worker, NOW) == []
 
 
-def test_a_ready_line_for_a_down_unit_changes_nothing():
+#: Long past the grace, so only the unit's state keeps these quiet.
+LONG_AGO = f"@{NOW_S - 7200}"
+
+
+@pytest.mark.parametrize(
+    ("active", "sub", "starts"),
+    [
+        ("failed", "failed", "**Unit down:** worker rewrite LLM (#1566) has failed"),
+        (
+            "activating",
+            "auto-restart",
+            "**Unit down:** worker rewrite LLM (#1566) is in",
+        ),
+        ("activating", "start-pre", None),
+    ],
+)
+def test_a_ready_line_for_a_unit_not_active_changes_nothing(active, sub, starts):
+    """Only an `active` unit has a readiness: a stale ready line on a failed,
+    restarting or starting unit adds no text and no ⚠ Unit not answering."""
     worker = with_unit(
         node(5),
-        unit_probe(REWRITE, "failed", "failed") + f"ready:{REWRITE}={READY_REFUSED}\n",
+        unit_probe(
+            REWRITE,
+            active,
+            sub,
+            ActiveEnterTimestamp=LONG_AGO,
+            InactiveExitTimestamp=f"@{NOW_S - 60}",
+        )
+        + f"ready:{REWRITE}={READY_REFUSED}\n",
     )
     head = with_unit(node(51), ready_unit(FASTWAN, READY_OK))
-    [alert] = hb.unit_alerts(head, worker, NOW)
-    assert alert.startswith("**Unit down:**")
+    alerts = hb.unit_alerts(head, worker, NOW)
+    assert not any("not answering" in a for a in alerts)
+    if starts is None:
+        assert alerts == []
+    else:
+        [alert] = alerts
+        assert alert.startswith(starts)
+    assert "answer" not in hb.units_line(head, worker, NOW).split("·")[1]
 
 
 def test_the_ports_come_from_one_place():
@@ -1369,12 +1432,126 @@ def test_the_ports_come_from_one_place():
     server: clip_log for the rewrite LLM, the arm block for FastWan."""
     from videogen import make_clip
 
-    fastwan, rewrite = hb.ALWAYS_LOADED
-    assert make_clip.default_server() == f"http://127.0.0.1:{fastwan.port}"
-    assert make_clip.server_block()["served_model_name"] == fastwan.model
-    assert make_clip.REWRITE_SERVER.endswith(f":{rewrite.port}")
-    assert make_clip.REWRITE_MODEL == rewrite.model
-    assert make_clip.ARM == hb.clip_log.FASTWAN_ARM
+    fastwan, rewrite = (hb.target(s) for s in hb.ALWAYS_LOADED)
+    assert fastwan is not None and rewrite is not None
+    assert make_clip.default_server() == f"http://127.0.0.1:{fastwan[0]}"
+    assert make_clip.server_block()["served_model_name"] == fastwan[1]
+    assert make_clip.REWRITE_SERVER.endswith(f":{rewrite[0]}")
+    assert make_clip.REWRITE_MODEL == rewrite[1]
+
+
+# M1: a broken arms file must not stop the heartbeat. FastWan's readiness
+# reads unknown; every other line still renders.
+
+
+def _arms(tmp_path, text: str | None) -> pathlib.Path:
+    p = tmp_path / "fast-arms-v1.json"
+    if text is not None:
+        p.write_text(text)
+    return p
+
+
+BROKEN_ARMS = {
+    "missing": None,
+    "garbled": '{"servers": {',
+    "renamed arm": '{"arms": {"fastwan-t2v-renamed": {"server": "fastwan"}},'
+    ' "servers": {"fastwan": {"port": 8040, "served_model_name": "m"}}}',
+    "not an object": "[1, 2]",
+}
+
+
+@pytest.mark.parametrize("text", BROKEN_ARMS.values(), ids=BROKEN_ARMS.keys())
+def test_a_broken_arms_file_reads_unknown(monkeypatch, tmp_path, text):
+    monkeypatch.setattr(hb.clip_log, "FAST_ARMS_FILE", _arms(tmp_path, text))
+    fastwan = hb.ALWAYS_LOADED[0]
+    assert hb.target(fastwan) is None
+    assert hb.ready_command(fastwan) == ""
+    head_probe = hb.probe(hb.units_on("head"))
+    assert "ready:" not in head_probe and "systemctl --user show" in head_probe
+    # The worker's read does not use the arms file.
+    assert "ready:" in hb.probe(hb.units_on("worker"))
+    head = with_unit(
+        node(51), unit_probe(FASTWAN, "active", ActiveEnterTimestamp=LONG_AGO)
+    )
+    worker = with_unit(node(5), ready_unit(REWRITE, READY_OK))
+    body = hb.render(NOW, head, worker, 0.43, {}, "x", {"issue": 1}, None)
+    assert "head FastWan (#1559) active, readiness unknown" in body
+    assert "worker rewrite LLM (#1566) active, answers in 1 ms" in body
+    assert "**Safety:** earlyoom: head active, worker active." in body
+    assert "Unit not answering" not in body
+
+
+def test_set_works_with_no_arms_file(monkeypatch, tmp_path):
+    import json
+
+    monkeypatch.setattr(hb.clip_log, "FAST_ARMS_FILE", tmp_path / "absent.json")
+    state = tmp_path / "hb.json"
+    assert hb.main(["--state", str(state), "--set", '{"task": "t"}']) == 0
+    assert json.loads(state.read_text())["task"] == "t"
+
+
+def test_the_heartbeat_imports_with_no_arms_file(tmp_path):
+    """Import reads no arms file: with the arms path pointed at a missing
+    file before the import, the module imports and answers --help."""
+    import subprocess
+
+    scripts = pathlib.Path(__file__).resolve().parents[1] / "scripts"
+    absent = tmp_path / "absent.json"
+    code = (
+        f"import sys, pathlib; sys.path.insert(0, {str(scripts)!r});"
+        " import videogen.common as c;"
+        f" c.FAST_ARMS_FILE = pathlib.Path({str(absent)!r});"
+        " import cluster_heartbeat as hb;"
+        " assert hb.clip_log.FAST_ARMS_FILE == c.FAST_ARMS_FILE;"
+        " hb.main(['--help'])"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert out.returncode == 0, out.stderr
+    assert "--dry-run" in out.stdout
+
+
+# L4: an active unit that loads or does not answer is not "serving".
+
+
+def test_the_power_reason_names_a_unit_that_does_not_answer():
+    head = with_unit(node(3.9), ready_unit(FASTWAN, READY_OK))
+    worker = with_unit(node(3.9), ready_unit(REWRITE, READY_HUNG, active_min=120))
+    assert hb.serves(head, worker, NOW) == {"head": "FastWan (#1559)"}
+    reason = hb.power_reason(head, worker, "idle", None, NOW)
+    assert reason == (
+        "Both GPUs read the idle floor; the head serves FastWan (#1559);"
+        " on the worker, its rewrite LLM (#1566) is active but does not answer."
+    )
+
+
+def test_the_power_reason_names_a_unit_that_loads():
+    head = with_unit(node(3.9), ready_unit(FASTWAN, READY_OK))
+    worker = with_unit(node(40), ready_unit(REWRITE, READY_REFUSED, active_min=3))
+    reason = hb.power_reason(head, worker, "vllm pid 1", None, NOW)
+    assert reason == (
+        "The worker draws working power; its rewrite LLM (#1566) is active but"
+        " may still load (3 min); the head is at the idle floor."
+    )
+    assert "Asymmetric" not in reason
+
+
+def test_a_single_node_task_names_the_other_nodes_quiet_unit():
+    head = with_unit(node(51), ready_unit(FASTWAN, READY_OK))
+    worker = with_unit(node(3.9), ready_unit(REWRITE, READY_UNHEALTHY))
+    reason = hb.power_reason(head, worker, "vllm pid 1", "head", NOW)
+    assert reason == (
+        "Single-Spark task on the head: the worker is idle: its rewrite LLM"
+        " (#1566) is active but does not answer."
+    )
+
+
+def test_an_answering_or_unknown_unit_still_serves():
+    for ready in (READY_OK, None):
+        head = with_unit(node(3.9), ready_unit(FASTWAN, READY_OK))
+        worker = with_unit(node(3.9), ready_unit(REWRITE, ready))
+        assert set(hb.serves(head, worker, NOW)) == {"head", "worker"}
 
 
 def test_gather_wires_both_ready_reads_into_the_units_line(monkeypatch, tmp_path):
