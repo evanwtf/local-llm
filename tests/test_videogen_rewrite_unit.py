@@ -14,6 +14,7 @@ prove that systemd hands vllm that JSON as one argument:
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import re
 import shlex
@@ -218,8 +219,15 @@ def verify(text: str, tmp_path: pathlib.Path) -> subprocess.CompletedProcess[str
         lines.append(line)
     copy = tmp_path / UNIT.name
     copy.write_text("\n".join(lines) + "\n")
+    # `--user` needs a runtime directory. The CI runner has no user session,
+    # so no XDG_RUNTIME_DIR, and verify fails with "Failed to lookup
+    # RuntimeDirectory path" before it parses the unit (PR #1570). A fresh
+    # 0700 directory is enough; a short name keeps socket paths short.
+    runtime = tmp_path / "rt"
+    runtime.mkdir(mode=0o700)
     return subprocess.run(
         ["systemd-analyze", "--user", "verify", str(copy)],
+        env={**os.environ, "XDG_RUNTIME_DIR": str(runtime)},
         capture_output=True,
         text=True,
         timeout=60,
