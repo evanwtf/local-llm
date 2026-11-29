@@ -25,12 +25,13 @@ Usage:
 
     uv run python scripts/machine_claim.py acquire --what "decode A/B" [--expected-finish 11:45] [--quiet] [--pid N [--service UNIT]]
     uv run python scripts/machine_claim.py release
-    uv run python scripts/machine_claim.py status
+    uv run python scripts/machine_claim.py status [--json]
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import pathlib
@@ -145,14 +146,25 @@ def release() -> int:
     return 0
 
 
-def status() -> int:
+def status(as_json: bool = False) -> int:
     """Report who holds the machine. Exits non-zero when it is busy.
 
     The exit code is the gate: a script that must not run CPU-heavy work while
     the machine is claimed or quiet can call `status` and refuse on non-zero.
+
+    `as_json` logs one line instead, the record a reader on another machine
+    parses (#1568: the head's two-node launchers read the worker's claim over
+    ssh): `state` and `why` from `preflight.lock_state`, `busy` (the exit
+    code's answer), and `lock`, the lock as written (None when free), whose
+    `what`, `agent` and `service` name the holder.
     """
     lock = preflight.read_lock(preflight.LOCK_PATH)
     state, why = preflight.lock_state(lock, platform.node(), os.getpid())
+    busy = lock is not None and state in ("held", "corrupt", "foreign")
+    if as_json:
+        record = {"busy": busy, "lock": lock, "state": state, "why": why}
+        logger.info("%s", json.dumps(record, sort_keys=True))
+        return 1 if busy else 0
     if lock is None:
         logger.info("machine free: %s", why)
         return 0
@@ -162,7 +174,7 @@ def status() -> int:
     if state == "ours":
         logger.info("machine held by this process: %s", why)
         return 0
-    if state in ("held", "corrupt", "foreign"):
+    if busy:
         holder = _holder(lock) if isinstance(lock, dict) else "unidentified"
         quiet = (
             " (quiet: a timed run, no CPU-heavy work by anyone)"
@@ -206,16 +218,26 @@ def main(argv: list[str] | None = None) -> int:
         "calls a live service claim stale (#1559)",
     )
     sub.add_parser("release", help="drop our own claim")
-    sub.add_parser("status", help="report who holds the machine; non-zero when busy")
+    status_parser = sub.add_parser(
+        "status", help="report who holds the machine; non-zero when busy"
+    )
+    status_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="one JSON line: state, why, busy and the lock as written (#1568)",
+    )
     args = parser.parse_args(argv)
-    logs.configure(fmt="%(asctime)s %(agent)s %(name)s %(levelname)s %(message)s")
+    if args.cmd == "status" and args.json:
+        logs.configure(fmt=logs.PLAIN)
+    else:
+        logs.configure(fmt="%(asctime)s %(agent)s %(name)s %(levelname)s %(message)s")
     if args.cmd == "acquire":
         return acquire(
             args.what, args.expected_finish, args.quiet, args.pid, args.service
         )
     if args.cmd == "release":
         return release()
-    return status()
+    return status(args.json)
 
 
 if __name__ == "__main__":

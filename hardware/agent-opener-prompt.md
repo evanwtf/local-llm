@@ -914,10 +914,13 @@ the turn with the chat heartbeat when it is due (§3a).
   variable: `ssh "$WORKER" "cd ~/git/local-llm && ~/.local/bin/uv run
   python scripts/machine_state.py"` must say FREE.
 - **The always-loaded rewrite LLM** (`local-llm-videogen-rewrite.service`,
-  #1566) holds the worker's claim, for `make_clip.py`. The head's two-node
-  launchers do not read that claim yet (#1568), so a two-node start does
-  not stop for it: stop both units first, and check `machine_state.py` on
-  both nodes. Stop it only when the operator asks
+  #1566) holds the worker's claim, for `make_clip.py`. Every two-node
+  launcher reads the worker's claim before it starts anything
+  (`scripts/worker_claim.py`, #1568). It refuses while any claim is held
+  there, and names the claim and how to stop it. It also refuses when it
+  cannot read the claim (ssh down, or a worker checkout older than
+  `machine_claim.py status --json`: pull it). Stop the unit only when the
+  operator asks
   ([`scripts/videogen/README.md`](../scripts/videogen/README.md#the-rewrite-llm-and-make_clippy-1566)).
 - **Step 2b, the fabric** (this machine only):
 

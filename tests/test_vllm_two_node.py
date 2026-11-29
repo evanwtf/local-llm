@@ -611,3 +611,57 @@ def test_start_refuses_an_unreachable_worker_as_unreachable(
     with pytest.raises(SystemExit, match="unreachable"):
         v.main(_START)
     assert fake.runs() == []
+
+
+# --- #1568: the worker's claim is read before anything starts ----------------
+
+_FREE = '{"busy": false, "lock": null, "state": "free", "why": "no lock held"}\n'
+_HELD = (
+    '{"busy": true, "lock": {"service": "local-llm-videogen-rewrite.service", '
+    '"session_claim": true, "what": "prompt-rewrite LLM (#1566)"}, '
+    '"state": "held", "why": "held by service"}\n'
+)
+
+
+@pytest.fixture(autouse=True)
+def _worker_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches the worker over ssh; it reads free unless a test says not."""
+    monkeypatch.setattr(v.worker_claim, "runner", lambda argv, timeout: (0, _FREE, ""))
+
+
+def _worker_held(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], timeout: float) -> tuple[int, str, str]:
+        calls.append(list(argv))
+        return 1, _HELD, ""
+
+    monkeypatch.setattr(v.worker_claim, "runner", run)
+    return calls
+
+
+@pytest.mark.parametrize("cache", [True, False])
+def test_start_refuses_while_the_worker_is_claimed_and_touches_no_node(
+    monkeypatch: pytest.MonkeyPatch, cache: bool
+) -> None:
+    fake = _Cluster()
+    monkeypatch.setattr(v.subprocess, "run", fake)
+    checked = _worker_held(monkeypatch)
+    argv = [*_START, *([] if cache else ["--no-autotune-cache"])]
+    with pytest.raises(SystemExit, match="local-llm-videogen-rewrite.service"):
+        v.main(argv)
+    assert len(checked) == 1
+    assert fake.calls == []
+
+
+def test_start_refuses_when_the_worker_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _Cluster()
+    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(
+        v.worker_claim, "runner", lambda argv, timeout: (255, "", "No route to host")
+    )
+    with pytest.raises(SystemExit, match="cannot confirm"):
+        v.main(_START)
+    assert fake.calls == []
