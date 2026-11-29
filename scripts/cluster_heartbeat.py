@@ -44,6 +44,7 @@ import logging
 import pathlib
 import platform
 import re
+import shlex
 import subprocess
 import sys
 import zoneinfo
@@ -108,6 +109,11 @@ class AlwaysLoaded:
     issue: int
     #: What goes wrong while the unit is down, for the warning.
     down_effect: str
+    #: The server's port on its node, and the model `/v1/models` must list:
+    #: the readiness probe (#1575). Each port is also a benchmark port, so a
+    #: reply that lists another model is not this unit's server.
+    port: int
+    model: str
 
     @property
     def label(self) -> str:
@@ -117,6 +123,9 @@ class AlwaysLoaded:
     def what(self) -> str:
         return f"{self.phrase} (#{self.issue})"
 
+
+#: The FastWan server's port and model, from the arm block make_clip reads.
+_FASTWAN_PORT, _FASTWAN_MODEL = clip_log.fastwan_server()
 
 #: The always-loaded units (#1569). The one place that lists them: the probe,
 #: the **Units:** line, the warnings and the power reason all read it.
@@ -128,6 +137,8 @@ ALWAYS_LOADED = (
         "FastWan",
         1559,
         "make_clip.py refuses, so no clip can be made",
+        _FASTWAN_PORT,
+        _FASTWAN_MODEL,
     ),
     AlwaysLoaded(
         "worker",
@@ -136,6 +147,8 @@ ALWAYS_LOADED = (
         "the rewrite LLM",
         1566,
         "make_clip.py sends the raw prompt, so every clip is a raw clip",
+        clip_log.REWRITE_PORT,
+        clip_log.REWRITE_MODEL,
     ),
 )
 
@@ -153,6 +166,8 @@ UNIT_PROPS = (
     "ActiveState",
     "SubState",
     "InactiveExitTimestamp",
+    # When the unit last became `active`: the start of the readiness grace.
+    "ActiveEnterTimestamp",
     "NRestarts",
     # Why the unit last stopped or failed: `start-limit-hit` after its starts
     # were refused (#1574), `exit-code`, `signal`, ...
@@ -164,6 +179,19 @@ UNIT_SHOW_TIMEOUT_S = 5
 #: Seconds `timeout -k` waits after its TERM before a KILL: a read that
 #: ignores TERM must not hang the probe.
 KILL_AFTER_S = 2
+#: Seconds curl waits for `GET /v1/models` (#1575). A loaded vLLM answers in
+#: about 1 ms (head :8040 and worker :8030, 2026-11-29). A hung server
+#: accepts the connection and never replies; curl then gives up with code 000.
+READY_CURL_S = 3
+#: Seconds for the whole readiness read, curl included; the backstop if curl
+#: itself hangs. The two units' reads stay well inside the 60 s ssh call.
+READY_TIMEOUT_S = 5
+#: An `active` unit whose server does not answer warns only after this many
+#: minutes active. With Type=simple the unit is `active` within seconds and
+#: the model loads after: 184 s warm for the rewrite LLM (#1566), longer
+#: cold. So a server that is silent for 15 min after the start is stuck, not
+#: loading, and the grace also keeps a restart from warning on its first tick.
+READY_GRACE_MIN = 15
 
 
 #: Seconds for each node's `machine_claim.py status --json` (#1574). A warm
@@ -177,6 +205,28 @@ Claim = worker_claim.WorkerClaim
 
 def units_on(node: str) -> tuple[str, ...]:
     return tuple(u.unit for u in ALWAYS_LOADED if u.node == node)
+
+
+def ready_command(spec: AlwaysLoaded) -> str:
+    """The readiness read of one unit's server (#1575), as one probe line:
+    `ready:<unit>=<http code> <seconds> <lines listing the model>`.
+
+    It runs only while the unit is `active`, so a benchmark server on the same
+    port after a stop gets no request. `GET /v1/models` runs no model. A
+    connection refused or a server that does not reply in READY_CURL_S gives
+    code 000. If curl is killed or absent, the line is garbled: "unknown".
+    """
+    url = f"http://127.0.0.1:{spec.port}/v1/models"
+    listed = shlex.quote(f'"{spec.model}"')
+    return (
+        f"; if timeout -k {KILL_AFTER_S} {UNIT_SHOW_TIMEOUT_S}"
+        f" systemctl --user is-active -q {spec.unit} 2>/dev/null; then"
+        f" r=$(timeout -k {KILL_AFTER_S} {READY_TIMEOUT_S}"
+        f" curl -s -m {READY_CURL_S} -w '\\n%{{http_code}} %{{time_total}}'"
+        f" {url} 2>/dev/null);"
+        f' echo "ready:{spec.unit}=$(printf \'%s\\n\' "$r" | tail -n 1)'
+        f' $(printf \'%s\\n\' "$r" | grep -cF {listed})"; fi'
+    )
 
 
 def probe(units: Sequence[str] = (), claim: bool = False) -> str:
@@ -200,6 +250,7 @@ def probe(units: Sequence[str] = (), claim: bool = False) -> str:
         f" | sed 's/^/unit:{u}./'"
         for u in units
     )
+    out += "".join(ready_command(s) for s in ALWAYS_LOADED if s.unit in units)
     if claim:
         out += (
             f"; ( {worker_claim.status_command(CLAIM_TIMEOUT_S, KILL_AFTER_S)} )"
@@ -243,10 +294,57 @@ class UnitState:
     sub: str | None = None
     #: InactiveExitTimestamp, unix seconds: when the current activation began.
     since: float | None = None
+    #: ActiveEnterTimestamp, unix seconds: when the unit last became active.
+    active_since: float | None = None
     #: Automatic restarts since the last manual start.
     restarts: int | None = None
     #: systemd's Result: "success", "start-limit-hit", "exit-code", ...
     result: str | None = None
+    #: The readiness read of its server (#1575). None: not read, or garbled.
+    ready: Ready | None = None
+
+
+@dataclass(frozen=True)
+class Ready:
+    """One `GET /v1/models` of an always-loaded unit's server (#1575)."""
+
+    #: The HTTP status; 0 when no reply came (curl's 000).
+    code: int
+    #: curl's time_total, seconds.
+    seconds: float
+    #: The reply lists the unit's model: the server is the unit's, not a
+    #: benchmark server on the same port.
+    listed: bool
+
+    @property
+    def answers(self) -> bool:
+        return self.code == 200 and self.listed
+
+    def failure(self) -> str:
+        """Why it does not answer, in a few words."""
+        if self.code == 0 and self.seconds >= READY_CURL_S * 0.9:
+            return f"no reply in {READY_CURL_S} s"
+        if self.code == 0:
+            return "no connection"
+        if self.code != 200:
+            return f"HTTP {self.code}"
+        return "it lists another model"
+
+
+def parse_ready(value: str) -> Ready | None:
+    """`<code> <seconds> <count>`, strictly; anything else is None (unknown)."""
+    parts = value.split()
+    if len(parts) != 3 or not re.fullmatch(r"\d{3}", parts[0]):
+        return None
+    if not parts[2].isdigit():
+        return None
+    try:
+        seconds = float(parts[1])
+    except ValueError:
+        return None
+    if not 0 <= seconds < 3600:
+        return None
+    return Ready(int(parts[0]), seconds, int(parts[2]) > 0)
 
 
 @dataclass
@@ -312,6 +410,10 @@ def parse_probe(text: str) -> Node:
         if (v := _num(kv.get(key, ""))) is not None:
             setattr(n, key, int(v))
     for key, value in kv.items():
+        if key.startswith("ready:"):
+            unit = key.removeprefix("ready:")
+            n.units.setdefault(unit, UnitState()).ready = parse_ready(value)
+            continue
         if not key.startswith("unit:") or "." not in key:
             continue
         unit, prop = key.removeprefix("unit:").rsplit(".", 1)
@@ -325,6 +427,8 @@ def parse_probe(text: str) -> Node:
             u.sub = value or None
         elif prop == "InactiveExitTimestamp":
             u.since = _num(value.removeprefix("@")) if value else None
+        elif prop == "ActiveEnterTimestamp":
+            u.active_since = _num(value.removeprefix("@")) if value else None
         elif prop == "NRestarts" and (r := _num(value)) is not None:
             u.restarts = int(r)
         elif prop == "Result":
@@ -350,6 +454,41 @@ def _restarts(u: UnitState) -> str:
     return f", {u.restarts} restart{'s' if u.restarts != 1 else ''}"
 
 
+def _active_min(u: UnitState, now: dt.datetime) -> float | None:
+    if u.active_since is None:
+        return None
+    return max(0.0, (now.timestamp() - u.active_since) / 60)
+
+
+def _ms(seconds: float) -> str:
+    if seconds < 1:
+        return f"{seconds * 1000:.0f} ms"
+    return f"{seconds:.1f} s"
+
+
+def not_answering(u: UnitState | None, now: dt.datetime) -> bool:
+    """Warn-worthy (#1575): the unit is `active` for over READY_GRACE_MIN and
+    its server did not answer this tick. An unread probe is unknown, never a
+    warning; inside the grace the server may still load the model."""
+    if u is None or u.active != "active" or u.ready is None or u.ready.answers:
+        return False
+    age = _active_min(u, now)
+    return age is not None and age > READY_GRACE_MIN
+
+
+def _readiness(u: UnitState, now: dt.datetime) -> str:
+    """The readiness part of an active unit's text."""
+    r = u.ready
+    if r is None:
+        return ", readiness unknown"
+    if r.answers:
+        return f", answers in {_ms(r.seconds)}"
+    age = _active_min(u, now)
+    if age is not None and age <= READY_GRACE_MIN:
+        return f", not answering yet ({age:.0f} min)"
+    return ", not answering"
+
+
 def unit_text(u: UnitState | None, now: dt.datetime) -> str:
     """One unit's state in a few words: "active", "failed", "unknown".
 
@@ -366,7 +505,7 @@ def unit_text(u: UnitState | None, now: dt.datetime) -> str:
         age = _activating_min(u, now)
         return "activating" + ("" if age is None else f" {age:.0f} min") + _restarts(u)
     if u.active == "active":
-        return "active" + _restarts(u)
+        return "active" + _restarts(u) + _readiness(u, now)
     return str(u.active)
 
 
@@ -555,7 +694,8 @@ def units_line(
             parts.append(f"{spec.label} {text} ({held.phrase()})")
             continue
         down = unit_down(u, now)
-        part = f"{spec.label} " + (f"**{text}**" if down else text)
+        bold = down or not_answering(u, now)
+        part = f"{spec.label} " + (f"**{text}**" if bold else text)
         if down and (other := other_holder(spec, n, now)) is not None:
             part += f" ({other.phrase()})"
         parts.append(part)
@@ -580,6 +720,16 @@ def unit_alerts(head: Node, worker: Node, now: dt.datetime) -> list[str]:
     for spec in ALWAYS_LOADED:
         n = nodes[spec.node]
         u = _unit_state(spec, n)
+        if u is not None and u.ready is not None and not_answering(u, now):
+            age = _active_min(u, now)
+            out.append(
+                f"**Unit not answering:** {spec.label} is active"
+                f" {_age(age or 0.0)}, but its server on :{spec.port} does not"
+                f" answer ({u.ready.failure()}): {spec.down_effect}. Read its"
+                " journal; restart it only on the operator's word"
+                " (scripts/videogen/README.md)."
+            )
+            continue
         if not unit_down(u, now):
             continue
         if (held := stopped_for(spec, u, n, now)) is not None:
