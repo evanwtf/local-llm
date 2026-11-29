@@ -268,27 +268,45 @@
     ]
   },
   "judging": {
-    "passes": 1,
-    "clips": "60: both arms, 10 prompts x 3 seeds",
-    "how": "judge.py blind --arms fastwan-t2v wan-t2v-4step --arms-file this file, then one new judge subagent per prompt; judge.py ingest of each reply",
+    "passes": 2,
+    "blind_dirs": [
+      "~/bench-logs/videogen/blind-1585-1",
+      "~/bench-logs/videogen/blind-1585-2"
+    ],
+    "clips": "60 per pass: both arms, 10 prompts x 3 seeds",
+    "how": "judge.py blind --arms fastwan-t2v wan-t2v-4step --arms-file this file, once per pass with new ids; one new judge subagent per prompt and pass; judge.py ingest of each reply into scores-1 and scores-2",
+    "combine": "each clip's action share (and all-items share, and defect count) is the mean over the two passes. analyze refuses unless both passes are complete",
     "checklists": "the original short prompts' checklists and the fixed defect list of prompts/meme-v2.json (prompts_sha256). Action items: each prompt's action_items."
   },
   "primary": {
     "name": "action share difference",
-    "definition": "per pair (prompt, seed): the share of the prompt's action items judged true for the A14B clip, minus the same share for the FastWan clip. 30 pairs.",
-    "tests": "two-sided exact sign test over the 30 differences, ties dropped; two-sided exact Wilcoxon signed-rank over the same differences, ties dropped (scripts/videogen/paired_stats.py)"
+    "definition": "per pair (prompt, seed): the A14B clip's action share minus the FastWan clip's, each the mean over the two passes. 30 pairs.",
+    "pairing": "a pair shares the stored rewrite text (the same prompt sent to both models) and the seed number. The seed carries no shared noise across the two models: the pairing controls the prompt text, not the sampling.",
+    "tests": "two-sided exact sign test over the 30 pair differences, ties dropped (scripts/videogen/paired_stats.py); a 95% percentile bootstrap interval of the mean difference that resamples the 10 prompts with their 3 seeds kept together (clip_judge_eval.bootstrap_interval)"
   },
   "decision_rule": {
     "alpha": 0.05,
-    "ties": "a pair whose difference is exactly 0 is a tie; both tests drop it",
-    "better": "A14B is better if the sign test gives p < 0.05 and A14B wins more pairs than it loses",
-    "worse": "A14B is worse if the sign test gives p < 0.05 and A14B loses more pairs than it wins",
-    "level": "otherwise the result is level: no difference shown. Level does not mean equal.",
-    "wilcoxon": "the sign test decides. Wilcoxon is reported beside it; if it disagrees at alpha 0.05, the report says so, and the verdict stays the sign test's"
+    "bootstrap": {
+      "resamples": 10000,
+      "seed": 1585,
+      "unit": "prompt (its 3 seeds stay together)",
+      "interval": "95% percentile"
+    },
+    "min_effect": 0.1,
+    "min_effect_why": "+0.10 action share, twice the best-of-3 seed gain of #1583: A14B needs a whole node (about 81.5 GiB) against FastWan's 25.7 GiB",
+    "ties": "a pair whose difference is exactly 0 is a tie; the sign test drops it",
+    "better": "A14B is better only if the sign test gives p < 0.05 with A14B winning more pairs than it loses AND the bootstrap interval lies wholly above 0",
+    "worse": "A14B is worse only if the sign test gives p < 0.05 with A14B losing more pairs than it wins AND the bootstrap interval lies wholly below 0",
+    "level": "anything else is level: no difference shown. Level does not mean equal.",
+    "on_level": "FastWan stays, and A14B gets no more work without a new prereg. The report says 'a gain of +0.10 or more is ruled out' when the interval's upper bound is below +0.10, else 'inconclusive'."
   },
   "secondary": [
-    "all items: the same paired difference on the whole checklist, with both tests; reported, not gated",
-    "defects: the judge's defect count per clip; per pair FastWan's count minus A14B's (fewer defects wins), with both tests, and the total per arm; reported, not gated"
+    "reported, not gated: a sign test over the 10 prompt means",
+    "reported, not gated: the leave-one-prompt-out range of the mean difference",
+    "reported, not gated: the number of prompts with at least one A14B win",
+    "reported, not gated: Wilcoxon signed-rank over the 30 pair differences",
+    "reported, not gated: all items, the same paired difference on the whole checklist",
+    "reported, not gated: defects, FastWan's mean count minus A14B's per pair (fewer defects wins), and per pass the action share result and the agreement between passes"
   ],
   "report": [
     "seconds per clip: A14B generate.py wall_s; FastWan make_clip generate_s from #1567 (a different client, so not the same measurement)",
@@ -296,8 +314,13 @@
     "peak memory: A14B memory.peak_used_gib (the whole node: MemTotal minus the lowest MemAvailable)"
   ],
   "known_limits": [
-    "one blind pass, not two: the issue's plan",
-    "the arms differ in size and frame rate (1280x704 at 24 fps against 832x480 at 16 fps). The stills are 1280 px wide for both, but their aspect differs, so a judge could group the clips by arm without knowing which model made which",
-    "the A14B prompts are not counted again with A14B's own T5: both models use the umt5-xxl tokenizer, and run.json keeps the #1567 count"
-  ]
+    "the arms differ in size and frame rate (1280x704 at 24 fps against 832x480 at 16 fps). The stills are 1280 px wide for both, but their aspect and frame grid differ, so a judge could group the clips by arm without knowing which model made which (filed as an issue)",
+    "penguin-sled and retriever-cape came from meme-v1 because FastWan failed them; that choice favors the challenger",
+    "the A14B prompts are not counted again with A14B's own T5: both models use the umt5-xxl tokenizer, and run.json keeps the #1567 count",
+    "the FastWan seconds come from make_clip and the A14B seconds from generate.py: not the same measurement"
+  ],
+  "worker": {
+    "claim": "#1585 A14B arm: a session claim on the worker, taken before the A14B server starts and released after its scope stops (a14b_ab.py claim / release); run refuses without it",
+    "lora_check": "before the first request, the server log on the worker must hold exactly two 'N lora keys loaded into WanTransformer3DModel' lines with N > 0 and no 'Missing loading lora key' or 'Skip LoRA' line"
+  }
 }

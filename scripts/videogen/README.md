@@ -42,7 +42,7 @@ every frame `frames.py` makes from it.
 | `extend_prompt.py` | Rewrites a short prompt into Wan2.2's long form with a local LLM on an OpenAI-compatible endpoint, with Wan2.2's own text-to-video system prompt (#1562). `--system v2` uses that prompt with one inserted rule (#1567). It turns thinking off and logs one line per rewrite, with the variant and its sha256. |
 | `rewrite_ab.py` | The prompt-rewrite A/Bs: two arms, each the raw prompt or a rewrite with system prompt v1 or v2. `--ab rewrite-ab-v1` is raw against rewrite v1 (#1562); `--ab rewrite-ab-v2` is rewrite v1 against rewrite v2 (#1567). It stores one rewrite per prompt, seed and rewrite arm, makes both arms' clips per prompt and seed through `make_clip.py` in the layout `judge.py` reads, and reports the paired result of each blind pass. |
 | `t5_count.py` | Counts prompt tokens with the server's own tokenizer code. `make_clip.py` runs it with the vLLM-Omni venv's python. |
-| `a14b_ab.py` | Wan2.2-T2V-A14B with the 4-step LoRA against FastWan on the #1567 stored rewrites (#1585). `run` makes the 30 A14B clips from the stored rewrites and seeds, with no new rewrite, after it checks the frozen prereg, the inputs' sha256 and the worker's claim; `--dry-run` lists the 30 jobs and sends nothing. `analyze` pairs one blind pass by prompt and seed and prints the prereg's numbers. |
+| `a14b_ab.py` | Wan2.2-T2V-A14B with the 4-step LoRA against FastWan on the #1567 stored rewrites (#1585). `claim` and `release` take and drop the worker's session claim. `run` makes the 30 A14B clips from the stored rewrites and seeds, with no new rewrite, after it checks the frozen prereg, the inputs' sha256, a clean commit, the claim and the LoRA lines in the server log; `--dry-run` lists the 30 jobs and sends nothing. `analyze` pairs two blind passes by prompt and seed and prints the prereg's verdict and numbers. |
 | `paired_stats.py` | The exact two-sided sign test and Wilcoxon signed-rank test, with the standard library only (#1562). |
 | `outlet.py` | Reads a node's smart plug from InfluxDB over a window, in chunks under Grafana's point cap, and integrates it to Wh. It says whether the readings cover the window. |
 | `gallery.py` | Builds a static web gallery of every clip in `~/bench-logs/videogen/gallery/` (#1413). It groups the clips by prompt: the reference clip first, then each arm and seed. It links the videos with symlinks and does not copy them. `batch.py` runs it after each clip. |
@@ -1575,31 +1575,53 @@ rebuilt with the review's wording and the G of each sample.
 Does a second model follow the action better than FastWan on the meme
 prompts? The A14B arm is `wan-t2v-4step` of `fast-arms-v1.json` (the #1412
 recipe: BF16, 4 Euler steps, 832x480, 81 frames at 16 fps), on the worker
-at `:8041`. Its peak was 79.62 GiB in #1412, so the worker's always-loaded
-rewrite unit must stop for the run, about 75 min. Only the operator stops it.
+at `:8041`. The 9 scored #1412 clips peaked at 79.61-81.5 GiB, 8 of them at
+81.13-81.5 GiB, so plan for 81.5 GiB. The worker's always-loaded rewrite
+unit must stop for the run, about 75 min. Only the operator stops it.
 
 The hypotheses are frozen in
 [`a14b-vs-fastwan-prereg-v1.json`](../../benchmarks/videogen/a14b-vs-fastwan-prereg-v1.json),
-before the first A14B clip:
+before the first A14B clip. `PREREG_SHA256` in `a14b_ab.py` pins it, and
+`run` and `analyze` refuse unless it is committed and unchanged.
 
 - **Primary:** per (prompt, seed), A14B's action share minus FastWan's,
-  over 30 pairs. A two-sided exact sign test decides, ties dropped, alpha
-  0.05. A14B is better if p < 0.05 and it wins more pairs than it loses;
-  worse if p < 0.05 and it loses more; otherwise level (no difference
-  shown). Wilcoxon is reported beside it; a disagreement is named, and the
-  sign test still decides.
-- **Secondary:** the same on all items, and the defect count.
+  each the mean over two blind passes; 30 pairs. The pair shares the stored
+  rewrite text; the seed carries no shared noise across the two models.
+- **The verdict:** BETTER only if the pair-level exact sign test gives
+  p < 0.05 with A14B ahead AND the 95% bootstrap interval of the mean
+  difference (10000 resamples of the 10 prompts, seeds kept together,
+  seed 1585) lies wholly above 0. WORSE is the mirror. Anything else is
+  LEVEL.
+- **On LEVEL:** FastWan stays, and A14B gets no more work without a new
+  prereg. The report says "a gain of +0.10 or more is ruled out" when the
+  interval's upper bound is below +0.10 (the minimum effect of interest),
+  else "inconclusive".
+- **Reported, not gated:** a sign test over the 10 prompt means, the
+  leave-one-prompt-out range, the prompts with an A14B win, Wilcoxon, all
+  items, defects, each pass alone and the agreement between passes.
 - **Report:** seconds per clip, Wh and peak memory.
 
 The FastWan arm is the 30 clips of #1567 `rewrite-v1`, reused as they are.
 The A14B arm sends the same 30 stored rewrites with the same seeds. The
 prereg names each FastWan clip by path and sha256, each rewrite by sha256,
-the `rewrites.json` sha256 and the recipe block's sha256. `a14b_ab.py run`
-refuses unless the prereg is committed, unchanged, and has the sha256 that
-`PREREG_SHA256` pins; unless every input matches it; and unless the
-worker's claim is free (`worker_claim.py`). It never asks the rewrite LLM
-for anything, and writes only under `$VG/1585/`. The prereg is also the
-arms file of the blind pass, so the judge sees the meme-v2 checklists.
+the `rewrites.json` sha256 and the recipe block's sha256. `run` never asks
+the rewrite LLM for anything, and writes only under `$VG/1585/`. The prereg
+is also the arms file of the blind passes, so the judge sees the meme-v2
+checklists.
+
+**The worker claim.** `serve.py --start --host` takes no claim, so without
+one the worker reads FREE for the whole run, and a peer's two-node launcher
+would pass its gate. `a14b_ab.py claim` takes a session claim on the worker
+(`#1585 A14B arm`) before the server starts; it needs `LOCAL_LLM_AGENT`,
+`LOCAL_LLM_MODEL` and `LOCAL_LLM_EFFORT`. `run` refuses unless the worker
+holds exactly that claim, before the first clip and before each clip.
+`a14b_ab.py release` drops it after the server's scope stops. Only the
+agent that took it can release it.
+
+**The LoRA check.** Before the first request, `run` reads the server log on
+the worker over ssh and refuses unless it holds exactly two `N lora keys
+loaded into WanTransformer3DModel` lines with N > 0, and no `Missing loading
+lora key` or `Skip LoRA` line. Each run.json keeps the two lines.
 
 These commands were not run when this section was written: they need the
 operator's word and the worker.
@@ -1608,49 +1630,60 @@ operator's word and the worker.
 export REPO=~/git/local-llm
 export VG=~/bench-logs/videogen
 export AB=$VG/1585
-export BLIND=$VG/blind-1585-1
+export BLIND1=$VG/blind-1585-1
+export BLIND2=$VG/blind-1585-2
 export PREREG=benchmarks/videogen/a14b-vs-fastwan-prereg-v1.json
 cd "$REPO"
 
 # 0. The operator stops local-llm-videogen-rewrite.service on the worker.
 #    Their step, not yours.
 
-# 1. The worker must be free; then start the A14B server there.
-uv run python scripts/worker_claim.py
+# 1. Claim the worker. It refuses unless the worker is free.
+uv run python scripts/videogen/a14b_ab.py claim
+
+# 2. Start the A14B server on the worker, under that claim.
 uv run python scripts/videogen/serve.py --model wan-t2v-4step --start --host 10.0.0.2
 # Ready when this lists Wan-AI/Wan2.2-T2V-A14B-Diffusers+lightx2v-4step.
 curl -s http://10.0.0.2:8041/v1/models
-# The LoRA must be loaded: two `lora keys loaded` lines, no miss or skip.
-ssh 10.0.0.2 grep -E "'lora keys loaded|Missing loading lora key|Skip LoRA'" \
-    ~/bench-logs/videogen/logs/wan-t2v-4step-omni.log
 
-# 2. The 30 jobs with no request, then the run: 30 clips, about 58 min.
+# 3. The 30 jobs with no request, then the run: 30 clips, about 58 min.
+#    run checks the claim and the LoRA lines itself.
 uv run python scripts/videogen/a14b_ab.py run --dry-run
 uv run python scripts/videogen/a14b_ab.py run
 
-# 3. Stop the A14B server (the scope serve.py started).
+# 4. Stop the A14B server (the scope serve.py started), then release the claim.
 ssh 10.0.0.2 systemctl --user stop wan-omni.scope
+uv run python scripts/videogen/a14b_ab.py release
 
-# 4. One blind pass of both arms: 60 clips. Give each $BLIND/<prompt>/PROMPT.md
-#    to a new subagent; save its reply as $BLIND-answers/<prompt>.json.
+# 5. The operator starts local-llm-videogen-rewrite.service again now:
+#    judging needs no worker.
+
+# 6. Two blind passes of both arms: 60 clips each, new ids each. Give each
+#    $BLIND1/<prompt>/PROMPT.md to a new subagent, then the same for $BLIND2
+#    with other subagents. Save each reply as $BLIND1-answers/<prompt>.json
+#    (10 replies per pass).
 uv run python scripts/videogen/judge.py blind --arms fastwan-t2v wan-t2v-4step \
-    --arms-file "$PREREG" --root "$AB" --out "$BLIND"
-mkdir -p "$BLIND-answers"
+    --arms-file "$PREREG" --root "$AB" --out "$BLIND1"
+uv run python scripts/videogen/judge.py blind --arms fastwan-t2v wan-t2v-4step \
+    --arms-file "$PREREG" --root "$AB" --out "$BLIND2"
+mkdir -p "$BLIND1-answers" "$BLIND2-answers"
 
-# 5. Ingest every reply.
-for ANSWERS in "$BLIND-answers"/*.json; do
-    case "$ANSWERS" in *.numbered.json | *.raw.json | *.as-judged.json) continue ;; esac
-    uv run python scripts/videogen/judge.py ingest --root "$AB" --blind "$BLIND" \
-        --scores-root "$AB/scores-1" \
-        --answers "$ANSWERS" --judge "blind judge a14b-vs-fastwan pass 1"
+# 7. Ingest every reply, each pass into its own scores directory.
+for PASS in 1 2; do
+    BLIND=$VG/blind-1585-$PASS
+    for ANSWERS in "$BLIND-answers"/*.json; do
+        case "$ANSWERS" in *.numbered.json | *.raw.json | *.as-judged.json) continue ;; esac
+        uv run python scripts/videogen/judge.py ingest --root "$AB" --blind "$BLIND" \
+            --scores-root "$AB/scores-$PASS" \
+            --answers "$ANSWERS" --judge "blind judge a14b-vs-fastwan pass $PASS"
+    done
 done
 
-# 6. The pre-registered numbers.
-uv run python scripts/videogen/a14b_ab.py analyze --scores "$AB/scores-1"
-
-# 7. The operator starts local-llm-videogen-rewrite.service again.
+# 8. The pre-registered verdict and numbers.
+uv run python scripts/videogen/a14b_ab.py analyze --scores "$AB/scores-1" "$AB/scores-2"
 ```
 
-`run` resumes: a good A14B run is skipped, and any other run directory
-stops it. `analyze` refuses a missing or extra score or run, and a score
-of another clip than the run on disk.
+`run` resumes: a good A14B run is skipped. A run made under another prereg,
+recipe, prompt, seed or commit stops it. `analyze` refuses a missing or
+extra score or run in either pass, a score of another clip than the run on
+disk, and A14B runs from more than one commit.

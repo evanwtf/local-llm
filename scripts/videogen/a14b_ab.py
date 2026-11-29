@@ -1,9 +1,11 @@
 """Wan2.2-T2V-A14B with the 4-step LoRA against FastWan, on the #1567 rewrites (#1585).
 
     a14b_ab.py inputs                       # print the inputs block, from the #1567 files
+    a14b_ab.py claim                        # take the worker's session claim (step 1)
     a14b_ab.py run --dry-run                # the guards, then the 30 jobs; no request
     a14b_ab.py run                          # the A14B arm: 30 clips, then frames
-    a14b_ab.py analyze --scores DIR         # the pre-registered numbers of one blind pass
+    a14b_ab.py release                      # drop the worker's session claim
+    a14b_ab.py analyze --scores D1 D2       # the pre-registered numbers of two passes
 
 The pre-registration is `benchmarks/videogen/a14b-vs-fastwan-prereg-v1.json`.
 It is also the arms file that `judge.py blind --arms-file` reads: it names
@@ -17,6 +19,19 @@ rewrites and seeds, sent to the A14B server with the recipe of
 `rewrites.json`, and refuses one that is missing or whose sha256 differs
 from the prereg. This module does not import `extend_prompt`.
 
+**The worker claim (#1585 review M1).** The A14B server needs the whole
+worker for about 75 min, and `serve.py --start --host` takes no claim. A
+claim held only inside `run` would leave the worker FREE while the server
+loads, so a peer's two-node launcher could pass its gate then. So the claim
+is a session claim that outlives one process: `claim` takes it on the
+worker (`machine_claim.py acquire --what "#1585 A14B arm"`, with this
+agent's identity) BEFORE the server starts, and `release` drops it after the
+server's scope stops. `run` checks, before the first clip and again before
+each clip, that the worker holds exactly that claim; it refuses a FREE
+worker, another claim, or a lost one. Only the agent that took the claim
+can release it, and a forgotten release leaves the worker claimed: it fails
+safe.
+
 **The guards.** Before anything else, `run` refuses unless:
 
 - the prereg file is tracked by git, the work tree holds no change to it,
@@ -28,10 +43,12 @@ from the prereg. This module does not import `extend_prompt`.
   has the sha256 the prereg names, and each FastWan `run.json` sent that
   rewrite with that seed.
 
-Without `--dry-run` it also refuses unless the worker's claim is `free`
-(`worker_claim.refusal`, which reads `machine_claim.py status` over ssh):
-the always-loaded rewrite unit holds the worker until the operator stops
-it. It never stops or starts a unit and never takes a claim.
+Without `--dry-run` it also refuses a dirty checkout, then checks the
+worker claim, then reads the server log on the worker over ssh (bounded by
+`timeout`) and fails closed unless it holds exactly two `N lora keys loaded
+into WanTransformer3DModel` lines with N > 0 and no `Missing loading lora
+key` or `Skip LoRA` line. Without the LoRA the server runs the base weights
+at 4 steps, and the clips measure nothing. It never stops or starts a unit.
 
 **The layout** (default root `~/bench-logs/videogen/1585/`, the only place
 `run` writes):
@@ -40,19 +57,27 @@ it. It never stops or starts a unit and never takes a claim.
   copy of its `run.json`; `frames-out/fastwan-t2v/...`: a copy of its frames.
 - `out/wan-t2v-4step/<prompt>-s<seed>/`: `generate.run_one` output. Its
   `run.json` holds the wall seconds, the outlet Wh, the peak memory and the
-  seed, and `a14b_ab` adds a block with the prompt sha256, the prereg and
-  recipe sha256 and the #1567 token count.
+  seed, and `a14b_ab` adds a block: the prompt sha256, the prereg and recipe
+  sha256, the commit, the LoRA lines and the #1567 token count.
 - `frames-out/wan-t2v-4step/...`: `frames.py` output.
 
-A good run (status ok, the clip's sha256, the same prompt sha256 and seed)
-is skipped, so a second `run` resumes. A run directory in any other state
-stops it. The first failed clip stops it; nothing retries.
+A run is good only if its status is ok, its clip has the recorded sha256,
+its seed is the job's, its block names the pinned prereg, the prereg's
+recipe and this commit, and both the block's prompt sha256 and the sha256
+of the prompt the request sent are the prereg's rewrite sha256. A good run
+is skipped, so a second `run` resumes. Any other run directory stops it:
+no mix of prereg, recipe, prompt or commit. The first failed clip stops it;
+nothing retries.
 
-`analyze` pairs the two arms by (prompt, seed) from one `judge.py ingest
---scores-root DIR`, and refuses a missing or extra score or run. It prints
-the primary result with the prereg's verdict, the secondary results and the
-report numbers. The statistics are `paired_stats.py`, through
-`rewrite_ab.paired_lines`.
+`analyze` checks the freeze as `run` does, then pairs the two arms by
+(prompt, seed) from the two blind passes the prereg names (`judge.py ingest
+--scores-root`, one per pass). It refuses a missing or extra score or run in
+either pass, a score of another clip than the run on disk, an A14B run that
+fails the checks above, and A14B runs from more than one commit. Each
+clip's share is the mean over the two passes. It prints the verdict by the
+prereg's rule, the reported-only numbers and the report numbers. The
+statistics are `paired_stats.py` (through `rewrite_ab.paired_lines`) and
+the #1578 percentile bootstrap (`clip_judge_eval.bootstrap_interval`).
 
 Exit codes: 0 done, 1 a request failed, 2 refused before any request.
 """
@@ -65,6 +90,7 @@ import hashlib
 import json
 import logging
 import pathlib
+import re
 import shutil
 import statistics
 import subprocess
@@ -76,9 +102,11 @@ from typing import Any
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+import agent_identity
+import node_claims
 import node_image
 import worker_claim
-from videogen import batch, generate, paired_stats, rewrite_ab
+from videogen import batch, clip_judge_eval, generate, paired_stats, rewrite_ab
 from videogen.common import (
     BENCH_DIR,
     DEFAULT_ROOT,
@@ -96,8 +124,8 @@ logger = logging.getLogger(__name__)
 REPO = pathlib.Path(__file__).resolve().parents[2]
 PREREG = BENCH_DIR / "a14b-vs-fastwan-prereg-v1.json"
 #: The sha256 of the frozen prereg, set in the commit that froze it, before
-#: the first A14B clip. `run` refuses any other file.
-PREREG_SHA256 = "c557cf0018555403e14c26ba798fe6d1801cc5141a3b88ce335cf63dbb845c39"
+#: the first A14B clip. `run` and `analyze` refuse any other file.
+PREREG_SHA256 = "4e47ec387a0817b08aae3d7f80c3633871525d51964285df5ce5e4ed1d43ce4f"
 ROOT = DEFAULT_ROOT / "1585"
 SOURCE_ROOT = DEFAULT_ROOT / "1567"
 #: The #1567 arm whose clips and rewrites this A/B reuses.
@@ -108,6 +136,17 @@ DEFAULT_SERVER = f"http://{node_image.WORKER_IP}:8041"
 FAILED, REFUSED = 1, 2
 #: The run.json block this script adds to an A14B run.
 BLOCK = "a14b_ab"
+#: The `what` of the worker's session claim for the whole run (M1).
+CLAIM_WHAT = "#1585 A14B arm"
+#: The A14B server's log on the worker (serve.py's default for the block).
+#: `~` expands in the worker's shell: both nodes share the home layout.
+SERVER_LOG = "~/bench-logs/videogen/logs/wan-t2v-4step-omni.log"
+#: The ssh read of that log must answer within this time.
+LOG_TIMEOUT_S = 60
+#: vllm_omni/diffusion/lora/loader.py in 0.32.0: one line per expert.
+LORA_LOADED = re.compile(r"(\d+) lora keys loaded into WanTransformer3DModel")
+LORA_BAD = ("Missing loading lora key", "Skip LoRA")
+LORA_GREP = "lora keys loaded|Missing loading lora key|Skip LoRA"
 #: (args) -> stdout of `git -C REPO args`; raises on a nonzero exit.
 Git = Callable[[Sequence[str]], str]
 
@@ -344,6 +383,138 @@ def check_inputs(
     return jobs
 
 
+def repo_commit(git: Git = default_git) -> str:
+    """HEAD, with `-dirty` when a tracked file changed or a file under
+    scripts/ or benchmarks/videogen/ is untracked (L1)."""
+    try:
+        head = git(["rev-parse", "HEAD"]).strip()
+        tracked = git(["status", "--porcelain", "--untracked-files=no"])
+        new = git(
+            [
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--",
+                "scripts",
+                "benchmarks/videogen",
+            ]
+        )
+    except (OSError, subprocess.CalledProcessError) as err:
+        raise Refused(f"cannot read the checkout's commit (git: {err})") from err
+    return head + ("-dirty" if tracked.strip() or new.strip() else "")
+
+
+# ------------------------------------------------------------------ claim ----
+
+
+def ssh_run(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+    try:
+        p = subprocess.run(
+            list(argv),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            stdin=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, f"no answer in {timeout:g} s"
+    except OSError as err:
+        return 255, str(err)
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def claim_command(action: str, runner: node_claims.Runner = ssh_run) -> int:
+    """`claim` or `release` the worker's session claim, with this agent's
+    identity. Returns 0, or 2 when the node refused."""
+    if not agent_identity.is_identified():
+        logger.error(
+            "the agent identity is not set, so the worker cannot be claimed: set "
+            "LOCAL_LLM_AGENT, LOCAL_LLM_MODEL and LOCAL_LLM_EFFORT"
+        )
+        return REFUSED
+    what = CLAIM_WHAT if action == "acquire" else None
+    status, out = runner(
+        [
+            *node_claims.SSH,
+            node_image.WORKER_IP,
+            node_claims._claim_command(action, what),
+        ],
+        node_claims.CLAIM_TIMEOUT_S,
+    )
+    if status != 0:
+        logger.error("%s on the worker failed (exit %d): %s", action, status, out)
+        return REFUSED
+    logger.info("%s on the worker: done (%s)", action, CLAIM_WHAT)
+    return 0
+
+
+def claim_refusal(claim: worker_claim.WorkerClaim) -> str | None:
+    """None if the worker holds this run's session claim, else why not."""
+    lock = claim.lock or {}
+    if (
+        claim.state in ("held", "ours")
+        and lock.get("session_claim")
+        and claim.field("what") == CLAIM_WHAT
+    ):
+        return None
+    if claim.state == "free":
+        return (
+            "the worker is FREE. Take its claim first (`a14b_ab.py claim`), "
+            "before the A14B server starts, so no other run loads beside it"
+        )
+    return (
+        f"the worker is {claim.state} for {claim.field('what') or 'unspecified work'!r}"
+        f", not for {CLAIM_WHAT!r}: {worker_claim.scrub(claim.why)}"
+    )
+
+
+def check_claim(read: Callable[[], worker_claim.WorkerClaim]) -> None:
+    try:
+        claim = read()
+    except worker_claim.Unconfirmed as err:
+        raise Refused(f"cannot read the worker's claim: {err}") from err
+    why = claim_refusal(claim)
+    if why is not None:
+        raise Refused(why)
+
+
+# ------------------------------------------------------------------- lora ----
+
+
+def read_server_log() -> str:
+    """The LoRA lines of the A14B server's log on the worker. Raise Refused if
+    the log cannot be read."""
+    remote = f"grep -E '{LORA_GREP}' {SERVER_LOG}"
+    status, out = ssh_run(
+        ["timeout", str(LOG_TIMEOUT_S), *node_claims.SSH, node_image.WORKER_IP, remote],
+        LOG_TIMEOUT_S + 5,
+    )
+    if status == 1:
+        return ""  # grep found no line: the check below refuses
+    if status != 0:
+        raise Refused(f"cannot read {SERVER_LOG} on the worker (exit {status}): {out}")
+    return out
+
+
+def lora_lines(text: str) -> list[str]:
+    """The two `lora keys loaded` lines. Raise Refused unless there are exactly
+    two, each with a count above zero, and no miss or skip line (M6)."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    bad = [ln for ln in lines if any(b in ln for b in LORA_BAD)]
+    if bad:
+        raise Refused(f"the server log has a LoRA miss or skip: {bad[0]}")
+    loaded = [ln for ln in lines if LORA_LOADED.search(ln)]
+    counts = [int(m.group(1)) for ln in loaded if (m := LORA_LOADED.search(ln))]
+    if len(loaded) != 2 or not all(c > 0 for c in counts):
+        raise Refused(
+            f"the server log has {len(loaded)} 'lora keys loaded into "
+            f"WanTransformer3DModel' lines (counts {counts}), not 2 above zero: "
+            "the server may run the base weights"
+        )
+    return loaded
+
+
 # ------------------------------------------------------------------- run ----
 
 
@@ -355,7 +526,8 @@ class RunDeps:
         default_factory=lambda: _generate
     )
     frames: batch.FramesRunner = batch.run_frames
-    claim: Callable[[], str | None] = worker_claim.refusal
+    claim: Callable[[], worker_claim.WorkerClaim] = worker_claim.read
+    server_log: Callable[[], str] = read_server_log
 
 
 def _generate(plan: generate.Plan, server: str, out: pathlib.Path) -> int:
@@ -405,24 +577,52 @@ def link_fastwan(prereg: Prereg, root: pathlib.Path, source_root: pathlib.Path) 
             shutil.copytree(source_root / "frames-out" / SOURCE_ARM / pair.run, frames)
 
 
-def run_state(run_dir: pathlib.Path, job: Job) -> str:
+def a14b_problems(
+    run: Mapping[str, Any],
+    pair: Pair,
+    prereg: Prereg,
+    *,
+    pinned: str,
+    clip_sha: str | None,
+) -> list[str]:
+    """Why an A14B run.json is not a good clip of `pair` under this prereg
+    (M2); empty when it is. `clip_sha` is the clip's sha256 on disk."""
+    block = run.get(BLOCK) or {}
+    sent = ((run.get("request") or {}).get("fields") or {}).get("prompt")
+    checks = {
+        "status is not ok": run.get("status") == "ok",
+        "clip sha256 differs": (run.get("output") or {}).get("sha256") == clip_sha,
+        "another seed": run.get("seed") == pair.seed == block.get("seed"),
+        "another prereg": block.get("prereg_sha256") == pinned,
+        "another recipe": block.get("recipe_sha256") == prereg.recipe_sha256,
+        "another stored prompt": block.get("prompt_sha256") == pair.rewrite_sha256,
+        "the request sent another prompt": isinstance(sent, str)
+        and text_sha256(sent) == pair.rewrite_sha256,
+    }
+    return [why for why, ok in checks.items() if not ok]
+
+
+def run_state(
+    run_dir: pathlib.Path, job: Job, prereg: Prereg, *, pinned: str, commit: str
+) -> str:
     """GOOD, TODO, or raise Refused for a run directory in another state."""
     if not run_dir.exists() or not any(run_dir.iterdir()):
         return rewrite_ab.TODO
     run_json, clip = run_dir / "run.json", run_dir / "clip.mp4"
+    problems = ["no run.json and clip.mp4"]
     if run_json.is_file() and clip.is_file():
         run = rewrite_ab.read_object(run_json)
-        block = run.get(BLOCK) or {}
-        if (
-            run.get("status") == "ok"
-            and (run.get("output") or {}).get("sha256") == sha256(clip)
-            and block.get("prompt_sha256") == job.prompt_sha256
-            and run.get("seed") == job.pair.seed
-        ):
+        problems = a14b_problems(
+            run, job.pair, prereg, pinned=pinned, clip_sha=sha256(clip)
+        )
+        if (run.get(BLOCK) or {}).get("commit") != commit:
+            problems.append("another commit")
+        if not problems:
             return rewrite_ab.GOOD
     raise Refused(
-        f"{run_dir} holds a run that is not a good clip of this job. Look at "
-        "it, and move it away if it should be made again"
+        f"{run_dir} holds a run that is not a good clip of this job "
+        f"({'; '.join(problems)}). Look at it, and move it away if it should "
+        "be made again"
     )
 
 
@@ -452,26 +652,33 @@ def run(
     check_frozen(prereg_path, pinned=pinned, git=git)
     prereg = load_prereg(prereg_path)
     jobs = check_inputs(prereg, source_root=source_root, arms_file=arms_file)
+    commit = repo_commit(git)
     if dry_run:
         for n, job in enumerate(jobs, 1):
             logger.info("%s", job_line(n, job))
         logger.info(
-            "dry run: %d jobs to %s, root %s; no request sent, nothing written, "
-            "the worker claim not read",
+            "dry run: %d jobs to %s, root %s, commit %s; no request sent, nothing "
+            "written, the worker claim and server log not read",
             len(jobs),
             server,
             root,
+            commit,
         )
         return 0
-    why = deps.claim()
-    if why is not None:
-        raise Refused(why)
+    if commit.endswith("-dirty"):
+        raise Refused(f"the checkout is {commit}: a scored clip needs a clean commit")
+    check_claim(deps.claim)
+    loaded = lora_lines(deps.server_log())
     with rewrite_ab.clips_lock(root):
         link_fastwan(prereg, root, source_root)
         made = skipped = 0
         for n, job in enumerate(jobs, 1):
             out = root / "out" / A14B / job.pair.run
-            if run_state(out, job) == rewrite_ab.TODO:
+            if run_state(out, job, prereg, pinned=pinned, commit=commit) == (
+                rewrite_ab.TODO
+            ):
+                # The claim must still be this run's before each request.
+                check_claim(deps.claim)
                 logger.info("%s", job_line(n, job))
                 rc = deps.generate(make_plan(job, arms_file), server, out)
                 if rc != 0:
@@ -489,6 +696,9 @@ def run(
                     "prompt_sha256": job.prompt_sha256,
                     "seed": job.pair.seed,
                     "prompt_tokens_1567": job.tokens,
+                    "commit": commit,
+                    "claim": CLAIM_WHAT,
+                    "lora_check": loaded,
                 }
                 generate.write_json(run_json, record)
                 made += 1
@@ -516,12 +726,35 @@ class Scored:
     defects: int
 
 
+@dataclasses.dataclass(frozen=True)
+class Rule:
+    """The prereg's decision rule, as numbers."""
+
+    alpha: float
+    resamples: int
+    seed: int
+    min_effect: Fraction
+    passes: int
+
+    @classmethod
+    def of(cls, prereg: Prereg) -> Rule:
+        rule = prereg.data["decision_rule"]
+        return cls(
+            alpha=float(rule["alpha"]),
+            resamples=int(rule["bootstrap"]["resamples"]),
+            seed=int(rule["bootstrap"]["seed"]),
+            min_effect=Fraction(str(rule["min_effect"])),
+            passes=int(prereg.data["judging"]["passes"]),
+        )
+
+
 def load_scores(
-    prereg: Prereg, root: pathlib.Path, scores: pathlib.Path
-) -> dict[tuple[str, str, int], Scored]:
-    """(arm, prompt, seed) -> its score. Raise Refused for a missing or extra
-    score or run, or a score of another clip than the run on disk."""
-    want = {f"{p.run}.json" for p in prereg.pairs}
+    prereg: Prereg, root: pathlib.Path, scores: pathlib.Path, *, pinned: str
+) -> tuple[dict[tuple[str, str, int], Scored], set[str]]:
+    """((arm, prompt, seed) -> its score, the A14B runs' commits). Raise
+    Refused for a missing or extra score or run, a score of another clip than
+    the run on disk, or an A14B run that fails `a14b_problems`."""
+    want = {p.run for p in prereg.pairs}
     errors: list[str] = []
     for base, suffix in ((scores, ".json"), (root / "out", "")):
         if base.is_dir():
@@ -530,13 +763,15 @@ def load_scores(
         for arm in ARMS:
             if (base / arm).is_dir():
                 names = {p.name for p in (base / arm).iterdir()}
-                expect = {w.removesuffix(".json") + suffix for w in want}
+                expect = {w + suffix for w in want}
                 errors += [f"extra {base / arm / x}" for x in sorted(names - expect)]
     out: dict[tuple[str, str, int], Scored] = {}
+    commits: set[str] = set()
     for pair in prereg.pairs:
         for arm in ARMS:
             path = scores / arm / f"{pair.run}.json"
-            run_json = root / "out" / arm / pair.run / "run.json"
+            run_dir = root / "out" / arm / pair.run
+            run_json = run_dir / "run.json"
             if not path.is_file():
                 errors.append(f"no {path}")
                 continue
@@ -545,11 +780,23 @@ def load_scores(
                 continue
             data = rewrite_ab.read_object(path)
             run = rewrite_ab.read_object(run_json)
-            clip_sha = run.get("clip_sha256") or (run.get("output") or {}).get("sha256")
+            if arm == FASTWAN:
+                clip_sha = run.get("clip_sha256")
+                if clip_sha != pair.fastwan_clip_sha256:
+                    errors.append(
+                        f"{run_json} is not the FastWan clip the prereg names"
+                    )
+            else:
+                clip = run_dir / "clip.mp4"
+                clip_sha = (run.get("output") or {}).get("sha256")
+                on_disk = sha256(clip) if clip.is_file() else None
+                problems = a14b_problems(
+                    run, pair, prereg, pinned=pinned, clip_sha=on_disk
+                )
+                errors += [f"{run_json}: {why}" for why in problems]
+                commits.add(str((run.get(BLOCK) or {}).get("commit")))
             if data.get("clip_sha256") != clip_sha:
                 errors.append(f"{path} scores another clip than {run_json}")
-            if arm == FASTWAN and clip_sha != pair.fastwan_clip_sha256:
-                errors.append(f"{run_json} is not the FastWan clip the prereg names")
             items = {
                 int(i["n"]): bool(i["true"])
                 for i in data.get("items") or []
@@ -563,29 +810,60 @@ def load_scores(
                 rewrite_ab.Score(items), int(data.get("defects") or 0)
             )
     if errors:
-        raise Refused("the pass does not pair:\n  " + "\n  ".join(errors))
-    return out
+        raise Refused(f"{scores} does not pair:\n  " + "\n  ".join(errors))
+    return out, commits
 
 
-def verdict(diffs: Sequence[Fraction], alpha: float) -> str:
-    """The prereg's decision on the primary differences (A14B minus FastWan).
+@dataclasses.dataclass(frozen=True)
+class Decision:
+    verdict: str
+    wins: int
+    losses: int
+    ties: int
+    sign_p: float
+    wilcoxon_p: float
+    mean: float
+    low: float
+    high: float
 
-    The sign test decides; a Wilcoxon result on the other side of alpha is
-    named beside the verdict, which stays the sign test's.
+
+def decide(by_prompt: Mapping[str, Sequence[Fraction]], rule: Rule) -> Decision:
+    """The prereg's verdict on the paired differences (A14B minus FastWan),
+    grouped by prompt (M4).
+
+    BETTER needs both: the pair-level exact sign test at p < alpha with A14B
+    ahead, and a 95% percentile bootstrap interval of the mean difference,
+    resampling the prompts (each prompt's seeds stay together), wholly above
+    0. WORSE is the mirror. Anything else is LEVEL. With equal seeds per
+    prompt, the mean of the prompt means is the mean of the pairs.
     """
+    diffs = [d for ds in by_prompt.values() for d in ds]
     wins = sum(d > 0 for d in diffs)
     losses = sum(d < 0 for d in diffs)
     p = paired_stats.sign_test(wins, losses)
     _, _, wp = paired_stats.wilcoxon(diffs)
-    if p < alpha and wins > losses:
-        out = f"A14B BETTER (sign test p = {p:.4f} < {alpha}, {wins} wins, {losses} losses)"
-    elif p < alpha and losses > wins:
-        out = f"A14B WORSE (sign test p = {p:.4f} < {alpha}, {wins} wins, {losses} losses)"
+    means = [float(sum(ds, Fraction(0)) / len(ds)) for ds in by_prompt.values()]
+    low, high = clip_judge_eval.bootstrap_interval(
+        means, n=rule.resamples, seed=rule.seed
+    )
+    mean = float(sum(diffs, Fraction(0)) / len(diffs))
+    if p < rule.alpha and wins > losses and low > 0:
+        verdict = "A14B BETTER"
+    elif p < rule.alpha and losses > wins and high < 0:
+        verdict = "A14B WORSE"
+    elif high < float(rule.min_effect):
+        verdict = (
+            f"LEVEL: a gain of +{float(rule.min_effect):.2f} or more is ruled out "
+            "(the interval's upper bound is below it). FastWan stays"
+        )
     else:
-        out = f"LEVEL: no difference shown (sign test p = {p:.4f}, not below {alpha})"
-    if (p < alpha) != (wp < alpha):
-        out += f"; Wilcoxon disagrees (p = {wp:.4f}), and the sign test decides"
-    return out
+        verdict = (
+            f"LEVEL, inconclusive: a gain of +{float(rule.min_effect):.2f} is not "
+            "ruled out. FastWan stays; A14B gets no more work without a new prereg"
+        )
+    return Decision(
+        verdict, wins, losses, len(diffs) - wins - losses, p, wp, mean, low, high
+    )
 
 
 def spread(values: Sequence[float]) -> str:
@@ -617,7 +895,10 @@ def report_numbers(prereg: Prereg, root: pathlib.Path) -> list[str]:
 
     rows = [
         (
-            f"{FASTWAN} seconds per clip (make_clip generate_s, #1567)",
+            (
+                f"{FASTWAN} seconds per clip (make_clip generate_s, #1567; another "
+                f"client than {A14B}'s, so not the same measurement)"
+            ),
             fast,
             "generate_s",
         ),
@@ -638,14 +919,47 @@ def report_numbers(prereg: Prereg, root: pathlib.Path) -> list[str]:
     return lines
 
 
+def mean_of(values: Sequence[Fraction]) -> Fraction:
+    return sum(values, Fraction(0)) / len(values)
+
+
 def analyze(
-    prereg: Prereg, root: pathlib.Path, scores: pathlib.Path, alpha: float
+    prereg: Prereg,
+    root: pathlib.Path,
+    passes: Sequence[pathlib.Path],
+    *,
+    prereg_path: pathlib.Path = PREREG,
+    pinned: str = PREREG_SHA256,
+    git: Git = default_git,
 ) -> list[str]:
-    root, scores = root.expanduser(), scores.expanduser()
-    got = load_scores(prereg, root, scores)
+    check_frozen(prereg_path, pinned=pinned, git=git)
+    rule = Rule.of(prereg)
+    if len(passes) != rule.passes:
+        raise Refused(f"the prereg names {rule.passes} blind passes, not {len(passes)}")
+    root = root.expanduser()
+    loaded: list[dict[tuple[str, str, int], Scored]] = []
+    commits: set[str] = set()
+    for path in passes:
+        got, seen = load_scores(prereg, root, path.expanduser(), pinned=pinned)
+        loaded.append(got)
+        commits |= seen
+    if len(commits) != 1 or any(c.endswith("-dirty") for c in commits):
+        raise Refused(
+            f"the A14B runs come from {sorted(commits)}, not one clean commit"
+        )
     setup = prereg.setup
+
+    def mean(arm: str, pair: Pair, only: Sequence[int] | None) -> Fraction:
+        return mean_of([p[(arm, *pair.key)].score.fraction(only) for p in loaded])
+
+    def defects(arm: str, pair: Pair) -> Fraction:
+        return mean_of([Fraction(p[(arm, *pair.key)].defects) for p in loaded])
+
     lines = [
-        f"# {setup.version}: {A14B} against {FASTWAN}, one blind pass ({scores})",
+        f"# {setup.version}: {A14B} against {FASTWAN}",
+        "",
+        f"Passes: {', '.join(str(p) for p in passes)}. A14B commit: {commits.pop()}.",
+        "Each share is the mean over the passes.",
         "",
         (
             f"| prompt | seed | {FASTWAN} action | {A14B} action | difference | "
@@ -653,42 +967,84 @@ def analyze(
         ),
         "|---|---|---|---|---|---|---|---|---|",
     ]
-    action: list[Fraction] = []
+    by_prompt: dict[str, list[Fraction]] = {name: [] for name in setup.prompts}
     every: list[Fraction] = []
     defect_diffs: list[Fraction] = []
     for pair in prereg.pairs:
-        f, a = got[(FASTWAN, *pair.key)], got[(A14B, *pair.key)]
         acts = setup.actions[pair.prompt]
-        d = a.score.fraction(acts) - f.score.fraction(acts)
-        action.append(d)
-        every.append(a.score.fraction() - f.score.fraction())
+        fa, aa = mean(FASTWAN, pair, acts), mean(A14B, pair, acts)
+        by_prompt[pair.prompt].append(aa - fa)
+        every.append(mean(A14B, pair, None) - mean(FASTWAN, pair, None))
+        fd, ad = defects(FASTWAN, pair), defects(A14B, pair)
         # Fewer defects is better: FastWan's minus A14B's, so a win is positive.
-        defect_diffs.append(Fraction(f.defects - a.defects))
+        defect_diffs.append(fd - ad)
         lines.append(
-            f"| {pair.prompt} | {pair.seed} | {rewrite_ab.fmt(f.score.fraction(acts))} "
-            f"| {rewrite_ab.fmt(a.score.fraction(acts))} | {float(d):+.3f} | "
-            f"{rewrite_ab.fmt(f.score.fraction())} | "
-            f"{rewrite_ab.fmt(a.score.fraction())} | {f.defects} | {a.defects} |"
+            f"| {pair.prompt} | {pair.seed} | {rewrite_ab.fmt(fa)} | "
+            f"{rewrite_ab.fmt(aa)} | {float(aa - fa):+.3f} | "
+            f"{rewrite_ab.fmt(mean(FASTWAN, pair, None))} | "
+            f"{rewrite_ab.fmt(mean(A14B, pair, None))} | {float(fd):.1f} | "
+            f"{float(ad):.1f} |"
         )
-    n = len(prereg.pairs)
-    total = {arm: sum(got[(arm, *p.key)].defects for p in prereg.pairs) for arm in ARMS}
+    action = [d for ds in by_prompt.values() for d in ds]
+    n = len(action)
+    d = decide(by_prompt, rule)
+    prompt_means = {name: mean_of(ds) for name, ds in by_prompt.items()}
+    up = sum(m > 0 for m in prompt_means.values())
+    down = sum(m < 0 for m in prompt_means.values())
+    loo = [
+        float(
+            mean_of([x for other, ds in by_prompt.items() if other != name for x in ds])
+        )
+        for name in by_prompt
+    ]
+    carriers = sorted(
+        {name for name, ds in by_prompt.items() if any(x > 0 for x in ds)}
+    )
     lines += [
         "",
-        "## Primary",
-        *rewrite_ab.paired_lines("action share (primary)", action, n, A14B),
-        f"Verdict: {verdict(action, alpha)}",
+        "## Primary (gated)",
+        (
+            f"action share: {A14B} wins {d.wins}, loses {d.losses}, ties {d.ties} of "
+            f"{n} pairs; mean difference {d.mean:+.3f}"
+        ),
+        (
+            f"pair-level sign test p = {d.sign_p:.4f} (two-sided, exact, ties "
+            f"dropped); 95% bootstrap interval of the mean, prompts resampled "
+            f"({rule.resamples} resamples, seed {rule.seed}): "
+            f"[{d.low:+.3f}, {d.high:+.3f}]"
+        ),
+        f"Verdict: {d.verdict}",
         "",
-        "## Secondary",
+        "## Reported, not gated",
+        (
+            f"prompt-level sign test over the {len(prompt_means)} prompt means: "
+            f"{A14B} ahead on {up}, behind on {down}, p = "
+            f"{paired_stats.sign_test(up, down):.4f}"
+        ),
+        (f"leave-one-prompt-out mean difference: {min(loo):+.3f} to {max(loo):+.3f}"),
+        f"prompts with at least one {A14B} win: {len(carriers)} ({', '.join(carriers)})",
+        *rewrite_ab.paired_lines("action share (Wilcoxon here)", action, n, A14B),
         *rewrite_ab.paired_lines("all items", every, n, A14B),
         *rewrite_ab.paired_lines("defects (fewer wins)", defect_diffs, n, A14B),
-        (
-            f"defects in all: {FASTWAN} {total[FASTWAN]}, {A14B} {total[A14B]} "
-            f"over {n} clips each"
-        ),
-        "",
-        "## Report",
-        *report_numbers(prereg, root),
     ]
+    for i, got in enumerate(loaded, 1):
+        per_pass = [
+            got[(A14B, *p.key)].score.fraction(setup.actions[p.prompt])
+            - got[(FASTWAN, *p.key)].score.fraction(setup.actions[p.prompt])
+            for p in prereg.pairs
+        ]
+        lines += rewrite_ab.paired_lines(f"pass {i} action share", per_pass, n, A14B)
+    if len(loaded) == 2:
+        gap, top, same, total = rewrite_ab.agreement(
+            {k: v.score for k, v in loaded[0].items()},
+            {k: v.score for k, v in loaded[1].items()},
+        )
+        lines.append(
+            f"agreement, pass 1 and pass 2: per-clip fraction differs by "
+            f"{rewrite_ab.fmt(gap)} on average (max {rewrite_ab.fmt(top)}); "
+            f"{same} of {total} items scored the same"
+        )
+    lines += ["", "## Report", *report_numbers(prereg, root)]
     return lines
 
 
@@ -708,6 +1064,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "inputs", help="print the prereg's inputs block from the #1567 files"
     )
+    sub.add_parser("claim", help=f"take the worker's session claim ({CLAIM_WHAT})")
+    sub.add_parser("release", help="drop the worker's session claim")
     r = sub.add_parser("run", help="the A14B arm: 30 clips, then frames")
     r.add_argument("--server", default=DEFAULT_SERVER, help=f"default {DEFAULT_SERVER}")
     r.add_argument(
@@ -715,19 +1073,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="check the guards and list the 30 jobs; no request, no write",
     )
-    a = sub.add_parser("analyze", help="the prereg's numbers from one blind pass")
+    a = sub.add_parser("analyze", help="the prereg's numbers from the blind passes")
     a.add_argument(
         "--scores",
         type=pathlib.Path,
+        nargs="+",
         required=True,
-        help="the judge.py ingest --scores-root of the blind pass",
+        help="the judge.py ingest --scores-root of each blind pass, in order",
     )
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    logs.configure(fmt=logs.FORMAT if args.cmd == "run" else logs.PLAIN)
+    logs.configure(fmt=logs.PLAIN if args.cmd in ("inputs", "analyze") else logs.FORMAT)
     try:
         if args.cmd == "inputs":
             setup = load_setup(PREREG, rewrite_ab.read_object(PREREG))
@@ -735,6 +1094,8 @@ def main(argv: list[str] | None = None) -> int:
             logger.info("%s", json.dumps(block, indent=2))
             logger.info("recipe sha256: %s", recipe_sha256())
             return 0
+        if args.cmd in ("claim", "release"):
+            return claim_command("acquire" if args.cmd == "claim" else "release")
         if args.cmd == "run":
             return run(
                 root=args.root,
@@ -742,9 +1103,7 @@ def main(argv: list[str] | None = None) -> int:
                 server=args.server,
                 dry_run=args.dry_run,
             )
-        prereg = load_prereg(PREREG)
-        alpha = float(prereg.data["decision_rule"]["alpha"])
-        for line in analyze(prereg, args.root, args.scores, alpha):
+        for line in analyze(load_prereg(PREREG), args.root, args.scores):
             logger.info("%s", line)
         return 0
     except (Refused, InsideRepo) as err:
