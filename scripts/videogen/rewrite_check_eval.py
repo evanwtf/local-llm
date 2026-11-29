@@ -12,9 +12,14 @@ match the stored text.
 
 For each check it reports:
 - **Against the labels** (any of categories a-d is a failure): the
-  confusion table, precision, recall and F1. `unknown` counts as a flag,
-  as in make_clip, where an unknown check is retried and then falls back;
-  the table gives the unknown count too.
+  confusion table, precision and recall with Wilson 95% intervals, and
+  F1. `unknown` counts as a flag (an unread check proves nothing); the
+  table gives the unknown count too.
+- **Ablation** (`--ablate`): the heuristic with each list removed or cut,
+  to show where its true positives come from. No server.
+- **Within each prompt**: the action share of the clips of labeled
+  failures minus that of the passes, and the posture item of the #1562
+  penguin, which the rubric cannot see.
 - **Cost**: seconds per check (the LLM's round trip; the heuristic's CPU).
 - **Against the blind scores**: per pass, the mean action-item score
   (the share of the prompt's `action_items` the judge marked true) of the
@@ -37,8 +42,10 @@ import dataclasses
 import hashlib
 import json
 import logging
+import math
 import pathlib
 import statistics
+import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -148,14 +155,28 @@ def action_score(score: Mapping[str, Any], items: Sequence[int]) -> float:
     return sum(truth[n] for n in items) / len(items)
 
 
-def load_scores(
-    cases: Sequence[Case], roots: Mapping[str, pathlib.Path]
-) -> dict[str, dict[int, float]]:
-    """{case key: {pass: action-item score}}, for the passes on disk."""
+@dataclasses.dataclass(frozen=True)
+class Scores:
+    """The blind scores of the clips made from the labeled rewrites."""
+
+    #: {case key: {pass: action-item share}}
+    action: dict[str, dict[int, float]]
+    #: {case key: {pass: {checklist number: true}}}
+    items: dict[str, dict[int, dict[int, bool]]]
+    #: The score files that were not on disk, as paths.
+    missing: list[str]
+
+
+def load_scores(cases: Sequence[Case], roots: Mapping[str, pathlib.Path]) -> Scores:
+    """The scores of each case's clip in each pass. A missing file is
+    listed in `missing` (the report counts it), never skipped silently."""
     items = {s: action_items(p) for s, p in PROMPTS.items()}
-    out: dict[str, dict[int, float]] = {}
+    action: dict[str, dict[int, float]] = {}
+    truths: dict[str, dict[int, dict[int, bool]]] = {}
+    missing: list[str] = []
     for case in cases:
         per: dict[int, float] = {}
+        per_items: dict[int, dict[int, bool]] = {}
         for n in PASSES:
             path = (
                 roots[case.set]
@@ -163,11 +184,17 @@ def load_scores(
                 / case.arm
                 / f"{case.prompt}-s{case.seed}.json"
             )
-            if path.is_file():
-                score = json.loads(path.read_text(encoding="utf-8"))
-                per[n] = action_score(score, items[case.set][case.prompt])
-        out[case.key] = per
-    return out
+            if not path.is_file():
+                missing.append(str(path))
+                continue
+            score = json.loads(path.read_text(encoding="utf-8"))
+            per[n] = action_score(score, items[case.set][case.prompt])
+            per_items[n] = {int(i["n"]): bool(i["true"]) for i in score["items"]}
+        action[case.key] = per
+        truths[case.key] = per_items
+    if missing:
+        logger.warning("%d score files are missing", len(missing))
+    return Scores(action, truths, missing)
 
 
 # --- the math --------------------------------------------------------------
@@ -202,7 +229,7 @@ class Confusion:
 
 
 def flagged(status: str) -> bool:
-    """A fail or an unknown is a flag: make_clip retries both."""
+    """A fail or an unknown is a flag: an unread check proves nothing."""
     return status in (rewrite_check.FAIL, rewrite_check.UNKNOWN)
 
 
@@ -245,6 +272,108 @@ def split_scores(flags: Sequence[bool], scores: Sequence[float | None]) -> Split
     return Split(len(yes), mean(yes), len(no), mean(no))
 
 
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
+    """The Wilson score interval of k successes in n (95% for z = 1.96)."""
+    if n == 0:
+        return None
+    p = k / n
+    denom = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / denom
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+#: The words of TYPE_CONFLICTS that the rubric itself names as examples
+#: (category d). They are cut together in one ablation.
+RUBRIC_TYPE_WORDS = frozenset(
+    ("cart", "double-bladed", "double bladed", "oar", "oars", "spatula")
+)
+
+
+def ablations() -> list[tuple[str, rewrite_check.Lists]]:
+    """The heuristic with one part removed or cut, to show where its true
+    positives come from (#1576 review). The module's lists stay as they are."""
+    cut_types = {
+        obj: tuple(w for w in words if w not in RUBRIC_TYPE_WORDS)
+        for obj, words in rewrite_check.TYPE_CONFLICTS.items()
+    }
+    no_sled = {k: v for k, v in rewrite_check.POSTURE_CONFLICTS.items() if k != "sled"}
+    return [
+        ("full", rewrite_check.Lists()),
+        ("word check only", rewrite_check.Lists(posture={}, types={})),
+        ("without TYPE_CONFLICTS", rewrite_check.Lists(types={})),
+        (
+            "without cart, double-bladed, oar and spatula",
+            rewrite_check.Lists(types=cut_types),
+        ),
+        (
+            "and without the sled posture entry",
+            rewrite_check.Lists(types=cut_types, posture=no_sled),
+        ),
+        ("without SYNONYMS", rewrite_check.Lists(synonyms={})),
+    ]
+
+
+def prompt_deltas(
+    cases: Sequence[Case], action: Mapping[str, Mapping[int, float]]
+) -> list[tuple[str, int, int, float]]:
+    """Per prompt with labeled failures and passes: (prompt, fail clips,
+    pass clips, mean action share of the fail clips minus that of the pass
+    clips). Both passes are pooled; each set's prompt is its own group."""
+    groups: dict[str, tuple[list[float], list[float]]] = {}
+    for case in cases:
+        fail, ok = groups.setdefault(f"{case.set}/{case.prompt}", ([], []))
+        (fail if case.fail else ok).extend(action[case.key].values())
+    out = []
+    for name, (fail, ok) in groups.items():
+        if fail and ok:
+            out.append(
+                (
+                    name,
+                    len(fail),
+                    len(ok),
+                    statistics.fmean(fail) - statistics.fmean(ok),
+                )
+            )
+    return sorted(out, key=lambda r: -r[3])
+
+
+#: Checklist items about a posture, read on their own in the report: the
+#: 1562 penguin's item 4 (it sits or lies on the sled) is not one of
+#: meme-v1's action items, so the action share does not show it.
+POSTURE_ITEMS = {("1562", "penguin-sled"): 4}
+
+
+def duplicate_texts(cases: Sequence[Case]) -> list[list[str]]:
+    """Case keys whose rewrite text is the same, in groups of two or more."""
+    by: dict[str, list[str]] = {}
+    for case in cases:
+        by.setdefault(hashlib.sha256(case.rewrite.encode()).hexdigest(), []).append(
+            case.key
+        )
+    return [[sha[:8], *keys] for sha, keys in sorted(by.items()) if len(keys) > 1]
+
+
+def repo_commit(repo: pathlib.Path = make_clip.REPO) -> str:
+    """HEAD of the checkout that ran the eval, with -dirty when it differs."""
+    try:
+        head = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        dirty = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as err:
+        return f"unknown ({err})"
+    return head + ("-dirty" if dirty else "")
+
+
 # --- the run ---------------------------------------------------------------
 
 
@@ -253,21 +382,29 @@ def fmt(x: float | None, digits: int = 3) -> str:
 
 
 def reused_llm(path: pathlib.Path) -> dict[str, rewrite_check.Verdict]:
-    """The llm verdicts of an earlier eval.jsonl, by case key."""
+    """The llm verdicts of an earlier eval.jsonl, by case key. Raise Refused
+    for a file that is not readable or a row without the verdict's fields."""
     out: dict[str, rewrite_check.Verdict] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        row = json.loads(line)
-        v = row["llm"]
-        if v is None:
-            continue
-        out[row["key"]] = rewrite_check.Verdict(
-            v["check"],
-            v["status"],
-            tuple(rewrite_check.Miss(**m) for m in v["misses"]),
-            v["error"],
-            v["seconds"],
-            v["raw"],
-        )
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as err:
+        raise Refused(f"{path} is not readable: {err}") from err
+    for n, line in enumerate(lines, 1):
+        try:
+            row = json.loads(line)
+            v = row["llm"]
+            if v is None:
+                continue
+            out[row["key"]] = rewrite_check.Verdict(
+                v["check"],
+                v["status"],
+                tuple(rewrite_check.Miss(**m) for m in v["misses"]),
+                v["error"],
+                v["seconds"],
+                v["raw"],
+            )
+        except (ValueError, KeyError, TypeError) as err:
+            raise Refused(f"{path}:{n} is not an eval.jsonl row: {err!r}") from err
     return out
 
 
@@ -284,6 +421,8 @@ def run_checks(
         verdicts: list[rewrite_check.Verdict] = []
         for n, case in enumerate(cases, 1):
             if check == rewrite_check.LLM and reuse is not None:
+                if case.key not in reuse:
+                    raise Refused(f"the reused llm verdicts have no {case.key}")
                 verdict = reuse[case.key]
             else:
                 verdict = rewrite_check.run_check(
@@ -303,33 +442,81 @@ def run_checks(
     return out
 
 
+def interval(k: int, n: int) -> str:
+    ci = wilson(k, n)
+    return "—" if ci is None else f"{ci[0]:.2f}–{ci[1]:.2f}"
+
+
+def confusion_row(name: str, c: Confusion) -> str:
+    return (
+        f"| {name} | {c.tp} | {c.fp} | {c.fn} | {c.tn} | {c.unknown} | "
+        f"{fmt(c.precision)} | {interval(c.tp, c.tp + c.fp)} | "
+        f"{fmt(c.recall)} | {interval(c.tp, c.tp + c.fn)} | {fmt(c.f1)} |"
+    )
+
+
+CONFUSION_HEAD = [
+    "| check | TP | FP | FN | TN | unknown | precision | 95% CI | recall | 95% CI | F1 |",
+    "|---|---|---|---|---|---|---|---|---|---|---|",
+]
+
+
 def report(
     cases: Sequence[Case],
     verdicts: Mapping[str, Sequence[rewrite_check.Verdict]],
-    scores: Mapping[str, Mapping[int, float]],
+    scores: Scores,
     *,
     header: Sequence[str] = (),
+    ablate: bool = False,
 ) -> str:
     truth = [c.fail for c in cases]
+    fail_prompts = sorted({c.prompt for c in cases if c.fail})
     lines = [
         "# Rewrite check: measured on 78 stored rewrites (#1576)",
         "",
         *header,
+        f"Score files missing: {len(scores.missing)}"
+        + (
+            ": " + ", ".join(f"`{m}`" for m in scores.missing)
+            if scores.missing
+            else "."
+        ),
         "",
-        f"Labels: {sum(truth)} of {len(cases)} rewrites fail by the rubric.",
-        "A check's `unknown` counts as a flag (make_clip retries it).",
-        "",
-        "## Against the labels",
-        "",
-        "| check | TP | FP | FN | TN | unknown | precision | recall | F1 |",
-        "|---|---|---|---|---|---|---|---|---|",
+        (
+            f"Labels: {sum(truth)} of {len(cases)} rewrites fail by the rubric. "
+            f"The failures come from {len(fail_prompts)} prompts: "
+            f"{', '.join(fail_prompts)}."
+        ),
+        "A check's `unknown` counts as a flag. Intervals are Wilson 95%.",
     ]
-    for check, vs in verdicts.items():
-        c = confusion([v.status for v in vs], truth)
+    for dup in duplicate_texts(cases):
         lines.append(
-            f"| {check} | {c.tp} | {c.fp} | {c.fn} | {c.tn} | {c.unknown} | "
-            f"{fmt(c.precision)} | {fmt(c.recall)} | {fmt(c.f1)} |"
+            f"Same rewrite text (sha256 {dup[0]}…): "
+            + ", ".join(f"`{k}`" for k in dup[1:])
+            + "."
         )
+    lines += ["", "## Against the labels", "", *CONFUSION_HEAD]
+    for check, vs in verdicts.items():
+        lines.append(confusion_row(check, confusion([v.status for v in vs], truth)))
+    if ablate:
+        lines += [
+            "",
+            "## Heuristic ablation",
+            "",
+            "The heuristic with one list removed or cut; the module's lists are",
+            "unchanged. 'and without the sled posture entry' also cuts the",
+            "example words of the row above it. The lists were written after",
+            "the 78 rewrites were read; 7 of the 9 true positives come from the",
+            "rubric's own examples (the sled posture, cart, double-bladed oar,",
+            "spatula), so the full row's recall is an upper bound.",
+            "",
+            *CONFUSION_HEAD,
+        ]
+        for name, lists in ablations():
+            statuses = [
+                rewrite_check.heuristic(c.short, c.rewrite, lists).status for c in cases
+            ]
+            lines.append(confusion_row(name, confusion(statuses, truth)))
     lines += [
         "",
         "## Cost",
@@ -358,11 +545,41 @@ def report(
     rows += [(k, [flagged(v.status) for v in vs]) for k, vs in verdicts.items()]
     for name, flags in rows:
         for n in PASSES:
-            s = split_scores(flags, [scores[c.key].get(n) for c in cases])
+            s = split_scores(flags, [scores.action[c.key].get(n) for c in cases])
             lines.append(
                 f"| {name} | {n} | {s.flagged_n} | {fmt(s.flagged_mean)} | "
                 f"{s.passed_n} | {fmt(s.passed_mean)} |"
             )
+    lines += [
+        "",
+        "## Within each prompt",
+        "",
+        "Mean action share of the clips of labeled failures minus that of the",
+        "clips of the passes of the same prompt, both passes pooled. A",
+        "negative number means the failures scored lower.",
+        "",
+        "| prompt | fail clips | pass clips | fail − pass |",
+        "|---|---|---|---|",
+    ]
+    for name, n_fail, n_ok, delta in prompt_deltas(cases, scores.action):
+        lines.append(f"| {name} | {n_fail} | {n_ok} | {delta:+.3f} |")
+    for (set_, prompt), item in POSTURE_ITEMS.items():
+        group = [c for c in cases if c.set == set_ and c.prompt == prompt]
+        if not group:
+            continue
+        marks = [
+            t[item] for c in group for t in scores.items[c.key].values() if item in t
+        ]
+        flagged_c = sum("c" in c.categories for c in group)
+        lines += [
+            "",
+            (
+                f"`{set_}/{prompt}` checklist item {item} (the posture): true in "
+                f"{sum(marks)} of {len(marks)} scored clips, while rubric c flags "
+                f"{flagged_c} of its {len(group)} rewrites. A posture failure "
+                "that the rewrite text does not state is outside the rubric."
+            ),
+        ]
     lines += ["", "## Each disagreement with the labels", ""]
     for check, vs in verdicts.items():
         for case, v in zip(cases, vs, strict=True):
@@ -378,7 +595,7 @@ def report(
 def jsonl_rows(
     cases: Sequence[Case],
     verdicts: Mapping[str, Sequence[rewrite_check.Verdict]],
-    scores: Mapping[str, Mapping[int, float]],
+    scores: Scores,
 ) -> list[dict[str, Any]]:
     rows = []
     for i, case in enumerate(cases):
@@ -391,7 +608,9 @@ def jsonl_rows(
                 "seed": case.seed,
                 "label_fail": case.fail,
                 "label_categories": list(case.categories),
-                "action_scores": {str(k): v for k, v in scores[case.key].items()},
+                "action_scores": {
+                    str(k): v for k, v in scores.action[case.key].items()
+                },
                 rewrite_check.HEURISTIC: (
                     verdicts[rewrite_check.HEURISTIC][i].to_row()
                     if rewrite_check.HEURISTIC in verdicts
@@ -431,6 +650,11 @@ def main(
         "--reuse-llm", type=pathlib.Path, help="an earlier eval.jsonl's llm verdicts"
     )
     p.add_argument("--overwrite", action="store_true")
+    p.add_argument(
+        "--ablate",
+        action="store_true",
+        help="add the heuristic with each list removed or cut (no server)",
+    )
     args = p.parse_args(argv)
     out = args.out.expanduser()
     roots = {"1567": args.root_1567.expanduser(), "1562": args.root_1562.expanduser()}
@@ -446,9 +670,13 @@ def main(
         return 2
     scores = load_scores(cases, roots)
     settings = rewrite_check.LlmSettings(args.server, args.model)
-    verdicts = run_checks(cases, args.checks, settings, reuse=reuse, post=post)
+    try:
+        verdicts = run_checks(cases, args.checks, settings, reuse=reuse, post=post)
+    except Refused as err:
+        logger.error("%s", err)
+        return 2
     header = [
-        f"Made {generate.iso(now())}.",
+        f"Made {generate.iso(now())}, from commit `{repo_commit()}`.",
         (
             f"Labels: `{args.labels.name}`, sha256 "
             f"`{hashlib.sha256(args.labels.read_bytes()).hexdigest()[:16]}`."
@@ -460,7 +688,7 @@ def main(
             + "."
         ),
     ]
-    text = report(cases, verdicts, scores, header=header)
+    text = report(cases, verdicts, scores, header=header, ablate=args.ablate)
     out.mkdir(parents=True, exist_ok=True)
     (out / "eval.md").write_text(text, encoding="utf-8")
     with (out / "eval.jsonl").open("w", encoding="utf-8") as fh:

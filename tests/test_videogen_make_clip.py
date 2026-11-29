@@ -230,6 +230,8 @@ def test_a_clip_is_saved_and_logged(tmp_path) -> None:
         "rewrite_check": None,
         "rewrite_check_verdicts": None,
         "rewrite_attempts": None,
+        "rewrite_check_failed": None,
+        "rewrite_check_reason": None,
         "seed": 424242,
         "arm": "fastwan-t2v",
         "arms_version": "fast-v1",
@@ -1150,30 +1152,11 @@ def test_the_cli_takes_the_rewrite_system(monkeypatch) -> None:
 SLED = "a penguin rides a sled"
 STANDS = "Wide shot. The penguin rides a sled down a hill. It stands upright."
 SITS = "Wide shot. The penguin rides a sled down a hill, sitting low."
+#: Two misses: the posture, and the sled is gone (the word check).
+WORSE = "Wide shot. The penguin rides down a hill. It stands upright."
 
 
-def check_reply(*, kept: bool = True, posture: bool = False) -> str:
-    """A well-formed reply of the LLM check."""
-    return json.dumps(
-        {
-            "items": [
-                {"kind": "subject", "item": "penguin", "kept": True, "evidence": ""},
-                {
-                    "kind": "action",
-                    "item": "rides a sled",
-                    "kept": kept,
-                    "evidence": "",
-                },
-            ],
-            "posture_conflict": posture,
-            "posture_evidence": "stands upright" if posture else "",
-            "prop_conflict": False,
-            "prop_evidence": "",
-        }
-    )
-
-
-def checked(check: str) -> make_clip.RewriteSettings:
+def checked(check: str = "heuristic") -> make_clip.RewriteSettings:
     return make_clip.RewriteSettings(server=LLM, check=check)
 
 
@@ -1181,6 +1164,11 @@ def test_the_check_is_off_by_default() -> None:
     """Off until a blind A/B shows that a check helps (#1576)."""
     assert make_clip.RewriteSettings().check == "off"
     assert make_clip.DEFAULT_REWRITE.check == "off"
+
+
+def test_make_clip_offers_no_llm_check() -> None:
+    """The llm check found 1 of 11 labeled failures (#1576)."""
+    assert make_clip.REWRITE_CHECKS == ("off", "heuristic")
 
 
 def test_with_the_check_off_the_row_says_so_and_one_rewrite_is_asked(
@@ -1192,13 +1180,14 @@ def test_with_the_check_off_the_row_says_so_and_one_rewrite_is_asked(
     assert len(fake.chats) == 1
     assert row["rewrite_check"] == "off"
     assert row["rewrite_check_verdicts"] is None
+    assert row["rewrite_check_failed"] is None
+    assert row["rewrite_check_reason"] is None
     assert row["rewrite_attempts"] == 1
-    assert "rewrite_check_failure" not in row
 
 
 def test_a_rewrite_that_passes_the_heuristic_is_sent(tmp_path) -> None:
     fake = Fake(chat=chat_reply(SITS))
-    result = rw_run(tmp_path, fake, SLED, rewrite=checked("heuristic"))
+    result = rw_run(tmp_path, fake, SLED, rewrite=checked())
     assert result.outcome == make_clip.OK
     assert len(fake.chats) == 1
     assert sent_prompt(fake) == SITS
@@ -1206,16 +1195,18 @@ def test_a_rewrite_that_passes_the_heuristic_is_sent(tmp_path) -> None:
     assert row["rewrite_outcome"] == "ok"
     assert row["rewrite_check"] == "heuristic"
     assert row["rewrite_attempts"] == 1
+    assert row["rewrite_check_failed"] is False
     [verdict] = row["rewrite_check_verdicts"]
     assert verdict["status"] == "pass" and verdict["check"] == "heuristic"
 
 
 def test_a_failed_check_retries_once_with_a_correction_naming_the_miss(
-    tmp_path,
+    tmp_path, caplog
 ) -> None:
-    fake = Fake()
+    fake = Fake(ticks=[10.0, 12.5, 20.0, 24.0, 30.0, 33.0, 100.0, 207.5])
     fake.chat_seq = [chat_reply(STANDS), chat_reply(SITS)]
-    result = rw_run(tmp_path, fake, SLED, rewrite=checked("heuristic"), seed=7)
+    with caplog.at_level("INFO", logger="videogen.make_clip"):
+        result = rw_run(tmp_path, fake, SLED, rewrite=checked(), seed=7)
     assert result.outcome == make_clip.OK
     assert len(fake.chats) == 2
     retry = fake.chats[1][1]
@@ -1230,93 +1221,88 @@ def test_a_failed_check_retries_once_with_a_correction_naming_the_miss(
     assert row["rewrite_outcome"] == "ok"
     assert row["rewrite"] == SITS
     assert row["rewrite_attempts"] == 2
+    assert row["rewrite_check_failed"] is False
+    assert row["rewrite_s"] == 6.5
     assert [v["status"] for v in row["rewrite_check_verdicts"]] == ["fail", "pass"]
     assert row["rewrite_check_verdicts"][0]["misses"][0]["kind"] == "posture"
+    # The log line gives the seconds of the rewrite it prints: the retry's.
+    assert any(r.getMessage().startswith("rewrite: 4.0 s") for r in caplog.records)
     # Both rewrites are in extend_prompt's log; the retry's has its correction.
     lines = (tmp_path / make_clip.REWRITE_LOG_NAME).read_text().splitlines()
     rw = [json.loads(line) for line in lines]
     assert [r["correction"] is None for r in rw] == [True, False]
 
 
-def test_a_second_failed_check_sends_the_raw_prompt(tmp_path) -> None:
+def test_two_flags_still_send_the_first_rewrite_not_the_raw_prompt(tmp_path) -> None:
+    """Fail open (#1576 review): on #1562 the raw clips scored 0.350 on the
+    action items, the rewrite clips 0.590."""
     fake = Fake()
-    fake.chat_seq = [chat_reply(STANDS), chat_reply(STANDS)]
-    result = rw_run(tmp_path, fake, SLED, rewrite=checked("heuristic"))
+    fake.chat_seq = [chat_reply(STANDS), chat_reply(WORSE)]
+    result = rw_run(tmp_path, fake, SLED, rewrite=checked())
     assert result.outcome == make_clip.OK
-    assert sent_prompt(fake) == SLED
+    assert sent_prompt(fake) == STANDS
     row = log_rows(tmp_path)[0]
-    assert row["rewrite_outcome"] == "failed"
-    assert row["rewrite_reason"].startswith("check: posture 'stands'")
-    assert row["prompt"] == SLED
+    assert row["rewrite_outcome"] == "ok"
+    assert row["rewrite_reason"] is None
+    assert row["prompt"] == STANDS
     assert row["rewrite"] == STANDS
     assert row["rewrite_attempts"] == 2
+    assert row["rewrite_check_failed"] is True
+    assert row["rewrite_check_reason"].startswith("first sent: posture 'stands'")
     assert [v["status"] for v in row["rewrite_check_verdicts"]] == ["fail", "fail"]
-    assert "rewrite_check_failure" not in row
+    assert row["rewrite_tokens"] == word_count(STANDS)
 
 
-def test_a_failed_retry_falls_back_and_says_why(tmp_path) -> None:
+def test_a_tie_sends_the_first_rewrite(tmp_path) -> None:
+    fake = Fake()
+    second = STANDS.replace("Wide shot.", "Close shot.")
+    fake.chat_seq = [chat_reply(STANDS), chat_reply(second)]
+    rw_run(tmp_path, fake, SLED, rewrite=checked())
+    assert sent_prompt(fake) == STANDS
+    assert log_rows(tmp_path)[0]["rewrite_check_reason"].startswith("first sent")
+
+
+def test_a_retry_with_fewer_misses_is_sent(tmp_path) -> None:
+    fake = Fake()
+    fake.chat_seq = [chat_reply(WORSE), chat_reply(STANDS)]
+    rw_run(tmp_path, fake, SLED, rewrite=checked())
+    assert sent_prompt(fake) == STANDS
+    row = log_rows(tmp_path)[0]
+    assert row["rewrite_outcome"] == "ok"
+    assert row["rewrite"] == STANDS
+    assert row["rewrite_check_failed"] is True
+    assert row["rewrite_check_reason"].startswith("retry sent: posture 'stands'")
+
+
+def test_a_failed_retry_sends_the_first_rewrite_and_says_why(tmp_path) -> None:
     fake = Fake()
     fake.chat_seq = [
         chat_reply(STANDS),
         extend_prompt.HttpReply(500, b"overloaded"),
     ]
-    rw_run(tmp_path, fake, SLED, rewrite=checked("heuristic"))
-    assert sent_prompt(fake) == SLED
+    rw_run(tmp_path, fake, SLED, rewrite=checked())
+    assert sent_prompt(fake) == STANDS
     row = log_rows(tmp_path)[0]
-    assert row["rewrite_outcome"] == "failed"
-    assert row["rewrite_reason"].startswith("check: posture 'stands'")
-    assert "the retry failed: failed: HTTP 500" in row["rewrite_reason"]
+    assert row["rewrite_outcome"] == "ok"
+    assert row["rewrite_check_failed"] is True
+    assert row["rewrite_check_reason"].startswith("posture 'stands'")
+    assert "the retry failed: failed: HTTP 500" in row["rewrite_check_reason"]
     assert len(row["rewrite_check_verdicts"]) == 1
 
 
-def test_the_llm_check_asks_the_same_server_at_temperature_zero(tmp_path) -> None:
+@pytest.mark.parametrize("check", ["llm", "vibes", ""])
+def test_an_unknown_check_falls_back_without_asking_the_llm(tmp_path, check) -> None:
+    """make_clip never raises for a bad request: an unknown check is refused
+    like an unknown system prompt variant."""
     fake = Fake()
-    fake.chat_seq = [chat_reply(SITS), chat_reply(check_reply())]
-    result = rw_run(tmp_path, fake, SLED, rewrite=checked("llm"))
+    result = rw_run(tmp_path, fake, SLED, rewrite=checked(check))
     assert result.outcome == make_clip.OK
-    assert len(fake.chats) == 2
-    url, body, _ = fake.chats[1]
-    assert url == LLM + "/v1/chat/completions"
-    assert body["temperature"] == 0
-    assert body["response_format"]["type"] == "json_schema"
-    assert SITS in body["messages"][1]["content"]
-    assert sent_prompt(fake) == SITS
-    [verdict] = log_rows(tmp_path)[0]["rewrite_check_verdicts"]
-    assert verdict["status"] == "pass" and verdict["check"] == "llm"
-
-
-def test_an_unknown_llm_check_is_no_pass(tmp_path) -> None:
-    """An unparsable check reply retries, like a fail: it proves nothing."""
-    fake = Fake()
-    fake.chat_seq = [
-        chat_reply(STANDS),
-        chat_reply("```json\n" + check_reply() + "\n```"),
-        chat_reply(SITS),
-        chat_reply(check_reply()),
-    ]
-    rw_run(tmp_path, fake, SLED, rewrite=checked("llm"))
-    assert len(fake.chats) == 4
-    assert sent_prompt(fake) == SITS
-    row = log_rows(tmp_path)[0]
-    statuses = [v["status"] for v in row["rewrite_check_verdicts"]]
-    assert statuses == ["unknown", "pass"]
-    assert "could not read" in fake.chats[2][1]["messages"][3]["content"]
-
-
-def test_an_llm_check_fail_twice_names_the_items(tmp_path) -> None:
-    fake = Fake()
-    fake.chat_seq = [
-        chat_reply(STANDS),
-        chat_reply(check_reply(posture=True)),
-        chat_reply(STANDS),
-        chat_reply(check_reply(kept=False, posture=True)),
-    ]
-    rw_run(tmp_path, fake, SLED, rewrite=checked("llm"))
+    assert fake.chats == []
     assert sent_prompt(fake) == SLED
     row = log_rows(tmp_path)[0]
     assert row["rewrite_outcome"] == "failed"
-    assert "action 'rides a sled'" in row["rewrite_reason"]
-    assert "posture 'stands upright'" in row["rewrite_reason"]
+    assert row["rewrite_reason"].startswith("refused: unknown rewrite check")
+    assert row["rewrite_check"] == check
 
 
 def test_the_cli_takes_the_rewrite_check(monkeypatch) -> None:
@@ -1327,12 +1313,13 @@ def test_the_cli_takes_the_rewrite_check(monkeypatch) -> None:
         return make_clip.Result(make_clip.OK, 3, None, 1.0, None)
 
     monkeypatch.setattr(make_clip, "make_clip", fake_make_clip)
-    assert make_clip.main(["a corgi", "--rewrite-check", "llm"]) == 0
-    assert got["rewrite"].check == "llm"
+    assert make_clip.main(["a corgi", "--rewrite-check", "heuristic"]) == 0
+    assert got["rewrite"].check == "heuristic"
     assert make_clip.main(["a corgi"]) == 0
     assert got["rewrite"].check == "off"
-    with pytest.raises(SystemExit):
-        make_clip.main(["a corgi", "--rewrite-check", "vibes"])
+    for bad in ("llm", "vibes"):
+        with pytest.raises(SystemExit):
+            make_clip.main(["a corgi", "--rewrite-check", bad])
 
 
 def test_the_cli_wants_the_rewrite_on_for_a_check() -> None:

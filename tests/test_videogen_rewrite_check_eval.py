@@ -209,7 +209,14 @@ def test_main_writes_the_report_and_refuses_to_overwrite(
 
     assert ev.main(argv, post=no_server) == 0
     text = (out / "eval.md").read_text()
-    assert "| heuristic | 1 | 0 | 0 | 0 | 0 | 1.000 | 1.000 | 1.000 |" in text
+    assert (
+        "| heuristic | 1 | 0 | 0 | 0 | 0 | 1.000 | 0.21–1.00 | 1.000 | 0.21–1.00 "
+        "| 1.000 |" in text
+    )
+    # One score file of two passes is on disk; the other is counted, not skipped.
+    assert "Score files missing: 1: " in text
+    assert "scores-2/rewrite-v1/penguin-sled-s2.json" in text
+    assert "from commit `" in text
     # meme-v2 penguin-sled action items are 4, 5, 7, 8; item 4 is false.
     assert "| heuristic | 1 | 1 | 0.750 | 0 | — |" in text
     [row] = [json.loads(line) for line in (out / "eval.jsonl").read_text().splitlines()]
@@ -251,10 +258,147 @@ def test_main_reuses_stored_llm_verdicts(tmp_path: pathlib.Path) -> None:
     argv = [*base, "--out", str(out), "--reuse-llm", str(earlier)]
     assert ev.main(argv, post=no_server) == 0
     text = (out / "eval.md").read_text()
-    assert "| llm | 1 | 0 | 0 | 0 | 0 | 1.000 | 1.000 | 1.000 |" in text
+    assert "| llm | 1 | 0 | 0 | 0 | 0 | 1.000 | 0.21–1.00 | 1.000 |" in text
     assert "| llm | 3.500 |" in text
 
 
 def test_main_refuses_an_output_inside_the_repo(tmp_path: pathlib.Path) -> None:
     assert ev.main(["--out", str(ROOT / "scratch-1576"), "--checks", "heuristic"]) == 2
     assert not (ROOT / "scratch-1576").exists()
+
+
+def test_reused_verdicts_without_a_case_are_refused(tmp_path: pathlib.Path) -> None:
+    roots = store(tmp_path / "data")
+    base = [
+        "--labels",
+        str(label_file(tmp_path)),
+        "--root-1567",
+        str(roots["1567"]),
+        "--root-1562",
+        str(roots["1562"]),
+        "--out",
+        str(tmp_path / "out"),
+        "--reuse-llm",
+    ]
+    other = tmp_path / "other.jsonl"
+    other.write_text(json.dumps({"key": "1567/x/y-s1", "llm": None}) + "\n")
+    assert ev.main([*base, str(other)]) == 2
+    broken = tmp_path / "broken.jsonl"
+    broken.write_text(json.dumps({"key": "k", "llm": {"check": "llm"}}) + "\n")
+    with pytest.raises(Refused, match="broken.jsonl:1"):
+        ev.reused_llm(broken)
+    assert ev.main([*base, str(broken)]) == 2
+    with pytest.raises(Refused, match="not readable"):
+        ev.reused_llm(tmp_path / "absent.jsonl")
+
+
+# --- the review's additions: intervals, ablation, deltas ------------------------
+
+
+def test_the_wilson_interval_matches_known_values() -> None:
+    """Anchor the values the #1576 review computed by hand."""
+    lo, hi = ev.wilson(9, 12) or (0, 0)
+    assert (round(lo, 2), round(hi, 2)) == (0.47, 0.91)
+    lo, hi = ev.wilson(9, 11) or (0, 0)
+    assert (round(lo, 2), round(hi, 2)) == (0.52, 0.95)
+    lo, hi = ev.wilson(1, 11) or (0, 0)
+    assert (round(lo, 3), round(hi, 2)) == (0.016, 0.38)
+    assert ev.wilson(0, 0) is None
+    lo, hi = ev.wilson(0, 5) or (1, 1)
+    assert lo == 0.0 and hi < 1.0
+
+
+def test_the_ablations_leave_the_module_lists_alone() -> None:
+    before = (
+        dict(rewrite_check.TYPE_CONFLICTS),
+        dict(rewrite_check.POSTURE_CONFLICTS),
+        dict(rewrite_check.SYNONYM_INDEX),
+    )
+    names = [name for name, _ in ev.ablations()]
+    assert names[0] == "full" and len(names) == 6
+    after = (
+        dict(rewrite_check.TYPE_CONFLICTS),
+        dict(rewrite_check.POSTURE_CONFLICTS),
+        dict(rewrite_check.SYNONYM_INDEX),
+    )
+    assert before == after
+
+
+def test_each_ablation_turns_its_part_off() -> None:
+    lists = dict(ev.ablations())
+    short = "a bear pushes a wheelbarrow down a lane"
+    cart = "A bear pushes a wheelbarrow down a lane. The cart rolls."
+    assert not rewrite_check.heuristic(short, cart, lists["full"]).passed
+    assert rewrite_check.heuristic(
+        short, cart, lists["without cart, double-bladed, oar and spatula"]
+    ).passed
+    sled = "a penguin rides a sled"
+    stands = "A penguin rides a sled. It stands."
+    assert not rewrite_check.heuristic(sled, stands, lists["full"]).passed
+    assert rewrite_check.heuristic(
+        sled, stands, lists["and without the sled posture entry"]
+    ).passed
+    glides = "A penguin glides on a sled."
+    assert rewrite_check.heuristic(sled, glides, lists["full"]).passed
+    assert not rewrite_check.heuristic(sled, glides, lists["without SYNONYMS"]).passed
+
+
+def case(prompt: str, seed: int, fail: bool, text: str = "t") -> ev.Case:
+    return ev.Case("1567", "a", prompt, seed, "s", text, fail, ("c",) if fail else ())
+
+
+def test_prompt_deltas_pool_the_passes_within_a_prompt() -> None:
+    cases = [
+        case("p", 1, True),
+        case("p", 2, False),
+        case("p", 3, False),
+        case("q", 1, False),
+    ]
+    action = {
+        cases[0].key: {1: 0.5, 2: 0.25},
+        cases[1].key: {1: 1.0, 2: 0.5},
+        cases[2].key: {1: 0.5},
+        cases[3].key: {1: 0.0},
+    }
+    [(name, n_fail, n_ok, delta)] = ev.prompt_deltas(cases, action)
+    assert (name, n_fail, n_ok) == ("1567/p", 2, 3)
+    assert delta == pytest.approx(0.375 - 2.0 / 3)
+
+
+def test_duplicate_texts_are_grouped() -> None:
+    cases = [
+        case("p", 1, False, "same"),
+        case("q", 2, False, "same"),
+        case("r", 3, False),
+    ]
+    [group] = ev.duplicate_texts(cases)
+    assert group[0] == hashlib.sha256(b"same").hexdigest()[:8]
+    assert group[1:] == ["1567/a/p-s1", "1567/a/q-s2"]
+
+
+def test_the_repo_commit_is_a_sha() -> None:
+    commit = ev.repo_commit()
+    assert len(commit.removesuffix("-dirty")) == 40
+
+
+def test_ablate_adds_its_table(tmp_path: pathlib.Path) -> None:
+    roots = store(tmp_path / "data")
+    out = tmp_path / "out"
+    argv = [
+        "--labels",
+        str(label_file(tmp_path)),
+        "--root-1567",
+        str(roots["1567"]),
+        "--root-1562",
+        str(roots["1562"]),
+        "--out",
+        str(out),
+        "--checks",
+        "heuristic",
+        "--ablate",
+    ]
+    assert ev.main(argv) == 0
+    text = (out / "eval.md").read_text()
+    assert "## Heuristic ablation" in text
+    assert "| without SYNONYMS | 1 |" in text
+    assert "7 of the 9 true positives" in text

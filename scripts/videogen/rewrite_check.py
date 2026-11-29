@@ -40,6 +40,8 @@ a JSON schema in `response_format`. The reply is parsed strictly
 (`parse_llm_reply`): anything but the exact JSON shape, or a list with no
 subject or no action, is `unknown`, never a pass. So is a request that
 fails.
+make_clip does not offer this check: on the 78 labeled rewrites it found
+1 of 11 failures, because it reads the needed posture from the rewrite.
 
 Every check returns a `Verdict`: `pass`, `fail` or `unknown`, the items that
 missed and why, and the seconds it took.
@@ -60,7 +62,7 @@ import pathlib
 import re
 import sys
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
@@ -285,9 +287,11 @@ def words(text: str) -> list[str]:
     return WORD.findall(text.lower().replace("’", "'"))
 
 
-def _synonym_index() -> dict[str, frozenset[str]]:
+def _synonym_index(
+    synonyms: tuple[tuple[str, ...], ...] = SYNONYMS,
+) -> dict[str, frozenset[str]]:
     index: dict[str, set[str]] = {}
-    for group in SYNONYMS:
+    for group in synonyms:
         stems = {stem(w) for w in group}
         for s in stems:
             index.setdefault(s, set()).update(stems)
@@ -297,10 +301,12 @@ def _synonym_index() -> dict[str, frozenset[str]]:
 SYNONYM_INDEX = _synonym_index()
 
 
-def alternatives(word: str) -> frozenset[str]:
+def alternatives(
+    word: str, index: Mapping[str, frozenset[str]] = SYNONYM_INDEX
+) -> frozenset[str]:
     """The stems that keep `word`: its own and its synonyms'."""
     s = stem(word)
-    return SYNONYM_INDEX.get(s, frozenset()) | {s}
+    return index.get(s, frozenset()) | {s}
 
 
 def content_words(short: str) -> list[str]:
@@ -385,18 +391,37 @@ def _phrase_in(phrase: str, text: str) -> bool:
     return re.search(r"\b" + re.escape(phrase) + r"\b", text) is not None
 
 
-def heuristic(short: str, rewrite: str) -> Verdict:
-    """The word-level check. Never raises; an empty input is a fail."""
+@dataclasses.dataclass(frozen=True)
+class Lists:
+    """The heuristic's lists. The default is the module's lists; the eval's
+    `--ablate` measures the check with a list removed or cut (#1576)."""
+
+    synonyms: Mapping[str, frozenset[str]] = dataclasses.field(
+        default_factory=lambda: SYNONYM_INDEX
+    )
+    posture: Mapping[str, tuple[str, ...]] = dataclasses.field(
+        default_factory=lambda: POSTURE_CONFLICTS
+    )
+    types: Mapping[str, tuple[str, ...]] = dataclasses.field(
+        default_factory=lambda: TYPE_CONFLICTS
+    )
+
+
+def heuristic(short: str, rewrite: str, lists: Lists | None = None) -> Verdict:
+    """The word-level check. Never raises. An empty short prompt has nothing
+    to check, so any rewrite passes it; an empty rewrite fails a short
+    prompt with content words."""
+    lists = lists or Lists()
     t0 = time.monotonic()
     misses: list[Miss] = []
     rewrite_stems = {stem(w) for w in words(rewrite)}
     for w in content_words(short):
-        if not alternatives(w) & rewrite_stems:
+        if not alternatives(w, lists.synonyms) & rewrite_stems:
             misses.append(Miss("word", w, "not in the rewrite, nor a synonym"))
     short_stems = {stem(w) for w in words(short)}
     subject = {stem(w) for w in subject_words(short)}
     lower = rewrite.lower().replace("’", "'")
-    for obj, conflicts in POSTURE_CONFLICTS.items():
+    for obj, conflicts in lists.posture.items():
         if stem(obj) not in short_stems:
             continue
         for sentence in SENTENCE.split(lower):
@@ -411,7 +436,7 @@ def heuristic(short: str, rewrite: str) -> Verdict:
                     Miss("posture", hit, f"conflicts with the action on the {obj}")
                 )
                 break
-    for obj, conflicts in TYPE_CONFLICTS.items():
+    for obj, conflicts in lists.types.items():
         if stem(obj) not in short_stems:
             continue
         for c in conflicts:
@@ -669,12 +694,6 @@ def correction(verdict: Verdict) -> str:
     else:
         found = "; ".join(m.short() for m in verdict.misses)
     return CORRECTION.format(misses=found)
-
-
-def miss_items(verdicts: Iterable[Verdict]) -> str:
-    """The misses of the last verdict, for `rewrite_reason`."""
-    last = list(verdicts)[-1]
-    return last.summary()
 
 
 def main(argv: list[str] | None = None) -> int:
