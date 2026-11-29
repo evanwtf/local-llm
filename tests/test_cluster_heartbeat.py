@@ -484,7 +484,7 @@ def test_read_node_marks_an_ssh_failure_unreachable(monkeypatch):
 def test_each_unit_read_has_its_own_short_timeout():
     """A hung user bus must not use up the ssh call and lose the sensors."""
     p = hb.probe(hb.units_on("worker"))
-    assert f"timeout {hb.UNIT_SHOW_TIMEOUT_S} systemctl --user show {REWRITE}" in p
+    assert f"timeout -k 2 {hb.UNIT_SHOW_TIMEOUT_S} systemctl --user show {REWRITE}" in p
     assert hb.UNIT_SHOW_TIMEOUT_S < 10  # well inside the 60 s ssh call
 
 
@@ -785,3 +785,372 @@ def test_the_heartbeat_does_not_import_make_clip():
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
     assert out.stdout.strip() == "False"
+
+
+# --- #1574: no ⚠ Unit down while another holder has the node ----------------
+#
+# A two-node batch stops both always-loaded units and holds each node's claim
+# while its trials run. A stopped unit then is the operator's order, not an
+# outage: the Units line says who holds the node and for how long, and no ⚠
+# opens the heartbeat for QUIET_MAX_H. A failed unit, a free node, the unit's
+# own claim, or a claim that could not be read still warns.
+
+#: The worker's `machine_claim.py status --json` record, read 2026-11-29 while
+#: the rewrite unit held the worker (home path and host name redacted).
+WORKER_RECORD = (
+    '{"busy": true, "lock": {"agent": "local-llm-videogen-rewrite.service",'
+    ' "agent_effort": "none", "agent_model": "none", "cwd": "~/git/local-llm",'
+    ' "holder_pid": 22545, "holder_start": "Sat Nov 28 22:36:22 2026",'
+    ' "hostname": "worker.example", "pid": 22549,'
+    ' "service": "local-llm-videogen-rewrite.service", "session_claim": true,'
+    ' "started": "2026-11-28T22:36:22-0500",'
+    ' "what": "prompt-rewrite LLM for make_clip, always loaded (#1566)"},'
+    ' "state": "held", "why": "held by service'
+    ' local-llm-videogen-rewrite.service, pid 22545 alive"}'
+)
+#: The lock's host name in these tests; a real one never enters the repo.
+HOST = "worker.example"
+#: A two-node batch's claim on a node, as the code writes it:
+#: client_container.py names the batch, node_claims.held adds the token, and
+#: machine_claim.py acquire -> preflight.acquire_lock writes these fields.
+BATCH_WHAT = (
+    "two-node batch qwen38fnnvfp4dual2xrc from the client (#680) [batch 3f9c2a71b0de]"
+)
+BATCH_LOCK: dict[str, object] = {
+    "hostname": HOST,
+    "pid": 51234,
+    "what": BATCH_WHAT,
+    "started": "2026-09-24T06:20:00-0400",  # 3 h 20 min before NOW
+    "cwd": "/home/someone/git/local-llm",
+    "agent": "opus-session",
+    "agent_model": "opus",
+    "agent_effort": "medium",
+    "session_claim": True,
+}
+
+
+def record(state: str, lock: dict | None, busy: bool | None = None) -> str:
+    import json
+
+    busy = state != "free" if busy is None else busy
+    return json.dumps({"busy": busy, "lock": lock, "state": state, "why": "w"})
+
+
+def claim_of(text: str) -> hb.Claim | None:
+    return hb.parse_probe(PROBE_IDLE + f"claim:{text}\n").claim
+
+
+def held_by(lock: dict[str, object]) -> hb.Claim | None:
+    return claim_of(record("held", lock))
+
+
+def stopped_worker(claim: hb.Claim | None, active: str = "inactive") -> hb.Node:
+    n = with_unit(node(5), unit_probe(REWRITE, active, "dead"))
+    n.claim = claim
+    return n
+
+
+HEAD_UP = unit_probe(FASTWAN, "active")
+
+
+def head_up() -> hb.Node:
+    return with_unit(node(51), HEAD_UP)
+
+
+def test_each_probe_reads_its_claim_with_a_timeout():
+    for where in ("head", "worker"):
+        p = hb.probe(hb.units_on(where), claim=True)
+        assert "machine_claim.py status --json" in p
+        assert f"timeout -k 2 {hb.CLAIM_TIMEOUT_S} " in p
+        assert "sed 's/^/claim:/'" in p
+        # The claim read runs in a subshell: FIND_UV's `exit 127` must not end
+        # the probe before it prints anything after it.
+        assert "( " in p and ") 2>/dev/null" in p
+    assert "machine_claim" not in hb.probe(hb.units_on("head"))
+
+
+def test_parse_probe_reads_the_real_worker_record():
+    c = claim_of(WORKER_RECORD)
+    assert c is not None and c.state == "held" and c.busy is True
+    assert c.field("service") == REWRITE
+    # The claim line is not a sensor: the other fields still parse.
+    n = hb.parse_probe(PROBE_IDLE + f"claim:{WORKER_RECORD}\n")
+    assert n.power_w == 3.88 and n.links_up == 4
+
+
+def test_parse_probe_reads_the_unit_result():
+    n = hb.parse_probe(unit_probe(REWRITE, "failed", "failed", Result="exit-code"))
+    assert n.units[REWRITE].result == "exit-code"
+
+
+def test_parse_probe_takes_the_last_record_line():
+    n = hb.parse_probe(
+        f"claim:{record('free', None)}\nclaim:{record('held', BATCH_LOCK)}\n"
+    )
+    assert n.claim is not None and n.claim.state == "held"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "not json",
+        "[]",
+        '{"state": "held"}',  # no busy
+        '{"state": "held", "busy": "yes", "lock": null}',
+        '{"state": "held", "busy": true, "lock": "x"}',
+    ],
+)
+def test_a_malformed_record_is_unknown(text):
+    assert claim_of(text) is None
+
+
+def test_no_claim_line_is_unknown():
+    assert hb.parse_probe(PROBE_IDLE).claim is None
+
+
+def test_a_batch_holding_the_worker_quiets_its_stopped_unit():
+    worker = stopped_worker(held_by(BATCH_LOCK))
+    line = hb.units_line(head_up(), worker, NOW)
+    assert (
+        "worker rewrite LLM (#1566) stopped (node held 3 h 20 min by two-node"
+        " batch qwen38fnnvfp4dual2xrc… [batch 3f9c2a71b0de])" in line
+    )
+    assert "**" not in line.removeprefix("**Units:**")
+    assert hb.unit_alerts(head_up(), worker, NOW) == []
+
+
+def test_a_failed_unit_under_another_holder_still_warns_and_names_it():
+    """After a power loss the batch's claims outlive the batch. At boot the
+    unit's start is refused, it hits StartLimitBurst and sits `failed`."""
+    worker = with_unit(
+        node(5), unit_probe(REWRITE, "failed", "failed", Result="start-limit-hit")
+    )
+    worker.claim = held_by(BATCH_LOCK)
+    line = hb.units_line(head_up(), worker, NOW)
+    assert "worker rewrite LLM (#1566) **failed** (node held 3 h 20 min by" in line
+    [alert] = hb.unit_alerts(head_up(), worker, NOW)
+    assert alert.startswith(
+        "**Unit down:** worker rewrite LLM (#1566) has failed: start refused"
+        " (start-limit-hit) (node held 3 h 20 min by two-node batch"
+    )
+
+
+def test_a_stop_held_past_a_day_warns():
+    lock = dict(BATCH_LOCK, started="2026-09-23T07:40:00-0400")  # 26 h
+    worker = stopped_worker(held_by(lock))
+    assert "worker rewrite LLM (#1566) **stopped** (node held 26 h by" in (
+        hb.units_line(head_up(), worker, NOW)
+    )
+    [alert] = hb.unit_alerts(head_up(), worker, NOW)
+    assert alert.startswith(
+        "**Unit stopped 26 h:** worker rewrite LLM (#1566); two-node batch"
+    )
+    assert alert.endswith("still holds the node. Check that the run is alive.")
+    # Exactly a day is still quiet.
+    lock = dict(BATCH_LOCK, started="2026-09-23T09:40:00-0400")
+    assert hb.unit_alerts(head_up(), stopped_worker(held_by(lock)), NOW) == []
+
+
+@pytest.mark.parametrize("started", [None, "", "yesterday", "2026-09-24T06:20:00"])
+def test_a_claim_with_no_usable_start_still_warns(started):
+    lock = dict(BATCH_LOCK)
+    if started is None:
+        del lock["started"]
+    else:
+        lock["started"] = started
+    worker = stopped_worker(held_by(lock))
+    assert "**inactive**" in hb.units_line(head_up(), worker, NOW)
+    assert len(hb.unit_alerts(head_up(), worker, NOW)) == 1
+
+
+def test_a_unit_down_under_its_own_claim_still_warns():
+    worker = stopped_worker(claim_of(WORKER_RECORD))
+    assert "worker rewrite LLM (#1566) **inactive**." in hb.units_line(
+        head_up(), worker, NOW
+    )
+    assert len(hb.unit_alerts(head_up(), worker, NOW)) == 1
+
+
+@pytest.mark.parametrize(
+    "claim_text",
+    [
+        record("free", None),  # nobody holds the node
+        record("stale", BATCH_LOCK),  # a dead run is not a run
+        record("foreign", BATCH_LOCK),
+        record("corrupt", {"corrupt": True}),
+        "garbage",  # the read failed: unknown
+    ],
+)
+def test_a_unit_down_without_another_live_holder_still_warns(claim_text):
+    worker = stopped_worker(claim_of(claim_text))
+    assert "worker rewrite LLM (#1566) **inactive**." in hb.units_line(
+        head_up(), worker, NOW
+    )
+    [alert] = hb.unit_alerts(head_up(), worker, NOW)
+    assert alert.startswith("**Unit down:** worker rewrite LLM (#1566) is inactive:")
+
+
+def test_an_unread_claim_still_warns():
+    assert len(hb.unit_alerts(head_up(), stopped_worker(None), NOW)) == 1
+
+
+def test_a_unit_restarting_under_another_holder_still_warns():
+    """An auto-restart loop beside a run is the unit fighting the run's claim."""
+    worker = with_unit(node(5), unit_probe(REWRITE, "activating", "auto-restart"))
+    worker.claim = held_by(BATCH_LOCK)
+    assert len(hb.unit_alerts(head_up(), worker, NOW)) == 1
+
+
+def test_a_not_installed_unit_under_another_holder_still_warns():
+    worker = with_unit(
+        node(5), unit_probe(REWRITE, "inactive", "dead", LoadState="not-found")
+    )
+    worker.claim = held_by(BATCH_LOCK)
+    assert len(hb.unit_alerts(head_up(), worker, NOW)) == 1
+
+
+def test_the_holder_falls_back_to_service_then_agent():
+    lock = dict(BATCH_LOCK, service="local-llm-other.service", what="")
+    line = hb.units_line(head_up(), stopped_worker(held_by(lock)), NOW)
+    assert "by local-llm-other.service)" in line
+    lock = dict(BATCH_LOCK, what="")
+    line = hb.units_line(head_up(), stopped_worker(held_by(lock)), NOW)
+    assert "by opus-session)" in line
+    lock = dict(BATCH_LOCK, what="", agent="")
+    line = hb.units_line(head_up(), stopped_worker(held_by(lock)), NOW)
+    assert "by unspecified work)" in line
+
+
+# The holder text goes to chat and once went to a public issue.
+
+
+def test_scrub_removes_both_node_names_case_insensitively():
+    got = hb.scrub_holder(
+        "copied from Spark-A.lan to WORKER and spark-a, worker.example done",
+        ("spark-a.lan", HOST),
+    )
+    assert got == "copied from <host> to <host> and <host>, <host> done"
+
+
+def test_scrub_does_not_eat_a_label_inside_a_word():
+    assert hb.scrub_holder("two-node batch on node", ("node.lan",)) == (
+        "two-node batch on <host>"
+    )
+    assert hb.scrub_holder("nodes and node_x", ("node",)) == "nodes and node_x"
+
+
+def test_scrub_removes_addresses_home_paths_and_session_ids():
+    got = hb.scrub_holder(
+        "from /home/someone/git/x via 10.0.0.2, fe80::1%enp1 and 2001:db8::7."
+        " see claude.ai/code/session_01AbC-x9 at 09:40 for v0.20.1",
+        (),
+    )
+    assert got == (
+        "from ~/git/x via <addr>, <addr> and <addr>."
+        " see claude.ai/code/<session> at 09:40 for v0.20.1"
+    )
+
+
+def test_the_head_name_inside_the_worker_lock_is_removed(monkeypatch):
+    monkeypatch.setattr(hb.platform, "node", lambda: "Head-Box.lan")
+    lock = dict(BATCH_LOCK, what="rank 0 on head-box, rank 1 here")
+    line = hb.units_line(head_up(), stopped_worker(held_by(lock)), NOW)
+    assert "by rank 0 on <host>, rank 1 here)" in line
+
+
+def test_trimming_keeps_the_batch_token():
+    worker = stopped_worker(held_by(BATCH_LOCK))
+    line = hb.units_line(head_up(), worker, NOW)
+    held = line.split(" by ", 1)[1].removesuffix(").")
+    assert len(held) <= hb.HOLDER_MAX
+    assert held.endswith("… [batch 3f9c2a71b0de]")
+    other = hb.scrub_holder("x" * 80, ())
+    assert len(hb._trim(other)) == hb.HOLDER_MAX
+    assert hb._trim(other).endswith("…")
+
+
+# The head: the same `machine_claim.py status --json` call, run locally.
+
+
+def head_down(claim: hb.Claim | None) -> hb.Node:
+    n = with_unit(node(51), unit_probe(FASTWAN, "inactive", "dead"))
+    n.claim = claim
+    return n
+
+
+def worker_up() -> hb.Node:
+    return with_unit(node(5), unit_probe(REWRITE, "active"))
+
+
+def test_a_batch_holding_the_head_quiets_fastwan():
+    head = head_down(held_by(BATCH_LOCK))
+    assert "head FastWan (#1559) stopped (node held 3 h 20 min by two-node" in (
+        hb.units_line(head, worker_up(), NOW)
+    )
+    assert hb.unit_alerts(head, worker_up(), NOW) == []
+
+
+def test_fastwan_down_on_a_free_own_or_unknown_head_still_warns():
+    own = dict(BATCH_LOCK, service=FASTWAN)
+    for claim in (claim_of(record("free", None)), held_by(own), None):
+        assert len(hb.unit_alerts(head_down(claim), worker_up(), NOW)) == 1
+
+
+def test_a_two_node_run_opens_with_no_unit_warning():
+    """Both units stopped, both nodes held by the batch: no ⚠ Unit down."""
+    head = head_down(held_by(BATCH_LOCK))
+    worker = stopped_worker(held_by(BATCH_LOCK))
+    body = hb.render(NOW, head, worker, 0.43, {}, "vllm pid 1", {"issue": 1}, None)
+    assert "Unit down" not in body
+    assert body.count("(node held 3 h 20 min by two-node batch") == 2
+
+
+def test_gather_wires_both_claims_into_the_units_line(monkeypatch, tmp_path):
+    """gather() end to end with every boundary faked: each node's probe asks
+    for its claim, the record reaches the Units line, and single_node still
+    follows the head's lock (`service_claim.held`)."""
+    import types
+
+    # gather() reads the clock: a claim an hour old, inside QUIET_MAX_H.
+    started = dt.datetime.now().astimezone() - dt.timedelta(hours=1)
+    batch = dict(BATCH_LOCK, started=started.isoformat(timespec="seconds"))
+    head_lock = dict(batch, hostname="head.example")
+    head_out = PROBE_IDLE.replace("gpu=0,3.88,39", "gpu=90,51,60") + unit_probe(
+        FASTWAN, "inactive", "dead"
+    )
+    worker_out = PROBE_IDLE + unit_probe(REWRITE, "inactive", "dead")
+    seen: list[str] = []
+
+    def run(cmd, timeout=60):
+        if cmd[0] == "bash":
+            seen.append(cmd[-1])
+            claim = "claim:" + record("held", head_lock) + "\n"
+            return head_out + claim if "claim:" in cmd[-1] else head_out
+        if cmd[0] == "ssh":
+            seen.append(cmd[-1])
+            claim = "claim:" + record("held", batch) + "\n"
+            return worker_out + claim if "claim:" in cmd[-1] else worker_out
+        return ""
+
+    monkeypatch.setattr(hb, "_run", run)
+    monkeypatch.setattr(hb, "CLIPS_LOG", tmp_path / "absent.jsonl")
+    monkeypatch.setattr(
+        hb.service_claim, "held", lambda: hb.service_claim.Hold(FASTWAN, 1, "x")
+    )
+    monkeypatch.setattr(hb.hb, "read_prs", list)
+    fake = types.ModuleType("dgx_metrics")
+
+    def boom(*_a: object) -> None:
+        raise RuntimeError("no gcx in tests")
+
+    fake.wall_power = boom  # type: ignore[attr-defined]
+    fake.inlet_air_f = boom  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
+    body, _ = hb.gather("peer", "rtt", {"issue": 1})
+    assert len(seen) == 2 and all("machine_claim.py status --json" in c for c in seen)
+    assert "head FastWan (#1559) stopped (node held" in body
+    assert "worker rewrite LLM (#1566) stopped (node held" in body
+    assert "Unit down" not in body
+    # single_node follows the head's lock: the head works, the worker idles.
+    assert "Single-Spark task on the head" in body

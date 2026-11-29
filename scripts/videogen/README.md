@@ -703,6 +703,116 @@ uv run python scripts/videogen/rewrite_ab.py --ab rewrite-ab-v2 --root "$AB" rep
     --scores "$AB/scores-1" "$AB/scores-2"
 ```
 
+## Rewrite check (#1576)
+
+The rewrite LLM sometimes changes the action of a short prompt: "a penguin
+... rides a sled" becomes "The penguin stands upright on a wooden sled", and
+FastWan draws a standing penguin. A rule in the system prompt did not stop
+it (#1567). `rewrite_check.py` checks the rewrite's output against the
+short prompt instead. **make_clip leaves it off by default.**
+
+- **`heuristic`**: no LLM. Each content word of the short prompt (or a
+  synonym in `SYNONYMS`) must be in the rewrite. `POSTURE_CONFLICTS` flags
+  a posture that conflicts with the action on an object ("stands" on a
+  sled), in a sentence about the subject. `TYPE_CONFLICTS` flags a word
+  that makes an object another type ("cart" for a wheelbarrow).
+- **`llm`**: one call to the rewrite server, with the pinned system prompt
+  `benchmarks/videogen/rewrite-check-prompt-v1.json` (refused when its
+  text does not match its sha256). Temperature 0, seed 0, thinking off and
+  a JSON schema. The reply is parsed strictly: any other shape is
+  `unknown`, never a pass. It stays in `rewrite_check.py` and the eval for
+  later work. **make_clip does not offer it**: it found 1 of the 11
+  labeled failures, because it reads the posture that the action needs
+  from the rewrite, not from the short prompt.
+- Each check returns `pass`, `fail` or `unknown`, the items that missed,
+  and the seconds.
+
+**In make_clip**, `--rewrite-check heuristic` turns it on (`off` is the
+default; `RewriteSettings.check` takes the same two values, and any other
+value falls back to the raw prompt as a refused setting). A flagged
+rewrite is asked for once more, with the first rewrite and a correction
+that names the misses. **The check fails open.** After two flags, or a
+flag and a failed retry, the clip still gets a rewrite, never the raw
+prompt: on #1562 the raw clips scored 0.350 on the action items, the
+rewrite clips 0.590. It gets the first rewrite, unless the retry has
+strictly fewer misses. `rewrite_outcome` stays `ok`. `clips.jsonl` logs
+`rewrite_check`, `rewrite_check_verdicts` (one per attempt),
+`rewrite_attempts`, `rewrite_check_failed` (true after two flags),
+`rewrite_check_reason` (which rewrite was sent, and its misses), and
+`rewrite_s` for both rewrites. The retry's correction is in
+`rewrites.jsonl` (`correction`).
+
+**The measurement.** `rewrite_check_eval.py` runs both checks on the 78
+stored rewrites of #1567 and #1562. The ground truth is
+`benchmarks/videogen/rewrite-check-labels-v1.json`: each rewrite labeled by
+hand with a rubric (a dropped subject or object, a changed action, a
+conflicting posture, a prop that changes the action), before any check
+ran. It reports precision and recall with Wilson 95% intervals, the
+seconds per check, the mean blind action-item score of the clips whose
+rewrite each check flagged or passed, the same difference within each
+prompt, and (`--ablate`) the heuristic with each list removed. The header
+gives the repo commit and counts any missing score file. The eval refuses
+a label whose quote or sha256 does not match the stored rewrite.
+
+```sh
+export REPO=~/git/local-llm
+export OUT=~/bench-logs/videogen/1576
+
+cd "$REPO"
+# Both checks; the llm check sends one request per rewrite (78) to the
+# always-loaded rewrite unit.
+uv run python scripts/videogen/rewrite_check_eval.py --out "$OUT" --ablate
+# The report again from the stored llm verdicts, with no request.
+uv run python scripts/videogen/rewrite_check_eval.py --out "$OUT" --overwrite \
+    --ablate --reuse-llm "$OUT/eval-llm-run-1.jsonl"
+# One check by hand.
+uv run python scripts/videogen/rewrite_check.py --check heuristic \
+    "a penguin rides a sled" "The penguin stands upright on a sled."
+```
+
+Result on 2026-11-29. 11 of 78 rewrites fail by the labels, from 6
+prompts. Two of the 78 are the same text (1562 retriever s3 and 1567 v1
+retriever s3).
+
+| check | TP | FP | FN | TN | precision (95% CI) | recall (95% CI) | seconds per check |
+|---|---|---|---|---|---|---|---|
+| heuristic | 9 | 3 | 2 | 64 | 0.750 (0.47–0.91) | 0.818 (0.52–0.95) | under 0.001 |
+| llm | 1 | 0 | 10 | 67 | 1.000 (0.21–1.00) | 0.091 (0.02–0.38) | 3.55 median (4.73 max) |
+
+The heuristic's ablation (the module's lists unchanged):
+
+| heuristic | TP | FP | FN |
+|---|---|---|---|
+| full | 9 | 3 | 2 |
+| word check only | 1 | 3 | 10 |
+| without TYPE_CONFLICTS | 4 | 3 | 7 |
+| without cart, double-bladed, oar and spatula | 4 | 3 | 7 |
+| and without the sled posture entry | 1 | 3 | 10 |
+| without SYNONYMS | 9 | 19 | 2 |
+
+- **The 0.818 recall is an upper bound.** The lists were written after the
+  78 rewrites were read, and 7 of the 9 true positives come from the
+  rubric's own examples (the sled posture, cart, double-bladed oar,
+  spatula). The 3 false flags are setting words or a secondary verb
+  ("meeting", "farm", "cheers"). It misses both goat rewrites.
+- **The LLM check** takes the posture from the rewrite: for "The penguin
+  stands upright on a wooden sled" it lists the needed posture as
+  "standing on the sled", kept.
+- **The clip scores barely move.** The clips of the 11 labeled failures
+  score 0.583 on the action items in both passes, against 0.624 and 0.632
+  for the other 67. Within each prompt, fail minus pass: bear +0.125,
+  beaver +0.062, goat 0.000, penguin −0.083, cat-laptop −0.250, hamster
+  −0.375. The sign is mixed.
+- **Rubric c misses the real posture failure.** On #1562 the penguin did
+  not sit in any of the 3 rewrite clips (checklist item 4, 0 of 6 scores),
+  but none of those rewrites says "stands".
+
+Known limits, not fixed here, because any change now would be tuned to
+the same 78 rewrites: the word check requires setting words too; a
+posture or type word counts anywhere in a sentence about the subject, not
+only in the object's clause; labels v2 would revisit the two "cart"
+rewrites and retriever v2 s3 ("clasp").
+
 ## Images and image edits (#1424)
 
 The image screen uses the same scripts. Two more arms files hold its

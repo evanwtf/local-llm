@@ -537,7 +537,7 @@ The heartbeat flags, and what each tick does about them:
 | **Stale state** | `task` was not updated for 45 minutes | update it with what is true now |
 | **Idle, no reason** | nothing runs, nothing is asked, and `task` gives no reason | launch the next item, ask a question, or write the reason |
 | **Loop expiring** | the loop job is six days old | arm a new `/loop`, then delete the old job |
-| **Unit down** (the DGX cluster) | an always-loaded unit (`cluster_heartbeat.ALWAYS_LOADED`: FastWan on the head, the rewrite LLM on the worker) is failed, inactive or not installed; or it is `activating` and is in auto-restart, has restarted automatically, or has been activating for over 15 minutes. An `active` unit never warns; the **Units:** line shows its restarts | read its journal; tell the operator; start it only on the operator's word (`scripts/videogen/README.md`). A unit stopped for a two-node run warns until it starts again |
+| **Unit down** (the DGX cluster) | an always-loaded unit (`cluster_heartbeat.ALWAYS_LOADED`: FastWan on the head, the rewrite LLM on the worker) is failed, inactive or not installed; or it is `activating` and is in auto-restart, has restarted automatically, or has been activating for over 15 minutes. An `active` unit never warns; the **Units:** line shows its restarts | read its journal; tell the operator; start it only on the operator's word (`scripts/videogen/README.md`). **Exception (#1574):** an `inactive` unit does not warn while a holder other than the unit has its node's claim (`machine_claim.py status --json` reads `held`, and the lock's `service` is not the unit) and the claim's `started` is less than 24 h old. The **Units:** line then reads "stopped (node held 3 h 20 min by <what>)". A two-node batch holds the claims only while its trials run, so the warning still shows from the stop through the server load, between batches, and after the last batch. Past 24 h a **Unit stopped** warning asks you to check that the run is alive. A `failed` unit always warns, and names the other holder: after a power loss the claims outlive the run and refuse the unit's start. A free node, a stale lock, the unit's own claim, a claim with no `started`, or a claim the heartbeat could not read still warns |
 | **Rewrites failing** (the DGX cluster) | the latest make_clip rewrite in `clips.jsonl` failed, and at least 2 of the last 6 in 24 h did, so those clips used the raw prompt. One good rewrite clears it | check the rewrite unit, the fabric link, and `rewrite_reason` |
 
 "Idle power" does not use GPU utilization. Utilization reads 96% while a model
@@ -1107,6 +1107,22 @@ A **Units:** line gives the state of each always-loaded unit (FastWan on the
 head, #1559; the rewrite LLM on the worker, #1566) and the make_clip rewrites
 of the last 24 h ("rewrites in 24 h: 3 ok, 0 failed"). The power reason names
 what an idle node serves, or why it does not.
+A two-node batch stops both units and holds each node's claim while its
+trials run. While a holder other than the unit has the node, an `inactive`
+unit shows as "worker rewrite LLM (#1566) stopped (node held 3 h 20 min by
+<what>)", with no ⚠ Unit down (#1574). The quiet holds only while a claim
+holds the node: from the stop through the server load, between batches, and
+after the last batch, the ⚠ still shows. Past 24 h from the claim's
+`started`, a ⚠ Unit stopped asks you to check that the run is alive. A
+`failed` unit always warns, with the holder named. Each node runs
+`machine_claim.py status --json` in its probe (the worker in the same ssh
+call), with a 10 s limit. `<what>` is the claim's `what`, else its `service`,
+else its `agent`, else "unspecified work". Home paths, both nodes' host
+names (full and first label, any case), IP addresses and session ids are
+removed, and the text is cut to 60 characters with a trailing
+`[batch <hex>]` kept whole. The unit's own claim, a free node, a stale lock,
+a claim with no `started`, or a claim that could not be read still warns.
+So does a unit in `activating` or not installed.
 **Asymmetry between the nodes is a finding**: one GPU busy while the other
 idles means the split is not doing what you think. A node that serves an
 always-loaded unit is the exception: a request or a load on it is not a

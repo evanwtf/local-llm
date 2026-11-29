@@ -70,6 +70,24 @@ of that count), `rewrite_model`, `rewrite_server`, `rewrite_system` (the system 
 variant) and `rewrite_system_sha256`. A rewrite failure is not a clip
 failure: `outcome` and `error` describe the clip only.
 
+**The rewrite check (#1576), off by default.** `--rewrite-check heuristic`
+checks the rewrite against the raw prompt (`rewrite_check.heuristic`): its
+words (or synonyms), and no conflicting posture or object type. A flagged
+rewrite is asked for once more, with the first rewrite and a correction
+that names the misses. The check fails open: after two flags, or a flag
+and a failed retry, the clip still gets a rewrite, never the raw prompt
+(on #1562 the raw clips scored 0.350 on the action items, the rewrite
+clips 0.590). It gets the first rewrite, unless the retry has strictly
+fewer misses. `rewrite_outcome` stays `ok`. The fields: `rewrite_check`
+(the check, or null when the rewrite is off), `rewrite_check_verdicts`
+(one per attempt: status, misses, seconds), `rewrite_attempts` (1 or 2),
+`rewrite_check_failed` (true after two flags, false after a pass, null
+when no check ran), `rewrite_check_reason` (which rewrite was sent, and its
+misses), and `rewrite_s` (both rewrites' seconds). `rewrite` holds the
+rewrite sent. The `llm` check of rewrite_check.py is not offered here: it
+found 1 of 11 labeled failures. An unknown check name falls back to the
+raw prompt, like an unknown system prompt variant.
+
 Exit codes: 0 a clip, 1 the request failed (server down, timeout, HTTP
 error, not a clip), 2 refused before any request (empty or too long prompt,
 no tokenizer, an output inside a git work tree, no FastWan unit claim, a
@@ -100,7 +118,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 import node_image
 import service_claim
-from videogen import clip_log, extend_prompt, generate
+from videogen import clip_log, extend_prompt, generate, rewrite_check
 from videogen.common import (
     FAST_ARMS_FILE,
     InsideRepo,
@@ -164,6 +182,10 @@ REWRITE_OK, REWRITE_FAILED, REWRITE_OFF = (
     clip_log.REWRITE_FAILED,
     clip_log.REWRITE_OFF,
 )
+#: The rewrite checks make_clip takes (#1576). The `llm` check of
+#: rewrite_check.py is left out: it found 1 of 11 labeled failures, because
+#: it reads the needed posture from the rewrite instead of the short prompt.
+REWRITE_CHECKS = (rewrite_check.OFF, rewrite_check.HEURISTIC)
 REWRITE_OFF_REASON = "the rewrite is off (--no-rewrite, or rewrite=None)"
 
 OK, SERVER_DOWN, TIMEOUT, FAILED, REFUSED = (
@@ -304,6 +326,9 @@ class RewriteSettings:
     timeout: float = REWRITE_TIMEOUT_S
     #: The system prompt variant (#1567). v1 until the #1567 A/B decides.
     system: str = extend_prompt.DEFAULT_SYSTEM
+    #: The rewrite check (#1576): off, heuristic or llm. Off until a blind
+    #: A/B shows that a check helps.
+    check: str = rewrite_check.OFF
 
 
 #: The default for every caller, not only the CLI (#1566).
@@ -409,6 +434,7 @@ def rewrite_or_raw(
     row["rewrite_model"] = settings.model
     row["rewrite_server"] = server
     row["rewrite_system"] = settings.system
+    row["rewrite_check"] = settings.check
 
     def fall_back(reason: str) -> tuple[str, int]:
         row["rewrite_outcome"] = REWRITE_FAILED
@@ -418,6 +444,11 @@ def rewrite_or_raw(
         )
         return raw, raw_tokens
 
+    if settings.check not in REWRITE_CHECKS:
+        return fall_back(
+            f"{extend_prompt.REFUSED}: unknown rewrite check {settings.check!r}; "
+            f"make_clip takes {', '.join(REWRITE_CHECKS)}"
+        )
     try:
         system = extend_prompt.load_system_prompt(
             extend_prompt.variant_file(settings.system)
@@ -439,10 +470,23 @@ def rewrite_or_raw(
         deps=extend_prompt.Deps(post=deps.rewrite_post, now=deps.now, clock=deps.clock),
     )
     row["rewrite_s"] = result.seconds
+    row["rewrite_attempts"] = 1
     if result.outcome != extend_prompt.OK or result.text is None:
         return fall_back(f"{result.outcome}: {result.error}")
     text = result.text
     row["rewrite"] = loggable(text[:PROMPT_LOG_CHARS])
+    seconds = result.seconds
+    if settings.check != rewrite_check.OFF:
+        text, seconds = check_or_retry(
+            raw,
+            text,
+            seconds,
+            seed=seed,
+            settings=settings,
+            out_dir=out_dir,
+            deps=deps,
+            row=row,
+        )
     t0 = deps.clock()
     try:
         [tokens] = deps.count_tokens([text], arms_file)
@@ -457,8 +501,98 @@ def rewrite_or_raw(
             f"{MAX_PROMPT_TOKENS} (the end token included)"
         )
     row["rewrite_outcome"] = REWRITE_OK
-    logger.info("rewrite: %.1f s, %d tokens: %s", result.seconds or 0.0, tokens, text)
+    # The seconds of the attempt whose text is sent (#1576 review).
+    logger.info("rewrite: %.1f s, %d tokens: %s", seconds or 0.0, tokens, text)
     return text, tokens
+
+
+def check_or_retry(
+    raw: str,
+    text: str,
+    seconds: float | None,
+    *,
+    seed: int,
+    settings: RewriteSettings,
+    out_dir: pathlib.Path,
+    deps: Deps,
+    row: dict[str, Any],
+) -> tuple[str, float | None]:
+    """The rewrite check (#1576), failing open: the rewrite to send and the
+    seconds of the attempt that made it.
+
+    A rewrite that passes is sent. A flagged one is asked for once more,
+    with a correction that names the misses. A retry that passes is sent.
+    After two flags, or a flag and a failed retry, the FIRST rewrite is sent,
+    unless the retry has strictly fewer misses; the row says so
+    (`rewrite_check_failed`, `rewrite_check_reason`) and `rewrite_outcome`
+    stays `ok`. Never the raw prompt: on #1562 the raw clips scored 0.350
+    on the action items against 0.590 for the rewrite clips, so a raw
+    fallback would make the check do harm.
+    Fills `rewrite_check_verdicts` (one per attempt), `rewrite_attempts` and
+    `rewrite_s` (both rewrites)."""
+    verdicts: list[rewrite_check.Verdict] = []
+
+    def check(candidate: str) -> rewrite_check.Verdict:
+        verdict = rewrite_check.heuristic(raw, candidate)
+        verdicts.append(verdict)
+        row["rewrite_check_verdicts"] = [v.to_row() for v in verdicts]
+        logger.info("rewrite check %s: %s", settings.check, verdict.summary())
+        return verdict
+
+    def keep(
+        chosen: str, chosen_s: float | None, reason: str
+    ) -> tuple[str, float | None]:
+        row["rewrite_check_failed"] = True
+        row["rewrite_check_reason"] = loggable(reason[:PROMPT_LOG_CHARS])
+        logger.warning(
+            "the rewrite failed its check twice; the clip uses the rewrite "
+            "with fewer misses (the first on a tie): %s",
+            reason,
+        )
+        return chosen, chosen_s
+
+    first = check(text)
+    if first.passed:
+        row["rewrite_check_failed"] = False
+        return text, seconds
+    logger.warning(
+        "the rewrite failed its %s check, so it is asked again: %s",
+        settings.check,
+        first.summary(),
+    )
+    row["rewrite_attempts"] = 2
+    retry = extend_prompt.extend(
+        raw,
+        server=settings.server.rstrip("/"),
+        model=settings.model,
+        seed=seed,
+        timeout=settings.timeout,
+        log=out_dir / REWRITE_LOG_NAME,
+        system_variant=settings.system,
+        failure_level=logging.INFO,
+        followup=[
+            {"role": "assistant", "content": text},
+            {"role": "user", "content": rewrite_check.correction(first)},
+        ],
+        deps=extend_prompt.Deps(post=deps.rewrite_post, now=deps.now, clock=deps.clock),
+    )
+    if retry.seconds is not None:
+        row["rewrite_s"] = round((row["rewrite_s"] or 0.0) + retry.seconds, 3)
+    if retry.outcome != extend_prompt.OK or retry.text is None:
+        return keep(
+            text,
+            seconds,
+            f"{first.summary()}; the retry failed: {retry.outcome}: {retry.error}",
+        )
+    second = check(retry.text)
+    if second.passed:
+        row["rewrite_check_failed"] = False
+        row["rewrite"] = loggable(retry.text[:PROMPT_LOG_CHARS])
+        return retry.text, retry.seconds
+    if len(second.misses) < len(first.misses):
+        row["rewrite"] = loggable(retry.text[:PROMPT_LOG_CHARS])
+        return keep(retry.text, retry.seconds, f"retry sent: {second.summary()}")
+    return keep(text, seconds, f"first sent: {first.summary()}")
 
 
 def make_clip(
@@ -505,6 +639,11 @@ def make_clip(
         "rewrite_server": None,
         "rewrite_system": None,
         "rewrite_system_sha256": None,
+        "rewrite_check": None,
+        "rewrite_check_verdicts": None,
+        "rewrite_attempts": None,
+        "rewrite_check_failed": None,
+        "rewrite_check_reason": None,
         "seed": seed,
         "arm": ARM,
         "arms_version": request.version,
@@ -694,6 +833,14 @@ def main(argv: list[str] | None = None) -> int:
         help="the rewrite's system prompt variant (default "
         f"{extend_prompt.DEFAULT_SYSTEM}; v2 is #1567's, opt-in)",
     )
+    p.add_argument(
+        "--rewrite-check",
+        choices=list(REWRITE_CHECKS),
+        default=rewrite_check.OFF,
+        help="check the rewrite against the prompt (#1576): a flagged rewrite "
+        "is asked for once more; after two flags the first rewrite is still "
+        "sent, and the log says so (default off)",
+    )
     p.add_argument("--seed", type=int, help="default: a random seed, logged")
     p.add_argument("--server", help="default: http://127.0.0.1:<the block's port>")
     p.add_argument(
@@ -708,6 +855,8 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     if (args.prompt is None) == (args.prompt_file is None):
         p.error("give a prompt or --prompt-file, not both and not neither")
+    if args.no_rewrite and args.rewrite_check != rewrite_check.OFF:
+        p.error("--rewrite-check checks a rewrite; it needs the rewrite on")
     if args.source_prompt is not None and not args.no_rewrite:
         p.error(
             "--source-prompt says the prompt is a rewrite already; "
@@ -720,6 +869,7 @@ def main(argv: list[str] | None = None) -> int:
             server=args.rewrite_server,
             model=args.rewrite_model,
             system=args.rewrite_system,
+            check=args.rewrite_check,
         )
     )
     if args.prompt_file is not None:

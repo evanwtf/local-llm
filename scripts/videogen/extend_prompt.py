@@ -76,7 +76,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
@@ -269,13 +269,20 @@ def build_body(
     system: str,
     seed: int,
     thinking_switch: bool = True,
+    followup: Sequence[Mapping[str, str]] = (),
 ) -> dict[str, Any]:
-    """The chat request: upstream's two messages and its token limit."""
+    """The chat request: upstream's two messages and its token limit.
+
+    `followup` adds turns after them: the rewrite check's retry (#1576)
+    sends the first rewrite as the assistant's turn and a correction as the
+    user's.
+    """
     body: dict[str, Any] = {
         "model": model,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": prompt},
+            *(dict(m) for m in followup),
         ],
         "max_tokens": MAX_TOKENS,
         "seed": seed,
@@ -377,6 +384,7 @@ def extend(
     system_file: pathlib.Path | None = None,
     thinking_switch: bool = True,
     failure_level: int = logging.ERROR,
+    followup: Sequence[Mapping[str, str]] = (),
     deps: Deps | None = None,
 ) -> Rewrite:
     """Rewrite one prompt and write its log line. Never raises for a bad reply.
@@ -384,7 +392,9 @@ def extend(
     A failure is logged at `failure_level`. A caller that falls back on its
     own (make_clip) passes a quieter level and logs the fallback itself.
     `system_variant` names the system prompt (#1567); `system_file`, for
-    tests, reads another file under that name.
+    tests, reads another file under that name. `followup` adds turns after
+    the user's prompt (the rewrite check's retry, #1576); the log line keeps
+    the last one's text as `correction`.
     """
     deps = deps or Deps()
     log = log.expanduser()
@@ -400,6 +410,9 @@ def extend(
         "seed": seed,
         "max_tokens": MAX_TOKENS,
         "thinking_switch": thinking_switch,
+        "correction": loggable(followup[-1]["content"][:LOG_CHARS])
+        if followup
+        else None,
         "system_prompt_variant": system_variant,
         "system_prompt_sha256": None,
         "upstream_commit": None,
@@ -458,6 +471,7 @@ def extend(
         system=system.text,
         seed=seed,
         thinking_switch=thinking_switch,
+        followup=followup,
     )
     logger.info("rewriting with %s at %s (seed %d)", model, server, seed)
     t0 = deps.clock()
