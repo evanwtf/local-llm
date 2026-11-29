@@ -351,13 +351,17 @@ claim behind, the next start of the unit releases it. Only the unit's own
 identity can release it.
 
 **A two-node run needs both always-loaded units stopped**: this one on the
-head, and `local-llm-videogen-rewrite.service` on the worker (#1566). Every
-two-node launcher reads the worker's claim first (`scripts/worker_claim.py`,
-#1568). It refuses while the worker unit, or any other claim, holds the
-worker, and the refusal names the unit. It also refuses when it cannot read
-the claim; a worker checkout older than `machine_claim.py status --json`
-needs a `git pull`. Check both nodes before the run. These commands were
-not run when this section was written.
+head, and `local-llm-videogen-rewrite.service` on the worker (#1566). Four
+launchers read the worker's claim first (`scripts/worker_claim.py`, #1568):
+`vllm_two_node.py start`, `inkling2_two_node.py start`, `ling31_two_node.py
+start` and `prepare --rank 1`, and `tensorfold_native_two_node.py start`.
+Each refuses while the worker unit, or any other claim, holds the worker,
+and the refusal names the unit. Each also refuses when it cannot read the
+claim; a worker checkout older than `machine_claim.py status --json` needs
+a `git pull`. A recipe's own `start.sh` does not check: run
+`uv run python scripts/worker_claim.py` before it (exit 0 means free). No
+launcher checks the head. Check both nodes before the run. These commands
+were not run when this section was written.
 
 ```sh
 export REPO=~/git/local-llm
@@ -425,8 +429,9 @@ uv run python scripts/videogen/extend_prompt.py --server "$LLM" \
 
 **Stop the unit only when the operator asks**, as for the FastWan unit. The
 stop releases the worker's claim. A two-node run needs this unit AND the
-FastWan unit stopped (see the FastWan section); the two-node launchers
-refuse while this unit holds the worker (#1568). On the worker node:
+FastWan unit stopped (see the FastWan section); the four gated two-node
+launchers refuse while this unit holds the worker (#1568), and a recipe's
+`start.sh` does not. On the worker node:
 
 ```sh
 export REPO=~/git/local-llm

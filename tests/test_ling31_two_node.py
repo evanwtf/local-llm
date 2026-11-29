@@ -737,9 +737,11 @@ def test_prepare_on_the_worker_refuses_while_it_is_claimed(
     calls: list[tuple[int, str]] = []
     monkeypatch.setattr(k, "on_node", lambda rank, cmd, **_: calls.append((rank, cmd)))
     monkeypatch.setattr(k, "node_identity", lambda rank: ("/home/u", "1000:1000"))
-    _worker_held(monkeypatch)
+    checked = _worker_held(monkeypatch)
     assert k.main(["prepare", "--rank", "1"]) == 1
     assert calls == []
+    assert len(checked) == 1
+    assert checked[0][-2] == k.WORKER
 
 
 def test_prepare_on_the_head_does_not_read_the_worker(

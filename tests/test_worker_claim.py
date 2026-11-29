@@ -103,8 +103,10 @@ def test_the_service_claim_refuses_and_names_the_unit() -> None:
     assert why is not None
     assert UNIT in why
     assert WHAT in why
-    assert f"systemctl --user stop {UNIT}" in why
-    assert "operator" in why
+    assert "Do not stop it yourself; ask the operator" in why
+    assert f"If the operator says to stop this unit: `ssh {HOST} systemctl " in why
+    assert f"--user stop {UNIT}`" in why
+    assert "the head free too" in why
     assert "#1568" in why
 
 
@@ -115,6 +117,8 @@ def test_another_sessions_claim_refuses_and_names_it() -> None:
     assert "codex" in why
     assert "glm A/B on the worker" in why
     assert "machine_claim.py release" in why
+    # Only the holder's identity can release a session claim.
+    assert "LOCAL_LLM_AGENT" in why
 
 
 def test_the_launchers_own_claim_proceeds() -> None:
@@ -135,22 +139,62 @@ def test_a_service_claim_is_never_the_launchers_own() -> None:
     assert why is not None and UNIT in why
 
 
-def test_a_stale_claim_does_not_hold_the_worker() -> None:
-    """machine_claim reads a stale lock as not busy: its pid is gone."""
+def test_a_stale_claim_refuses_with_the_step3_instructions() -> None:
+    """A stale lock usually means a crashed run whose server may still be
+    resident; `preflight.acquire_lock` refuses it too. machine_claim exits 0."""
     record = {
         "busy": False,
         "lock": {"hostname": "worker.example", "pid": 9, "what": "old run"},
         "state": "stale",
         "why": "pid 9 is gone. It recorded: {...}",
     }
-    assert worker_claim.refusal(HOST, run=answer(record)) is None
+    why = worker_claim.refusal(HOST, run=answer(record))
+    assert why is not None
+    assert "stale" in why and "old run" in why
+    assert "step 3" in why
 
 
-@pytest.mark.parametrize("state", ["corrupt", "foreign", "ours", "new-state"])
+@pytest.mark.parametrize("state", ["corrupt", "ours", "new-state"])
 def test_any_other_state_refuses(state: str) -> None:
     record = {"busy": True, "lock": {"corrupt": True}, "state": state, "why": "w"}
     why = worker_claim.refusal(HOST, run=answer(record, status=1))
     assert why is not None and state in why
+
+
+def test_a_foreign_lock_refuses_without_naming_either_host() -> None:
+    record = {
+        "busy": True,
+        "lock": {"hostname": "other.example", "pid": 9, "what": "x"},
+        "state": "foreign",
+        "why": "lock belongs to 'other.example', not this machine ('worker.example')",
+    }
+    why = worker_claim.refusal(HOST, run=answer(record))
+    assert why is not None
+    assert "names another host" in why
+    assert "other.example" not in why
+    assert "worker.example" not in why
+
+
+@pytest.mark.parametrize(
+    "record, status",
+    [
+        ({**FREE, "busy": True}, 1),  # free, but says busy
+        (FREE, 1),  # free, but exits non-zero
+        ({**FREE, "busy": True}, 0),
+    ],
+)
+def test_a_free_record_that_contradicts_itself_refuses(
+    record: dict[str, object], status: int
+) -> None:
+    why = worker_claim.refusal(HOST, run=answer(record, status=status))
+    assert why is not None
+    assert "cannot confirm" in why
+
+
+def test_a_record_without_busy_refuses() -> None:
+    out = json.dumps({"lock": None, "state": "free", "why": "no lock held"})
+    why = worker_claim.refusal(HOST, run=FakeSsh(0, out + "\n"))
+    assert why is not None and "cannot confirm" in why
 
 
 def test_an_ssh_failure_refuses_and_names_the_cause() -> None:
@@ -205,6 +249,25 @@ def test_uv_missing_on_the_worker_refuses_and_names_it() -> None:
     assert why is not None and "uv not found" in why
 
 
+def test_a_home_path_in_ssh_stderr_is_written_as_a_tilde() -> None:
+    err = "bash: /home/someuser/git/local-llm/.venv/bin/python: No such file"
+    why = worker_claim.refusal(HOST, run=FakeSsh(1, "", err))
+    assert why is not None
+    assert "someuser" not in why
+    assert "~/git/local-llm/.venv/bin/python" in why
+
+
+def test_a_trailing_line_after_the_record_does_not_hide_it() -> None:
+    out = json.dumps(FREE) + "\nsome trailing noise\n\n"
+    assert worker_claim.refusal(HOST, run=FakeSsh(0, out)) is None
+
+
+def test_the_last_record_wins() -> None:
+    out = json.dumps(FREE) + "\n" + json.dumps(SERVICE_CLAIM) + "\nnoise\n"
+    why = worker_claim.refusal(HOST, run=FakeSsh(1, out))
+    assert why is not None and UNIT in why
+
+
 def test_a_warning_line_before_the_json_is_ignored() -> None:
     """A log line on stdout before the record does not hide the answer."""
     out = "WARNING a legacy lock file exists\n" + json.dumps(SERVICE_CLAIM) + "\n"
@@ -224,6 +287,8 @@ def test_the_remote_command_finds_uv_and_asks_for_json() -> None:
     assert "$HOME/.local/bin" in command
     assert "cd ~/git/local-llm" in command
     assert "scripts/machine_claim.py status --json" in command
+    # Read-only: no lockfile resolution and no venv sync on the worker.
+    assert "run --frozen --no-sync" in command
 
 
 def test_the_default_host_is_the_workers_fabric_address() -> None:
@@ -239,3 +304,40 @@ def test_the_module_runner_is_used_when_none_is_passed(
     monkeypatch.setattr(worker_claim, "runner", fake)
     assert worker_claim.refusal(HOST) is not None
     assert len(fake.calls) == 1
+
+
+# --- the CLI, for a recipe's own start.sh -------------------------------------
+
+
+def test_the_cli_exits_0_when_the_worker_is_free(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = answer(FREE)
+    monkeypatch.setattr(worker_claim, "runner", fake)
+    caplog.set_level("INFO")
+    assert worker_claim.main([]) == 0
+    assert fake.calls[0][-2] == "10.0.0.2"
+    assert "free" in caplog.text
+
+
+def test_the_cli_exits_1_and_logs_the_refusal(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(worker_claim, "runner", answer(SERVICE_CLAIM))
+    caplog.set_level("INFO")
+    assert worker_claim.main([]) == 1
+    assert UNIT in caplog.text
+
+
+def test_the_cli_exits_1_when_the_worker_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(worker_claim, "runner", FakeSsh(255, "", "No route to host"))
+    assert worker_claim.main([]) == 1
+
+
+def test_the_cli_reads_another_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = answer(FREE)
+    monkeypatch.setattr(worker_claim, "runner", fake)
+    assert worker_claim.main(["--host", "node-b"]) == 0
+    assert fake.calls[0][-2] == "node-b"

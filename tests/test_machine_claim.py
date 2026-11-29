@@ -259,3 +259,32 @@ def test_status_json_is_one_line(tmp_path, monkeypatch, caplog):
     lines = [r.getMessage() for r in caplog.records if r.name == "machine_claim"]
     assert "\n" not in lines[-1]
     assert _status_json(caplog)["state"] == "held"
+
+
+def test_status_json_as_a_real_process_puts_only_the_record_on_stdout(tmp_path):
+    """The reader on the head parses stdout. The identity warning and any other
+    diagnostic must stay on stderr, and the record must be stdout's last line."""
+    import subprocess
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LOCAL_LLM_")}
+    env["HOME"] = str(tmp_path)
+    script = pathlib.Path(machine_claim.__file__).resolve()
+    got = subprocess.run(
+        [sys.executable, str(script), "status", "--json"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        timeout=60,
+    )
+    assert got.returncode == 0, got.stderr
+    lines = [line for line in got.stdout.splitlines() if line.strip()]
+    record = json.loads(lines[-1])
+    assert record == {
+        "busy": False,
+        "lock": None,
+        "state": "free",
+        "why": "no lock held",
+    }
+    assert "agent identity is unidentified" in got.stderr
+    assert "agent identity" not in got.stdout
