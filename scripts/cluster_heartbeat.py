@@ -41,12 +41,13 @@ import datetime as dt
 import json
 import logging
 import pathlib
+import platform
 import re
 import subprocess
 import sys
 import zoneinfo
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
@@ -54,6 +55,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import heartbeat as hb
 import service_claim
+import worker_claim
 from videogen import clip_log
 
 import logs
@@ -157,24 +159,43 @@ UNIT_PROPS = (
 UNIT_SHOW_TIMEOUT_S = 5
 
 
+#: Seconds for the worker's `machine_claim.py status --json` (#1574). A warm
+#: `uv run --no-sync` answers in about a second; a slow one reads "unknown",
+#: and the unit then warns as before. It must not use up the ssh call's time.
+CLAIM_TIMEOUT_S = 10
+#: The node's claim record, as `machine_claim.py status --json` reports it
+#: (#1568): `state`, `why`, `busy` and the lock as written.
+Claim = worker_claim.WorkerClaim
+
+
 def units_on(node: str) -> tuple[str, ...]:
     return tuple(u.unit for u in ALWAYS_LOADED if u.node == node)
 
 
-def probe(units: Sequence[str] = ()) -> str:
+def probe(units: Sequence[str] = (), claim: bool = False) -> str:
     """PROBE, plus each unit's state as `unit:<unit>.<Prop>=<value>` lines.
 
     `systemctl --user` needs the user's bus: the heartbeat timer is a user
     unit on the head, and the worker answers over ssh with linger on. With
     no bus the lines are absent, and the unit reads "unknown".
+
+    `claim` adds the node's claim record as a `claim:<json>` line (#1574):
+    the worker's, over the same ssh call. It runs in a subshell, because
+    FIND_UV exits 127 when uv is absent, and that must not end the probe.
     """
     props = " ".join(f"-p {p}" for p in UNIT_PROPS)
-    return PROBE + "".join(
+    out = PROBE + "".join(
         f"; timeout {UNIT_SHOW_TIMEOUT_S} systemctl --user show {u} {props}"
         " --timestamp=unix 2>/dev/null"
         f" | sed 's/^/unit:{u}./'"
         for u in units
     )
+    if claim:
+        out += (
+            f"; ( {worker_claim.status_command(CLAIM_TIMEOUT_S)} ) 2>/dev/null"
+            " | sed 's/^/claim:/'"
+        )
+    return out
 
 
 #: Below this many watts a GB10 is at its idle floor: the watchdog's GB10 tier
@@ -232,6 +253,8 @@ class Node:
     links_total: int | None = None
     roce_active: int | None = None
     units: dict[str, UnitState] = field(default_factory=dict)
+    #: The node's claim (#1574). None: not read, or not readable (unknown).
+    claim: Claim | None = None
     reachable: bool = True
 
 
@@ -243,11 +266,20 @@ def _num(s: str) -> float | None:
 
 
 def parse_probe(text: str) -> Node:
-    """Parse PROBE's key=value output. Pure; unknown or missing keys stay None."""
+    """Parse PROBE's key=value output. Pure; unknown or missing keys stay None.
+
+    `claim:` lines carry the node's claim record; the last one that parses
+    strictly (`worker_claim.parse`) is the claim, else it stays None.
+    """
+    lines = text.splitlines()
+    claims = [ln.removeprefix("claim:") for ln in lines if ln.startswith("claim:")]
     kv = dict(
-        line.split("=", 1) for line in text.splitlines() if "=" in line and line.strip()
+        line.split("=", 1)
+        for line in lines
+        if "=" in line and line.strip() and not line.startswith("claim:")
     )
     n = Node()
+    n.claim = worker_claim.parse("\n".join(claims))
     gpu = kv.get("gpu", "").split(",")
     if len(gpu) == 3:
         n.util, n.power_w, n.temp_c = (_num(g) for g in gpu)
@@ -352,6 +384,86 @@ def _nodes(head: Node, worker: Node) -> dict[str, Node]:
     return {"head": head, "worker": worker}
 
 
+#: The longest holder text on the **Units:** line; a phone shows the rest.
+HOLDER_MAX = 60
+#: The unit states a holder can explain: the operator stopped the unit (or
+#: its stop failed). `activating` is not one: a unit that restarts beside a
+#: run fights the run's claim, and that still warns.
+STOPPED_STATES = ("inactive", "failed")
+_IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+
+
+def _pid_alive(pid: int) -> bool:
+    return service_claim.start_key(pid) is not None
+
+
+def local_claim(
+    lock: Mapping[str, object] | None,
+    hostname: str,
+    alive: Callable[[int], bool] = _pid_alive,
+) -> Claim | None:
+    """This node's lock (`service_claim.read`) as a claim record, or None
+    when it cannot be judged (corrupt, another host's, no usable pid).
+
+    The same rules as `preflight.lock_state`, cut to what #1574 needs: a
+    session claim holds until release; a pid lock holds while its pid runs
+    and is `stale` after. The heartbeat does not import preflight.
+    """
+    if lock is None:
+        return Claim("free", "", False, None)
+    if not isinstance(lock, Mapping) or lock.get("corrupt"):
+        return None
+    if lock.get("hostname") != hostname:
+        return None
+    if lock.get("session_claim"):
+        return Claim("held", "session claim", True, lock)
+    pid = lock.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return None
+    if alive(pid):
+        return Claim("held", f"pid {pid} running", True, lock)
+    return Claim("stale", f"pid {pid} gone", False, lock)
+
+
+def _holder_text(claim: Claim) -> str:
+    """Who holds the node, in at most HOLDER_MAX characters, with no home
+    path, host name or address in it: the text goes to chat and once went
+    to a public issue."""
+    text = (
+        claim.field("what")
+        or claim.field("service")
+        or claim.field("agent")
+        or "unspecified work"
+    )
+    text = _IPV4.sub("<addr>", worker_claim.scrub(text))
+    host = claim.field("hostname")
+    for name in {host, host.split(".")[0]} - {""}:
+        text = text.replace(name, "<host>")
+    text = " ".join(text.split())
+    if len(text) > HOLDER_MAX:
+        text = text[: HOLDER_MAX - 1].rstrip() + "…"
+    return text
+
+
+def stopped_for(spec: AlwaysLoaded, u: UnitState | None, n: Node) -> str | None:
+    """Who holds the node while `spec`'s unit is stopped, or None (#1574).
+
+    A two-node run needs both units stopped, and it holds each node's claim.
+    A unit that is inactive or failed while a holder other than the unit
+    itself has the node is stopped for that holder: no ⚠. A free node, a
+    stale lock, the unit's own claim, or a claim that could not be read
+    gives None, and the unit warns as before.
+    """
+    claim = n.claim
+    if u is None or u.load == "not-found" or u.active not in STOPPED_STATES:
+        return None
+    if claim is None or claim.state != "held" or not claim.lock:
+        return None
+    if claim.field("service") == spec.unit:
+        return None
+    return _holder_text(claim)
+
+
 def units_line(
     head: Node,
     worker: Node,
@@ -365,6 +477,10 @@ def units_line(
     for spec in ALWAYS_LOADED:
         u = _unit_state(spec, nodes[spec.node])
         text = unit_text(u, now)
+        if (held := stopped_for(spec, u, nodes[spec.node])) is not None:
+            text = "stopped" if text == "inactive" else text
+            parts.append(f"{spec.label} {text} (node held by {held})")
+            continue
         parts.append(f"{spec.label} " + (f"**{text}**" if unit_down(u, now) else text))
     line = "**Units:** " + " · ".join(parts)
     if rewrites is not None and rewrites.attempts:
@@ -376,12 +492,13 @@ def units_line(
 
 
 def unit_alerts(head: Node, worker: Node, now: dt.datetime) -> list[str]:
-    """One warning per always-loaded unit that is down (`unit_down`)."""
+    """One warning per always-loaded unit that is down (`unit_down`), unless
+    another holder has its node (`stopped_for`, #1574)."""
     nodes = _nodes(head, worker)
     out = []
     for spec in ALWAYS_LOADED:
         u = _unit_state(spec, nodes[spec.node])
-        if unit_down(u, now):
+        if unit_down(u, now) and stopped_for(spec, u, nodes[spec.node]) is None:
             out.append(
                 f"**Unit down:** {spec.label} {_unit_verb(u, now)}:"
                 f" {spec.down_effect}. Read its journal; start it only on the"
@@ -808,10 +925,11 @@ def _run(cmd: Sequence[str], timeout: int = 60) -> str:
     return p.stdout + p.stderr
 
 
-def read_node(peer: str | None, units: Sequence[str] = ()) -> Node:
+def read_node(peer: str | None, units: Sequence[str] = (), claim: bool = False) -> Node:
     """Probe the head (`peer` None) or the worker over ssh, with the state of
-    `units` on that node. An ssh failure gives an unreachable node."""
-    cmd = probe(units)
+    `units` on that node, and its claim record when `claim`. An ssh failure
+    gives an unreachable node."""
+    cmd = probe(units, claim)
     if peer is None:
         return parse_probe(_run(["bash", "-c", cmd]))
     out = _run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", peer, cmd])
@@ -831,7 +949,10 @@ def gather(peer: str, rtt_target: str, state: dict) -> tuple[str, dict]:
 
     now = dt.datetime.now().astimezone()
     head = read_node(None, units_on("head"))
-    worker = read_node(peer, units_on("worker"))
+    # The head's lock, read once: single_node() and the Units line use it.
+    lock = service_claim.read()
+    head.claim = local_claim(lock, platform.node())
+    worker = read_node(peer, units_on("worker"), claim=True)
     rtt = parse_rtt(_run(["ping", "-c5", "-q", "-W2", rtt_target]))
     try:
         outlet = dgx_metrics.wall_power("30m")
@@ -856,7 +977,7 @@ def gather(peer: str, rtt_target: str, state: dict) -> tuple[str, dict]:
     occupant = parse_occupant(ms) or "unknown (machine_state.py gave no answer)"
     idle = pair_idle(outlet, head, worker)
     merged = state | hb.idle_power_updates(state, idle, now)
-    merged["single_node"] = single_node(merged, service_claim.held())
+    merged["single_node"] = single_node(merged, service_claim.holder(lock))
     body = render(
         now,
         head,

@@ -537,7 +537,7 @@ The heartbeat flags, and what each tick does about them:
 | **Stale state** | `task` was not updated for 45 minutes | update it with what is true now |
 | **Idle, no reason** | nothing runs, nothing is asked, and `task` gives no reason | launch the next item, ask a question, or write the reason |
 | **Loop expiring** | the loop job is six days old | arm a new `/loop`, then delete the old job |
-| **Unit down** (the DGX cluster) | an always-loaded unit (`cluster_heartbeat.ALWAYS_LOADED`: FastWan on the head, the rewrite LLM on the worker) is failed, inactive or not installed; or it is `activating` and is in auto-restart, has restarted automatically, or has been activating for over 15 minutes. An `active` unit never warns; the **Units:** line shows its restarts | read its journal; tell the operator; start it only on the operator's word (`scripts/videogen/README.md`). A unit stopped for a two-node run warns until it starts again |
+| **Unit down** (the DGX cluster) | an always-loaded unit (`cluster_heartbeat.ALWAYS_LOADED`: FastWan on the head, the rewrite LLM on the worker) is failed, inactive or not installed; or it is `activating` and is in auto-restart, has restarted automatically, or has been activating for over 15 minutes. An `active` unit never warns; the **Units:** line shows its restarts | read its journal; tell the operator; start it only on the operator's word (`scripts/videogen/README.md`). **Exception (#1574):** a unit that is inactive or failed while another holder has its node's claim (a session claim, a live run lock, or another unit's service claim; not the unit's own claim) does not warn. The **Units:** line then reads "stopped (node held by <what>)". A free node, a stale lock, or a claim the heartbeat could not read still warns |
 | **Rewrites failing** (the DGX cluster) | the latest make_clip rewrite in `clips.jsonl` failed, and at least 2 of the last 6 in 24 h did, so those clips used the raw prompt. One good rewrite clears it | check the rewrite unit, the fabric link, and `rewrite_reason` |
 
 "Idle power" does not use GPU utilization. Utilization reads 96% while a model
@@ -1107,6 +1107,15 @@ A **Units:** line gives the state of each always-loaded unit (FastWan on the
 head, #1559; the rewrite LLM on the worker, #1566) and the make_clip rewrites
 of the last 24 h ("rewrites in 24 h: 3 ok, 0 failed"). The power reason names
 what an idle node serves, or why it does not.
+A two-node run needs both units stopped, and it holds each node's claim. So a
+unit that is inactive or failed while another holder has its node shows as
+"worker rewrite LLM (#1566) stopped (node held by <what>)", with no ⚠ Unit
+down (#1574). The heartbeat reads the head's lock locally and the worker's
+claim with `machine_claim.py status --json` in the same ssh call (10 s
+limit). `<what>` is the claim's `what`, with no home path, host name or
+address, cut to 60 characters. The unit's own claim, a free node, a stale
+lock, or a claim that could not be read still warns. So does a unit in
+`activating` or not installed.
 **Asymmetry between the nodes is a finding**: one GPU busy while the other
 idles means the split is not doing what you think. A node that serves an
 always-loaded unit is the exception: a request or a load on it is not a
