@@ -1,0 +1,326 @@
+{
+  "version": "a14b-vs-fastwan-prereg-v1",
+  "issue": 1585,
+  "status": "locked",
+  "written": "2026-11-29",
+  "media": "video",
+  "question": "On the meme-v2 prompts, with the same stored rewrites and seeds, does Wan2.2-T2V-A14B with the lightx2v 4-step LoRA follow the action better than FastWan2.2-TI2V-5B?",
+  "note": "Frozen before the first A14B clip. scripts/videogen/a14b_ab.py pins this file's sha256 (PREREG_SHA256) and refuses to run unless the file is committed and unchanged. A change is a new version file. This file is also the arms file that judge.py blind --arms-file reads.",
+  "prompts": "prompts/meme-v2.json",
+  "prompts_sha256": "e59fe75b3d10fd13e822629e3869bb05f48740abb42039c84efef3d2f616d007",
+  "clips": [
+    "goat-scooter",
+    "beaver-canoe",
+    "bear-wheelbarrow",
+    "owl-typewriter",
+    "koala-rocker",
+    "cat-vacuum",
+    "pug-bicycle",
+    "hedgehog-ladder",
+    "retriever-cape",
+    "penguin-sled"
+  ],
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "control": "fastwan-t2v",
+  "arms": {
+    "fastwan-t2v": {
+      "mode": "t2v",
+      "model": "FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers",
+      "revision": "3e187042",
+      "source": "the 30 clips of #1567 (rewrite-ab-v2, arm rewrite-v1), reused as they are: fast-arms-v1.json fastwan-t2v, 1280x704, 121 frames at 24 fps, 3 DMD steps. inputs.pairs names each clip by path and sha256."
+    },
+    "wan-t2v-4step": {
+      "mode": "t2v",
+      "model": "Wan-AI/Wan2.2-T2V-A14B-Diffusers",
+      "revision": "5be7df96",
+      "lora": {
+        "repo": "lightx2v/Wan2.2-Distill-Loras",
+        "revision": "57adea58"
+      },
+      "source": "new clips, the #1412 recipe: fast-arms-v1.json arms.wan-t2v-4step and servers.wan-t2v-4step (BF16, 4 Euler steps at shift 5.0, guidance 1.0, 832x480, 81 frames at 16 fps), on the worker at :8041. Each clip sends the pair's stored rewrite with the pair's seed. No new rewrite is made."
+    }
+  },
+  "recipe": {
+    "arms_file": "fast-arms-v1.json",
+    "arm": "wan-t2v-4step",
+    "covers": "arms.wan-t2v-4step and servers.wan-t2v-4step, as JSON with sorted keys and no spaces: {\"arm\": ..., \"server\": ...}",
+    "sha256": "0684d631db7b58cfc2d3c5d072eaad850fa7ea3c71474da76fb95109a27b951c"
+  },
+  "inputs": {
+    "rewrites_file": "~/bench-logs/videogen/1567/rewrites.json",
+    "rewrites_arm": "rewrite-v1",
+    "rewrites_sha256": "b466e4f2c72cc1e3ae0f48617362ba8d29691dad226fd3d99ba87c6cae77d317",
+    "pairs": [
+      {
+        "prompt": "goat-scooter",
+        "seed": 1,
+        "rewrite_sha256": "a2ad4ecfce3bcf60f3388f3fa1b7d9d30568447ea807d1ab64b066d114255677",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/goat-scooter-s1/clip.mp4",
+        "fastwan_clip_sha256": "558d79dcee425f1380757076c14a1dd3c9f671de64de07bf3e518878e3f52dcd"
+      },
+      {
+        "prompt": "goat-scooter",
+        "seed": 2,
+        "rewrite_sha256": "7cee80c0b5673308b9da2dab20a45ea04f3ff547a4df229acf0cae35ac306976",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/goat-scooter-s2/clip.mp4",
+        "fastwan_clip_sha256": "11b33141fe226b7bfb968a06ddfcc5cd36e43606a51dddd50322a2cf868a181b"
+      },
+      {
+        "prompt": "goat-scooter",
+        "seed": 3,
+        "rewrite_sha256": "6878a15a13730c21493d00fa3ca94a679654792154e8fad6ee53126c3ce5bdca",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/goat-scooter-s3/clip.mp4",
+        "fastwan_clip_sha256": "a4f93bca19b2b60606377999a579e1ba7bd3f0aa6053e6b3eb563f2b183b7880"
+      },
+      {
+        "prompt": "beaver-canoe",
+        "seed": 1,
+        "rewrite_sha256": "8601f14bb9b34828e540f98087e738b303a7329d37fbacf0c05ecefc15a3fbbc",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/beaver-canoe-s1/clip.mp4",
+        "fastwan_clip_sha256": "ad15b7fbf54a0eb107c7c511dbfb24ca4310938691eee5800a96cfbc0d45ac3c"
+      },
+      {
+        "prompt": "beaver-canoe",
+        "seed": 2,
+        "rewrite_sha256": "1a6b71ccba72022c135711b639adb7688c9c48db6fe99c7dc370d295a337945c",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/beaver-canoe-s2/clip.mp4",
+        "fastwan_clip_sha256": "f33a750dae00f8e2baa81dca697dcf5933cf801fbdd0ca85f8528b3beb881123"
+      },
+      {
+        "prompt": "beaver-canoe",
+        "seed": 3,
+        "rewrite_sha256": "f97ab6d9790520ffbaa7241b33d268c4b6fb78e94e1d8f17cba0cce6de5ae871",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/beaver-canoe-s3/clip.mp4",
+        "fastwan_clip_sha256": "8bc83f3b44be157ae4b91e5fb27ad84e6db6d5c3a753aa188ef8b494a21cb315"
+      },
+      {
+        "prompt": "bear-wheelbarrow",
+        "seed": 1,
+        "rewrite_sha256": "9dbca6862da3243aa1aab7385fd36e966704966a243f51f6da3e2056d57fc1f8",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/bear-wheelbarrow-s1/clip.mp4",
+        "fastwan_clip_sha256": "45e7fbdde661b4199a329e95e1c6217e43d4debf55cb357919ab3c05206ceef6"
+      },
+      {
+        "prompt": "bear-wheelbarrow",
+        "seed": 2,
+        "rewrite_sha256": "f08153cad8dcc109078e091ef5b90117660ccc77c52ea92705cfd8c33ba297b2",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/bear-wheelbarrow-s2/clip.mp4",
+        "fastwan_clip_sha256": "85bb8045e4d52a85903dff40fe4b09c437cb2cefecc6e5987a1eaaa24d12cd6b"
+      },
+      {
+        "prompt": "bear-wheelbarrow",
+        "seed": 3,
+        "rewrite_sha256": "e73c5d952bd74d48fe2c312558ebfa9c509bfbb112e2c86c96a00646caed147d",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/bear-wheelbarrow-s3/clip.mp4",
+        "fastwan_clip_sha256": "067532f4628bf23d8cda6605027377a1def37d7f232c6c7aa913242f2927ef14"
+      },
+      {
+        "prompt": "owl-typewriter",
+        "seed": 1,
+        "rewrite_sha256": "abec83fdb76e5bc808300c66fac699fd2913833d1f97fa75e5e15211c0adbf47",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/owl-typewriter-s1/clip.mp4",
+        "fastwan_clip_sha256": "f9f757fb5346d51f5092f02154cc8ab576665eaa8cfcc2cb49fceb1e018b95b1"
+      },
+      {
+        "prompt": "owl-typewriter",
+        "seed": 2,
+        "rewrite_sha256": "9f8e8b4f287ddecd0c2eb28877e5af6abc9b6159c3e2c62813dfe9de4ed43359",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/owl-typewriter-s2/clip.mp4",
+        "fastwan_clip_sha256": "3a2902bf048a3c458cc5a12d1191ae7ae8dab02ea4564ed7303bbe3c4dd5642e"
+      },
+      {
+        "prompt": "owl-typewriter",
+        "seed": 3,
+        "rewrite_sha256": "fe3f8ce75de4ef43a8eddb7d7740e357ef33f35fb6ad566744a3d6f92ae6cb20",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/owl-typewriter-s3/clip.mp4",
+        "fastwan_clip_sha256": "1b51db500428915ddc0820cc102050df75ab34eff248851d08870a71a12d73bc"
+      },
+      {
+        "prompt": "koala-rocker",
+        "seed": 1,
+        "rewrite_sha256": "ad476792e6390d4593aba2486c9996459f4985d9d03883d874f49be1ecb2e91d",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/koala-rocker-s1/clip.mp4",
+        "fastwan_clip_sha256": "17a8007728cb21b98ce177b860137aaf61e5e7ba65d002976b68d8798c1c7731"
+      },
+      {
+        "prompt": "koala-rocker",
+        "seed": 2,
+        "rewrite_sha256": "0c15f70b1c486a7b411509cc80e7a5418e88123e2fb4e78162a9185a685c5cdb",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/koala-rocker-s2/clip.mp4",
+        "fastwan_clip_sha256": "c9e9a85c8fdba41bac2b8e07d7fb5a9f38dd253019f6bb446ba7ad9e8203b195"
+      },
+      {
+        "prompt": "koala-rocker",
+        "seed": 3,
+        "rewrite_sha256": "c76d8b52ff333b73c8801b6d6adf6ff31dd7dc564399344252ca4b9258dcfd2f",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/koala-rocker-s3/clip.mp4",
+        "fastwan_clip_sha256": "e9b9b234edc3074027069ac0c99da9c9a6a4bd96c0c31078945ab9a81dc8a460"
+      },
+      {
+        "prompt": "cat-vacuum",
+        "seed": 1,
+        "rewrite_sha256": "44147b04e73b627e312fff945e9066d51f4cfb6d1b22d42370448bae93c23d96",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/cat-vacuum-s1/clip.mp4",
+        "fastwan_clip_sha256": "b59cf9a4c88b100497171cc895bec139e3d6ee52b2b2858463b168d050b6a9a4"
+      },
+      {
+        "prompt": "cat-vacuum",
+        "seed": 2,
+        "rewrite_sha256": "2a2b4dd8367fd9fd92f0c09bf5c95291b8888dd59c9c490bc3629f28594e68c9",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/cat-vacuum-s2/clip.mp4",
+        "fastwan_clip_sha256": "fa4330684b6915eaad0830ddedbfc8e588bfa0dc668d3a9500083525d48187ae"
+      },
+      {
+        "prompt": "cat-vacuum",
+        "seed": 3,
+        "rewrite_sha256": "14b1ec42825b99ef51930d5a129cd375762055a7aae323d5e8f1091d34b660bb",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/cat-vacuum-s3/clip.mp4",
+        "fastwan_clip_sha256": "8ef781f42ecdf9ba6f00b56822e8a7cb0587ab6e26533b96031700daf065919a"
+      },
+      {
+        "prompt": "pug-bicycle",
+        "seed": 1,
+        "rewrite_sha256": "abe232b7a6c388089e787cabebc645df74d6ea45e0a0369f20d905faecd49be0",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/pug-bicycle-s1/clip.mp4",
+        "fastwan_clip_sha256": "d32fe29ce819919d00abebadf765a691091d28714f471117d402a3fd64f817df"
+      },
+      {
+        "prompt": "pug-bicycle",
+        "seed": 2,
+        "rewrite_sha256": "0458b4df83d3d1157e6b13d05e237211c5aea9bfb812fc0d445582db01ec0c11",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/pug-bicycle-s2/clip.mp4",
+        "fastwan_clip_sha256": "0fcb2de04b42c6f9ea6c250697900f034af858cdbea5847b1ec52653d74bd94e"
+      },
+      {
+        "prompt": "pug-bicycle",
+        "seed": 3,
+        "rewrite_sha256": "c4a35ae06ee4ba8c49fbffeaf530445c5d2e4fa6e8d0eb988917826fcce4cdb9",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/pug-bicycle-s3/clip.mp4",
+        "fastwan_clip_sha256": "f848e9e4a362799ba44b524e07d9bb527c9d7308ffb953b0673b6cdb806e29fd"
+      },
+      {
+        "prompt": "hedgehog-ladder",
+        "seed": 1,
+        "rewrite_sha256": "8dd17e95411e6c1406e40e95bc16d5df89bff6f0b8958383dc11cb82ec101015",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/hedgehog-ladder-s1/clip.mp4",
+        "fastwan_clip_sha256": "58c9a391089d594ec8fe31bf6f62073582c11c714fd2b126d310b61565236f10"
+      },
+      {
+        "prompt": "hedgehog-ladder",
+        "seed": 2,
+        "rewrite_sha256": "4247e7e0d4daed5f18c901ec03c3ed714fab6df7fe50abea203926509a4f4a6e",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/hedgehog-ladder-s2/clip.mp4",
+        "fastwan_clip_sha256": "263bf829ac3a7787f1d0c26f6f4e5736801ffaf26eb48baa9db049a3146df3fe"
+      },
+      {
+        "prompt": "hedgehog-ladder",
+        "seed": 3,
+        "rewrite_sha256": "78dbfeb541b88ec1dd9340a8e7d78de11fc7d3fa421d602f908c7d455fb442eb",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/hedgehog-ladder-s3/clip.mp4",
+        "fastwan_clip_sha256": "7fd337f7ccb47ce0dbfc2f4c723bb27e7f29f3b3354218533a44b5099de9a533"
+      },
+      {
+        "prompt": "retriever-cape",
+        "seed": 1,
+        "rewrite_sha256": "4708fa9b2ffb0549548e8ed775cdcdd65c8347359a3e4c0c88f7c78df598171e",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/retriever-cape-s1/clip.mp4",
+        "fastwan_clip_sha256": "c3e59ce000066ad5ebe04fbdc24851e2212cc51d84a1f558a4abfd6c7526d291"
+      },
+      {
+        "prompt": "retriever-cape",
+        "seed": 2,
+        "rewrite_sha256": "654524e98562633086a4d9f22f68280db8c9b2672ad06fcceafb1f77818905f5",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/retriever-cape-s2/clip.mp4",
+        "fastwan_clip_sha256": "bfb041b07275fe9f644943b309c410b18479d4a7a2750b8cbd9435dd051c5df1"
+      },
+      {
+        "prompt": "retriever-cape",
+        "seed": 3,
+        "rewrite_sha256": "f5f6a60789754c1079a54438e2177f07ebebe53b2bbd923dd9fd1e72058d7e7c",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/retriever-cape-s3/clip.mp4",
+        "fastwan_clip_sha256": "c3e5805036b7cda4198d943c39c81790ab3876fdd7a6ff18334955cf13e48935"
+      },
+      {
+        "prompt": "penguin-sled",
+        "seed": 1,
+        "rewrite_sha256": "4ffa6daadf7bfc398a98e363dd08ed78946cb3798d2d548ccdb31c7b796ea52e",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/penguin-sled-s1/clip.mp4",
+        "fastwan_clip_sha256": "1fad321621888b48562fc5c3633b2b4341826d14dfb3fbaabd11dcd62fbc5d12"
+      },
+      {
+        "prompt": "penguin-sled",
+        "seed": 2,
+        "rewrite_sha256": "7f84bb523134bc2b618942cf2dc1874460889d7d7f7f93e32b8f6e4523c90d74",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/penguin-sled-s2/clip.mp4",
+        "fastwan_clip_sha256": "e74ba10b1e2b24f781318e352d49ba5e9a721fed3e75eba17e78b7840b213c1b"
+      },
+      {
+        "prompt": "penguin-sled",
+        "seed": 3,
+        "rewrite_sha256": "a4181c18f95bff03aca5a56e3f65e16f89d6c0d08b16cc1b0c5c1ccf9fb6f65a",
+        "fastwan_clip": "~/bench-logs/videogen/1567/out/rewrite-v1/penguin-sled-s3/clip.mp4",
+        "fastwan_clip_sha256": "39744dd7573de466cf57e4005991813ee2959757153492da3968810fa4f7ab73"
+      }
+    ]
+  },
+  "judging": {
+    "passes": 2,
+    "blind_dirs": [
+      "~/bench-logs/videogen/blind-1585-1",
+      "~/bench-logs/videogen/blind-1585-2"
+    ],
+    "clips": "60 per pass: both arms, 10 prompts x 3 seeds",
+    "how": "judge.py blind --arms fastwan-t2v wan-t2v-4step --arms-file this file, once per pass with new ids; one new judge subagent per prompt and pass; judge.py ingest of each reply into scores-1 and scores-2",
+    "combine": "each clip's action share (and all-items share, and defect count) is the mean over the two passes. analyze refuses unless both passes are complete",
+    "checklists": "the original short prompts' checklists and the fixed defect list of prompts/meme-v2.json (prompts_sha256). Action items: each prompt's action_items."
+  },
+  "primary": {
+    "name": "action share difference",
+    "definition": "per pair (prompt, seed): the A14B clip's action share minus the FastWan clip's, each the mean over the two passes. 30 pairs.",
+    "pairing": "a pair shares the stored rewrite text (the same prompt sent to both models) and the seed number. The seed carries no shared noise across the two models: the pairing controls the prompt text, not the sampling.",
+    "tests": "two-sided exact sign test over the 30 pair differences, ties dropped (scripts/videogen/paired_stats.py); a 95% percentile bootstrap interval of the mean difference that resamples the 10 prompts with their 3 seeds kept together (clip_judge_eval.bootstrap_interval)"
+  },
+  "decision_rule": {
+    "alpha": 0.05,
+    "bootstrap": {
+      "resamples": 10000,
+      "seed": 1585,
+      "unit": "prompt (its 3 seeds stay together)",
+      "interval": "95% percentile"
+    },
+    "min_effect": 0.1,
+    "min_effect_why": "+0.10 action share, twice the best-of-3 seed gain of #1583: A14B needs a whole node (about 81.5 GiB) against FastWan's 25.7 GiB",
+    "ties": "a pair whose difference is exactly 0 is a tie; the sign test drops it",
+    "better": "A14B is better only if the sign test gives p < 0.05 with A14B winning more pairs than it loses AND the bootstrap interval lies wholly above 0",
+    "worse": "A14B is worse only if the sign test gives p < 0.05 with A14B losing more pairs than it wins AND the bootstrap interval lies wholly below 0",
+    "level": "anything else is level: no difference shown. Level does not mean equal.",
+    "on_level": "FastWan stays, and A14B gets no more work without a new prereg. The report says 'a gain of +0.10 or more is ruled out' when the interval's upper bound is below +0.10, else 'inconclusive'."
+  },
+  "secondary": [
+    "reported, not gated: a sign test over the 10 prompt means",
+    "reported, not gated: the leave-one-prompt-out range of the mean difference",
+    "reported, not gated: the number of prompts with at least one A14B win",
+    "reported, not gated: Wilcoxon signed-rank over the 30 pair differences",
+    "reported, not gated: all items, the same paired difference on the whole checklist",
+    "reported, not gated: defects, FastWan's mean count minus A14B's per pair (fewer defects wins), and per pass the action share result and the agreement between passes"
+  ],
+  "report": [
+    "seconds per clip: A14B generate.py wall_s; FastWan make_clip generate_s from #1567 (a different client, so not the same measurement)",
+    "Wh per clip: A14B outlet energy_wh; FastWan: not recorded by #1567",
+    "peak memory: A14B memory.peak_used_gib (the whole node: MemTotal minus the lowest MemAvailable)"
+  ],
+  "known_limits": [
+    "the arms differ in size and frame rate (1280x704 at 24 fps against 832x480 at 16 fps). The stills are 1280 px wide for both, but their aspect and frame grid differ, so a judge could group the clips by arm without knowing which model made which (filed as an issue)",
+    "penguin-sled and retriever-cape came from meme-v1 because FastWan failed them; that choice favors the challenger",
+    "the A14B prompts are not counted again with A14B's own T5: both models use the umt5-xxl tokenizer, and run.json keeps the #1567 count",
+    "the FastWan seconds come from make_clip and the A14B seconds from generate.py: not the same measurement"
+  ],
+  "worker": {
+    "claim": "#1585 A14B arm: a session claim on the worker, taken before the A14B server starts and released after its scope stops (a14b_ab.py claim / release); run refuses without it",
+    "lora_check": "before the first request, the server log on the worker must hold exactly two 'N lora keys loaded into WanTransformer3DModel' lines with N > 0 and no 'Missing loading lora key' or 'Skip LoRA' line"
+  }
+}
