@@ -64,6 +64,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
 import node_image
+import worker_claim
 from node_image import node_shell
 
 import logs
@@ -382,6 +383,11 @@ def start(args: argparse.Namespace) -> int:
     extra_env = parse_env(args.env)
     # Refuse a bad --env before a directory is made on either node.
     check_env(extra_env, set(base_env(HEAD_IP)))
+    # #1568: before anything runs on either node, the worker must be free. A
+    # claim there (the always-loaded rewrite unit, #1566) means rank 1 would
+    # share its GPU memory: a refused start, or a tainted run.
+    if held := worker_claim.refusal(WORKER_IP):
+        raise SystemExit(f"vllm_two_node: {held}")
     autotune = None
     mode = "off"
     if autotune_disabled(args.vllm_args):

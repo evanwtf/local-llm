@@ -206,3 +206,85 @@ def test_acquire_without_a_pid_records_no_holder(tmp_path, monkeypatch):
 def test_a_holder_pid_needs_a_session_claim(tmp_path):
     with pytest.raises(ValueError):
         preflight.acquire_lock("x", path=tmp_path / "lock.json", holder_pid=1)
+
+
+# --- #1568: `status --json`, the answer a two-node launcher reads -------------
+#
+# The head's two-node launchers read the worker's claim over ssh. They parse a
+# record, not the prose line, so the record must carry the state and the lock
+# as written: `service`, `what` and `agent` name the holder in a refusal.
+
+
+def _status_json(caplog) -> dict[str, object]:
+    lines = [r.getMessage() for r in caplog.records if r.name == "machine_claim"]
+    got = json.loads(lines[-1])
+    assert isinstance(got, dict)
+    return got
+
+
+def test_status_json_when_free(tmp_path, monkeypatch, caplog):
+    _lock_path(tmp_path, monkeypatch)
+    caplog.set_level("INFO")
+    assert machine_claim.main(["status", "--json"]) == 0
+    got = _status_json(caplog)
+    assert got == {"busy": False, "lock": None, "state": "free", "why": "no lock held"}
+
+
+def test_status_json_names_a_service_claim(tmp_path, monkeypatch, caplog):
+    """The #1566 shape: a unit holds the machine on its server's pid."""
+    _set_identity(monkeypatch, "local-llm-videogen-rewrite.service")
+    lock = _lock_path(tmp_path, monkeypatch)
+    pid = str(os.getpid())
+    argv = ["acquire", "--what", "rewrite LLM (#1566)", "--pid", pid]
+    assert machine_claim.main([*argv, "--service", "rewrite.service"]) == 0
+    monkeypatch.setattr(machine_claim.service_claim, "LOCK_PATH", lock)
+    caplog.set_level("INFO")
+    assert machine_claim.main(["status", "--json"]) == 1
+    got = _status_json(caplog)
+    assert got["state"] == "held"
+    assert got["busy"] is True
+    assert isinstance(got["lock"], dict)
+    assert got["lock"]["service"] == "rewrite.service"
+    assert got["lock"]["what"] == "rewrite LLM (#1566)"
+    assert "rewrite.service" in str(got["why"])
+
+
+def test_status_json_is_one_line(tmp_path, monkeypatch, caplog):
+    """One line: the reader takes the last line of stdout."""
+    _set_identity(monkeypatch, "opus-llama")
+    _lock_path(tmp_path, monkeypatch)
+    assert machine_claim.acquire("decode A/B", None, False) == 0
+    caplog.set_level("INFO")
+    assert machine_claim.main(["status", "--json"]) == 1
+    lines = [r.getMessage() for r in caplog.records if r.name == "machine_claim"]
+    assert "\n" not in lines[-1]
+    assert _status_json(caplog)["state"] == "held"
+
+
+def test_status_json_as_a_real_process_puts_only_the_record_on_stdout(tmp_path):
+    """The reader on the head parses stdout. The identity warning and any other
+    diagnostic must stay on stderr, and the record must be stdout's last line."""
+    import subprocess
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LOCAL_LLM_")}
+    env["HOME"] = str(tmp_path)
+    script = pathlib.Path(machine_claim.__file__).resolve()
+    got = subprocess.run(
+        [sys.executable, str(script), "status", "--json"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        timeout=60,
+    )
+    assert got.returncode == 0, got.stderr
+    lines = [line for line in got.stdout.splitlines() if line.strip()]
+    record = json.loads(lines[-1])
+    assert record == {
+        "busy": False,
+        "lock": None,
+        "state": "free",
+        "why": "no lock held",
+    }
+    assert "agent identity is unidentified" in got.stderr
+    assert "agent identity" not in got.stdout

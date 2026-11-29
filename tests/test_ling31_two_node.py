@@ -691,3 +691,66 @@ def test_the_recipe_pin_is_the_launchers_recipe(name: str) -> None:
     b = _backend(name)
     assert k.RECIPE_SHA.startswith(str(b["recipe_pin"]))
     assert "not approved" in str(b["recipe_pin_reason"])
+
+
+# --- #1568: the worker's claim is read before anything starts ----------------
+
+_FREE = '{"busy": false, "lock": null, "state": "free", "why": "no lock held"}\n'
+_HELD = (
+    '{"busy": true, "lock": {"service": "local-llm-videogen-rewrite.service", '
+    '"session_claim": true, "what": "prompt-rewrite LLM (#1566)"}, '
+    '"state": "held", "why": "held by service"}\n'
+)
+
+
+@pytest.fixture(autouse=True)
+def _worker_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches the worker over ssh; it reads free unless a test says not."""
+    monkeypatch.setattr(k.worker_claim, "runner", lambda argv, timeout: (0, _FREE, ""))
+
+
+def _worker_held(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], timeout: float) -> tuple[int, str, str]:
+        calls.append(list(argv))
+        return 1, _HELD, ""
+
+    monkeypatch.setattr(k.worker_claim, "runner", run)
+    return calls
+
+
+def test_start_refuses_while_the_worker_is_claimed_and_touches_no_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[int, str]] = []
+    monkeypatch.setattr(k, "on_node", lambda rank, cmd, **_: calls.append((rank, cmd)))
+    checked = _worker_held(monkeypatch)
+    assert k.main(["start", "--name", "ling", "--arm", "mtp"]) == 1
+    assert calls == []
+    assert checked[0][-2] == k.WORKER
+
+
+def test_prepare_on_the_worker_refuses_while_it_is_claimed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[int, str]] = []
+    monkeypatch.setattr(k, "on_node", lambda rank, cmd, **_: calls.append((rank, cmd)))
+    monkeypatch.setattr(k, "node_identity", lambda rank: ("/home/u", "1000:1000"))
+    checked = _worker_held(monkeypatch)
+    assert k.main(["prepare", "--rank", "1"]) == 1
+    assert calls == []
+    assert len(checked) == 1
+    assert checked[0][-2] == k.WORKER
+
+
+def test_prepare_on_the_head_does_not_read_the_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        k, "on_node", lambda rank, cmd, **_: subprocess.CompletedProcess([], 0, "", "")
+    )
+    monkeypatch.setattr(k, "node_identity", lambda rank: ("/home/u", "1000:1000"))
+    checked = _worker_held(monkeypatch)
+    assert k.main(["prepare", "--rank", "0"]) == 0
+    assert checked == []

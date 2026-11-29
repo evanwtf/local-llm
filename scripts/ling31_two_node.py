@@ -69,6 +69,8 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
+import worker_claim
+
 import logs
 
 logger = logging.getLogger(__name__)
@@ -494,6 +496,10 @@ def node_identity(rank: int) -> tuple[str, str]:
 
 
 def prepare(args: argparse.Namespace) -> int:
+    # #1568: `prepare --rank 1` runs a GPU container on the worker.
+    if args.rank == 1 and (held := worker_claim.refusal(WORKER)):
+        logger.error("rank 1 refuses: %s", held)
+        return 1
     home, user = node_identity(args.rank)
     if not home or not user:
         logger.error("rank %d's node did not answer", args.rank)
@@ -512,6 +518,11 @@ def prepare(args: argparse.Namespace) -> int:
 
 
 def start(args: argparse.Namespace) -> int:
+    # #1568: the worker's claim first, before the probe resets a unit on
+    # either node. A claim there means rank 1 would share its GPU memory.
+    if held := worker_claim.refusal(WORKER):
+        logger.error("rank 1 refuses: %s", held)
+        return 1
     facts: dict[int, dict[str, list[str]]] = {}
     refused = False
     for rank in (0, 1):

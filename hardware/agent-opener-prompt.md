@@ -914,10 +914,17 @@ the turn with the chat heartbeat when it is due (§3a).
   variable: `ssh "$WORKER" "cd ~/git/local-llm && ~/.local/bin/uv run
   python scripts/machine_state.py"` must say FREE.
 - **The always-loaded rewrite LLM** (`local-llm-videogen-rewrite.service`,
-  #1566) holds the worker's claim, for `make_clip.py`. The head's two-node
-  launchers do not read that claim yet (#1568), so a two-node start does
-  not stop for it: stop both units first, and check `machine_state.py` on
-  both nodes. Stop it only when the operator asks
+  #1566) holds the worker's claim, for `make_clip.py`. Four launchers read
+  the worker's claim before they start anything (`scripts/worker_claim.py`,
+  #1568): `vllm_two_node.py start`, `inkling2_two_node.py start`,
+  `ling31_two_node.py start` and `prepare --rank 1`, and
+  `tensorfold_native_two_node.py start`. Each refuses while any claim holds
+  the worker, and when it cannot read the claim (ssh down, or a worker
+  checkout older than `machine_claim.py status --json`: pull it). **A
+  recipe's own `start.sh` (a backend's `recipe_dir`) does not check.** Run
+  the same check first: `uv run python scripts/worker_claim.py` (exit 0 means
+  the worker is free). None of them checks the head: still check
+  `machine_state.py` on both nodes. Stop the unit only when the operator asks
   ([`scripts/videogen/README.md`](../scripts/videogen/README.md#the-rewrite-llm-and-make_clippy-1566)).
 - **Step 2b, the fabric** (this machine only):
 

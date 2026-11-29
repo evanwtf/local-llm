@@ -51,6 +51,8 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
+import worker_claim
+
 import logs
 
 logger = logging.getLogger(__name__)
@@ -385,6 +387,11 @@ def write_low_template(home: str) -> None:
 
 
 def start(args: argparse.Namespace) -> int:
+    # #1568: the worker's claim first, before the probe resets a unit on
+    # either node. A claim there means rank 1 would share its GPU memory.
+    if held := worker_claim.refusal(WORKER):
+        logger.error("rank 1 refuses: %s", held)
+        return 1
     facts: dict[int, dict[str, list[str]]] = {}
     refused = False
     for rank in (1, 0):

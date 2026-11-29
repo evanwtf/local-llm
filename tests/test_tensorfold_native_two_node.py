@@ -4,6 +4,8 @@ import pathlib
 import shlex
 import sys
 
+import pytest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts"))
 
 import tensorfold_native_two_node as t
@@ -79,3 +81,43 @@ def test_stop_keeps_the_pid_file_while_the_session_lives() -> None:
         '[ -z "$(ps -o pid= --sid $sid)" ]; then'
     )
     assert "exit 1" in cmd
+
+
+# --- #1568: the worker's claim is read before anything starts ----------------
+
+_FREE = '{"busy": false, "lock": null, "state": "free", "why": "no lock held"}\n'
+_HELD = (
+    '{"busy": true, "lock": {"service": "local-llm-videogen-rewrite.service", '
+    '"session_claim": true, "what": "prompt-rewrite LLM (#1566)"}, '
+    '"state": "held", "why": "held by service"}\n'
+)
+
+
+@pytest.fixture(autouse=True)
+def _worker_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches the worker over ssh; it reads free unless a test says not."""
+    monkeypatch.setattr(t.worker_claim, "runner", lambda argv, timeout: (0, _FREE, ""))
+
+
+def _worker_held(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], timeout: float) -> tuple[int, str, str]:
+        calls.append(list(argv))
+        return 1, _HELD, ""
+
+    monkeypatch.setattr(t.worker_claim, "runner", run)
+    return calls
+
+
+def test_start_refuses_while_the_worker_is_claimed_and_touches_no_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[object] = []
+    monkeypatch.setattr(t.subprocess, "run", lambda *a, **kw: ran.append(a))
+    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+    checked = _worker_held(monkeypatch)
+    argv = ["start", "--binary", "/b", "--nccl-dir", "/n", "--model", "/m"]
+    assert t.main([*argv, "--name", "glm"]) == 1
+    assert ran == []
+    assert checked[0][-2] == t.WORKER_IP

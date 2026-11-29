@@ -258,3 +258,47 @@ def test_rank0_failing_to_start_stops_the_worker(
     assert k.main(["start", "--name", "i2"]) == 1
     rank, last = calls[-1]
     assert rank == 1 and "systemctl --user stop i2-rank1" in last
+
+
+# --- #1568: the worker's claim is read before anything starts ----------------
+
+_FREE = '{"busy": false, "lock": null, "state": "free", "why": "no lock held"}\n'
+_HELD = (
+    '{"busy": true, "lock": {"service": "local-llm-videogen-rewrite.service", '
+    '"session_claim": true, "what": "prompt-rewrite LLM (#1566)"}, '
+    '"state": "held", "why": "held by service"}\n'
+)
+
+
+@pytest.fixture(autouse=True)
+def _worker_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches the worker over ssh; it reads free unless a test says not."""
+    monkeypatch.setattr(k.worker_claim, "runner", lambda argv, timeout: (0, _FREE, ""))
+
+
+def _worker_held(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], timeout: float) -> tuple[int, str, str]:
+        calls.append(list(argv))
+        return 1, _HELD, ""
+
+    monkeypatch.setattr(k.worker_claim, "runner", run)
+    return calls
+
+
+def test_start_refuses_while_the_worker_is_claimed_and_touches_no_node(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    calls: list[tuple[int, str]] = []
+
+    def fake(rank: int, command: str) -> _Done:
+        calls.append((rank, command))
+        return _Done(_good(str(tmp_path)))
+
+    _cluster(tmp_path)
+    monkeypatch.setattr(k, "on_node", fake)
+    checked = _worker_held(monkeypatch)
+    assert k.main(["start", "--name", "i2"]) == 1
+    assert calls == []
+    assert checked[0][-2] == k.WORKER
