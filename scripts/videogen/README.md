@@ -42,6 +42,7 @@ every frame `frames.py` makes from it.
 | `extend_prompt.py` | Rewrites a short prompt into Wan2.2's long form with a local LLM on an OpenAI-compatible endpoint, with Wan2.2's own text-to-video system prompt (#1562). `--system v2` uses that prompt with one inserted rule (#1567). It turns thinking off and logs one line per rewrite, with the variant and its sha256. |
 | `rewrite_ab.py` | The prompt-rewrite A/Bs: two arms, each the raw prompt or a rewrite with system prompt v1 or v2. `--ab rewrite-ab-v1` is raw against rewrite v1 (#1562); `--ab rewrite-ab-v2` is rewrite v1 against rewrite v2 (#1567). It stores one rewrite per prompt, seed and rewrite arm, makes both arms' clips per prompt and seed through `make_clip.py` in the layout `judge.py` reads, and reports the paired result of each blind pass. |
 | `t5_count.py` | Counts prompt tokens with the server's own tokenizer code. `make_clip.py` runs it with the vLLM-Omni venv's python. |
+| `a14b_ab.py` | Wan2.2-T2V-A14B with the 4-step LoRA against FastWan on the #1567 stored rewrites (#1585). `run` makes the 30 A14B clips from the stored rewrites and seeds, with no new rewrite, after it checks the frozen prereg, the inputs' sha256 and the worker's claim; `--dry-run` lists the 30 jobs and sends nothing. `analyze` pairs one blind pass by prompt and seed and prints the prereg's numbers. |
 | `paired_stats.py` | The exact two-sided sign test and Wilcoxon signed-rank test, with the standard library only (#1562). |
 | `outlet.py` | Reads a node's smart plug from InfluxDB over a window, in chunks under Grafana's point cap, and integrates it to Wh. It says whether the readings cover the window. |
 | `gallery.py` | Builds a static web gallery of every clip in `~/bench-logs/videogen/gallery/` (#1413). It groups the clips by prompt: the reference clip first, then each arm and seed. It links the videos with symlinks and does not copy them. `batch.py` runs it after each clip. |
@@ -1568,3 +1569,88 @@ The report is `$VG/1583/eval.md` (sha256 `b5da07b0…`), with
 `e02b4dc6…`). These rows predate the review fixes: they carry no `samples`
 or `p_logprobs` field. `$VG/1583/reuse-review/` holds the same report
 rebuilt with the review's wording and the G of each sample.
+
+## A14B against FastWan on the stored rewrites (#1585)
+
+Does a second model follow the action better than FastWan on the meme
+prompts? The A14B arm is `wan-t2v-4step` of `fast-arms-v1.json` (the #1412
+recipe: BF16, 4 Euler steps, 832x480, 81 frames at 16 fps), on the worker
+at `:8041`. Its peak was 79.62 GiB in #1412, so the worker's always-loaded
+rewrite unit must stop for the run, about 75 min. Only the operator stops it.
+
+The hypotheses are frozen in
+[`a14b-vs-fastwan-prereg-v1.json`](../../benchmarks/videogen/a14b-vs-fastwan-prereg-v1.json),
+before the first A14B clip:
+
+- **Primary:** per (prompt, seed), A14B's action share minus FastWan's,
+  over 30 pairs. A two-sided exact sign test decides, ties dropped, alpha
+  0.05. A14B is better if p < 0.05 and it wins more pairs than it loses;
+  worse if p < 0.05 and it loses more; otherwise level (no difference
+  shown). Wilcoxon is reported beside it; a disagreement is named, and the
+  sign test still decides.
+- **Secondary:** the same on all items, and the defect count.
+- **Report:** seconds per clip, Wh and peak memory.
+
+The FastWan arm is the 30 clips of #1567 `rewrite-v1`, reused as they are.
+The A14B arm sends the same 30 stored rewrites with the same seeds. The
+prereg names each FastWan clip by path and sha256, each rewrite by sha256,
+the `rewrites.json` sha256 and the recipe block's sha256. `a14b_ab.py run`
+refuses unless the prereg is committed, unchanged, and has the sha256 that
+`PREREG_SHA256` pins; unless every input matches it; and unless the
+worker's claim is free (`worker_claim.py`). It never asks the rewrite LLM
+for anything, and writes only under `$VG/1585/`. The prereg is also the
+arms file of the blind pass, so the judge sees the meme-v2 checklists.
+
+These commands were not run when this section was written: they need the
+operator's word and the worker.
+
+```sh
+export REPO=~/git/local-llm
+export VG=~/bench-logs/videogen
+export AB=$VG/1585
+export BLIND=$VG/blind-1585-1
+export PREREG=benchmarks/videogen/a14b-vs-fastwan-prereg-v1.json
+cd "$REPO"
+
+# 0. The operator stops local-llm-videogen-rewrite.service on the worker.
+#    Their step, not yours.
+
+# 1. The worker must be free; then start the A14B server there.
+uv run python scripts/worker_claim.py
+uv run python scripts/videogen/serve.py --model wan-t2v-4step --start --host 10.0.0.2
+# Ready when this lists Wan-AI/Wan2.2-T2V-A14B-Diffusers+lightx2v-4step.
+curl -s http://10.0.0.2:8041/v1/models
+# The LoRA must be loaded: two `lora keys loaded` lines, no miss or skip.
+ssh 10.0.0.2 grep -E "'lora keys loaded|Missing loading lora key|Skip LoRA'" \
+    ~/bench-logs/videogen/logs/wan-t2v-4step-omni.log
+
+# 2. The 30 jobs with no request, then the run: 30 clips, about 58 min.
+uv run python scripts/videogen/a14b_ab.py run --dry-run
+uv run python scripts/videogen/a14b_ab.py run
+
+# 3. Stop the A14B server (the scope serve.py started).
+ssh 10.0.0.2 systemctl --user stop wan-omni.scope
+
+# 4. One blind pass of both arms: 60 clips. Give each $BLIND/<prompt>/PROMPT.md
+#    to a new subagent; save its reply as $BLIND-answers/<prompt>.json.
+uv run python scripts/videogen/judge.py blind --arms fastwan-t2v wan-t2v-4step \
+    --arms-file "$PREREG" --root "$AB" --out "$BLIND"
+mkdir -p "$BLIND-answers"
+
+# 5. Ingest every reply.
+for ANSWERS in "$BLIND-answers"/*.json; do
+    case "$ANSWERS" in *.numbered.json | *.raw.json | *.as-judged.json) continue ;; esac
+    uv run python scripts/videogen/judge.py ingest --root "$AB" --blind "$BLIND" \
+        --scores-root "$AB/scores-1" \
+        --answers "$ANSWERS" --judge "blind judge a14b-vs-fastwan pass 1"
+done
+
+# 6. The pre-registered numbers.
+uv run python scripts/videogen/a14b_ab.py analyze --scores "$AB/scores-1"
+
+# 7. The operator starts local-llm-videogen-rewrite.service again.
+```
+
+`run` resumes: a good A14B run is skipped, and any other run directory
+stops it. `analyze` refuses a missing or extra score or run, and a score
+of another clip than the run on disk.
