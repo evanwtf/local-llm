@@ -180,6 +180,7 @@ def test_a_rewrite_is_returned_and_logged(tmp_path) -> None:
         "seed": 777,
         "max_tokens": 512,
         "thinking_switch": True,
+        "correction": None,
         "system_prompt_variant": "v1",
         "system_prompt_sha256": extend_prompt.load_system_prompt().sha256,
         "upstream_commit": UPSTREAM,
@@ -563,3 +564,23 @@ def test_the_cli_takes_a_system_variant(tmp_path, monkeypatch) -> None:
     assert seen["system_variant"] == "v1"
     with pytest.raises(SystemExit):
         extend_prompt.main([*argv, "--system", "v3", SHORT])
+
+
+# --- the rewrite check's retry (#1576) ----------------------------------------
+
+
+def test_followup_turns_go_after_the_prompt_and_the_correction_is_logged(
+    tmp_path,
+) -> None:
+    fake = Fake()
+    followup = [
+        {"role": "assistant", "content": "The penguin stands on a sled."},
+        {"role": "user", "content": "Keep the ride: it sits."},
+    ]
+    result = run(tmp_path, fake, followup=followup)
+    assert result.outcome == extend_prompt.OK
+    messages = fake.posts[0][1]["messages"]
+    assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
+    assert messages[1] == {"role": "user", "content": SHORT}
+    assert messages[2:] == followup
+    assert rows(tmp_path)[0]["correction"] == "Keep the ride: it sits."
