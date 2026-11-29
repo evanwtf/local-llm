@@ -180,6 +180,7 @@ def test_a_rewrite_is_returned_and_logged(tmp_path) -> None:
         "seed": 777,
         "max_tokens": 512,
         "thinking_switch": True,
+        "system_prompt_variant": "v1",
         "system_prompt_sha256": extend_prompt.load_system_prompt().sha256,
         "upstream_commit": UPSTREAM,
         "seconds": 4.25,
@@ -410,3 +411,155 @@ def test_the_note_says_upstream_defaults_to_zh_and_this_uses_en() -> None:
     assert (
         "zh" in data["why_this_one"] and "en prompt on purpose" in data["why_this_one"]
     )
+
+
+# --- system prompt variants (#1567) ------------------------------------------
+
+V2_SHA = "e36fdd6c8a2da20a2928fd65bb7b515ff767f74541ec7c9f6ae53bcf82a64e57"
+V2_RULE = (
+    "11. Keep every character, object and action from the user's input. Do not "
+    "add a prop, vehicle, material or style that changes how the action looks, "
+    "and describe the user's own objects as given. Add detail to the scene, "
+    "light, camera and motion instead."
+)
+EXAMPLES = "生成的 prompt 示例："
+RULE_10_START = "10. 如果用户输入存在性别多元化"
+
+
+def test_the_variants_are_v1_and_v2_and_the_default_is_v1() -> None:
+    assert extend_prompt.DEFAULT_SYSTEM == "v1"
+    assert list(extend_prompt.SYSTEM_PROMPTS) == ["v1", "v2"]
+    assert extend_prompt.SYSTEM_PROMPTS["v1"] == extend_prompt.SYSTEM_PROMPT_FILE
+    assert extend_prompt.variant_file("v2").name == "wan22-t2v-en-system-prompt-v2.json"
+
+
+def test_v2_is_upstream_with_rule_11_inserted_before_the_examples() -> None:
+    v1 = extend_prompt.load_system_prompt()
+    v2 = extend_prompt.load_variant("v2")
+    # Known absolutes: neither text passes by agreeing with its own hash.
+    assert v2.sha256 == V2_SHA
+    assert v2.text == v1.text.replace(EXAMPLES, V2_RULE + "\n" + EXAMPLES, 1)
+    # A pure insertion: every upstream line is still there, in order.
+    v2_lines = v2.text.split("\n")
+    assert [line for line in v2_lines if line != V2_RULE] == v1.text.split("\n")
+    # Rule 11 sits between rule 10 and the examples header, like rules 1-10.
+    i = v2_lines.index(V2_RULE)
+    assert v2_lines[i - 1].startswith(RULE_10_START)
+    assert v2_lines[i + 1] == EXAMPLES
+    assert v2.commit == v1.commit == UPSTREAM
+    data = json.loads(extend_prompt.variant_file("v2").read_text())
+    assert data["departs_from_upstream"] is True
+    assert 1567 in data["issues"]
+    assert data["inserted_rule"] == V2_RULE
+    assert data["insert_before"] == EXAMPLES
+    assert "appended_rule" not in data
+    assert data["base_sha256"] == v1.sha256
+    assert "NOT upstream" in data["note"]
+    assert data["license_file"] == "LICENSE-wan22-apache-2.0.txt"
+
+
+def v2_copy(tmp_path: pathlib.Path, edit: Any, base_edit: Any = None) -> pathlib.Path:
+    """A copy of the v2 file and its base in tmp_path, after `edit`, with
+    each text's sha recomputed so only the insertion check can refuse."""
+    base = json.loads(extend_prompt.SYSTEM_PROMPT_FILE.read_text())
+    if base_edit is not None:
+        base_edit(base)
+        base["text_sha256"] = hashlib.sha256(base["text"].encode()).hexdigest()
+    data = json.loads(extend_prompt.variant_file("v2").read_text())
+    (tmp_path / data["base_file"]).write_text(json.dumps(base, ensure_ascii=False))
+    edit(data)
+    data["text_sha256"] = hashlib.sha256(data["text"].encode()).hexdigest()
+    path = tmp_path / "v2.json"
+    path.write_text(json.dumps(data, ensure_ascii=False))
+    return path
+
+
+def edit_upstream_line(data: dict[str, Any]) -> None:
+    data["text"] = data["text"].replace("电影导演", "导演", 1)
+
+
+def edit_base(base: dict[str, Any]) -> None:
+    base["text"] = base["text"].replace("电影导演", "导演", 1)
+
+
+def edit_rule_key(data: dict[str, Any]) -> None:
+    data["inserted_rule"] = data["inserted_rule"].replace("motion", "sound")
+
+
+def drop_rule_key(data: dict[str, Any]) -> None:
+    del data["inserted_rule"]
+
+
+def move_rule_to_the_end(data: dict[str, Any]) -> None:
+    rule = data["inserted_rule"] + "\n"
+    data["text"] = data["text"].replace(rule, "", 1) + rule
+
+
+@pytest.mark.parametrize(
+    ("edit", "base_edit", "match"),
+    [
+        # An upstream line edited in v2, with a recomputed sha.
+        (edit_upstream_line, None, "the text is not the base text"),
+        # The base file edited, with its own sha recomputed.
+        (lambda d: None, edit_base, "base_sha256 is"),
+        # inserted_rule disagrees with the text.
+        (edit_rule_key, None, "the text and inserted_rule disagree"),
+        # A v2 file must name its rule.
+        (drop_rule_key, None, "holds no inserted_rule"),
+        # The rule somewhere else than before the examples.
+        (move_rule_to_the_end, None, "the text is not the base text"),
+    ],
+)
+def test_a_v2_that_is_not_a_pure_insertion_is_refused(
+    tmp_path, edit, base_edit, match
+) -> None:
+    path = v2_copy(tmp_path, edit, base_edit)
+    with pytest.raises(extend_prompt.Refused, match=match):
+        extend_prompt.load_system_prompt(path)
+
+
+def test_the_unedited_v2_copy_loads(tmp_path) -> None:
+    """The control for the refusals above: the copy itself is good."""
+    path = v2_copy(tmp_path, lambda d: None)
+    assert extend_prompt.load_system_prompt(path).sha256 == V2_SHA
+
+
+def test_an_unknown_variant_is_refused_before_any_request(tmp_path) -> None:
+    fake = Fake()
+    result = run(tmp_path, fake, system_variant="v3")
+    assert result.outcome == extend_prompt.REFUSED
+    assert result.exit_code == 2
+    assert "v3" in (result.error or "")
+    assert fake.posts == []
+    assert rows(tmp_path)[0]["system_prompt_variant"] == "v3"
+
+
+def test_v2_sends_the_v2_text_and_logs_its_variant_and_sha(tmp_path) -> None:
+    fake = Fake()
+    result = run(tmp_path, fake, system_variant="v2")
+    assert result.outcome == extend_prompt.OK
+    body = fake.posts[0][1]
+    assert V2_RULE + "\n" + EXAMPLES in body["messages"][0]["content"]
+    [row] = rows(tmp_path)
+    assert row["system_prompt_variant"] == "v2"
+    assert row["system_prompt_sha256"] == V2_SHA
+    assert row["upstream_commit"] == UPSTREAM
+
+
+def test_the_cli_takes_a_system_variant(tmp_path, monkeypatch) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_extend(prompt: str, **kw: Any) -> extend_prompt.Rewrite:
+        seen.update(kw)
+        return extend_prompt.Rewrite(
+            "ok", prompt, "x", 1, 1.0, None, None, "stop", None
+        )
+
+    monkeypatch.setattr(extend_prompt, "extend", fake_extend)
+    argv = ["--server", SERVER, "--model", MODEL, "--log", str(tmp_path / "l")]
+    assert extend_prompt.main([*argv, "--system", "v2", SHORT]) == 0
+    assert seen["system_variant"] == "v2"
+    assert extend_prompt.main([*argv, SHORT]) == 0
+    assert seen["system_variant"] == "v1"
+    with pytest.raises(SystemExit):
+        extend_prompt.main([*argv, "--system", "v3", SHORT])

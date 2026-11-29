@@ -221,6 +221,7 @@ def test_a_clip_is_saved_and_logged(tmp_path) -> None:
         "rewrite_count_s": None,
         "rewrite_model": None,
         "rewrite_server": None,
+        "rewrite_system": None,
         "rewrite_system_sha256": None,
         "seed": 424242,
         "arm": "fastwan-t2v",
@@ -794,6 +795,7 @@ def test_a_good_rewrite_is_sent_and_logged(tmp_path) -> None:
     assert row["rewrite_count_s"] == 3.25
     assert row["rewrite_model"] == "qwen3.6-35b-a3b-nvfp4"
     assert row["rewrite_server"] == LLM
+    assert row["rewrite_system"] == "v1"
     assert row["rewrite_system_sha256"] == system_sha()
     assert row["seed"] == 7
     # extend_prompt's own log goes beside clips.jsonl.
@@ -1079,3 +1081,58 @@ def test_the_cli_wants_no_rewrite_beside_a_source_prompt() -> None:
     with pytest.raises(SystemExit) as exc:
         make_clip.main(["a long rewrite", "--source-prompt", "a corgi"])
     assert exc.value.code == 2
+
+
+# --- the system prompt variant (#1567) ---------------------------------------
+
+
+def test_the_default_system_prompt_stays_v1() -> None:
+    """v2 is opt-in until the #1567 A/B decides."""
+    assert make_clip.RewriteSettings().system == "v1"
+    assert make_clip.DEFAULT_REWRITE.system == "v1"
+
+
+def test_v2_sends_the_v2_system_prompt_and_logs_it(tmp_path) -> None:
+    fake = Fake(ticks=[10.0, 12.5, 20.0, 23.25, 100.0, 207.5])
+    settings = make_clip.RewriteSettings(server=LLM, system="v2")
+    result = rw_run(tmp_path, fake, seed=7, rewrite=settings)
+    assert result.outcome == make_clip.OK
+    v2 = extend_prompt.load_variant("v2")
+    [(_, body, _)] = fake.chats
+    assert body["messages"][0]["content"] == v2.text
+    row = log_rows(tmp_path)[0]
+    assert row["rewrite_system"] == "v2"
+    assert row["rewrite_system_sha256"] == v2.sha256
+    assert row["rewrite_system_sha256"] != system_sha()
+    [rw] = [
+        json.loads(line)
+        for line in (tmp_path / make_clip.REWRITE_LOG_NAME).read_text().splitlines()
+    ]
+    assert rw["system_prompt_variant"] == "v2"
+
+
+def test_an_unknown_variant_falls_back_to_the_raw_prompt(tmp_path) -> None:
+    fake = Fake()
+    settings = make_clip.RewriteSettings(server=LLM, system="v9")
+    row = assert_fell_back(
+        tmp_path, fake, rw_run(tmp_path, fake, rewrite=settings), "v9"
+    )
+    assert row["rewrite_system"] == "v9"
+    assert row["rewrite_system_sha256"] is None
+    assert fake.chats == []
+
+
+def test_the_cli_takes_the_rewrite_system(monkeypatch) -> None:
+    got: dict[str, Any] = {}
+
+    def fake_make_clip(prompt: str, **kw: Any) -> make_clip.Result:
+        got.update(kw)
+        return make_clip.Result(make_clip.OK, 3, None, 1.0, None)
+
+    monkeypatch.setattr(make_clip, "make_clip", fake_make_clip)
+    assert make_clip.main(["a corgi", "--rewrite-system", "v2"]) == 0
+    assert got["rewrite"].system == "v2"
+    assert make_clip.main(["a corgi"]) == 0
+    assert got["rewrite"].system == "v1"
+    with pytest.raises(SystemExit):
+        make_clip.main(["a corgi", "--rewrite-system", "v3"])
