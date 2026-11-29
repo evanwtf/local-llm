@@ -130,7 +130,7 @@ import logs
 
 logger = logging.getLogger(__name__)
 
-ARM = "fastwan-t2v"
+ARM = clip_log.FASTWAN_ARM
 #: The unit that keeps the server loaded; its claim must hold the machine.
 #: These names live in videogen/clip_log.py, which the heartbeat reads
 #: without importing this module (#1569).
@@ -167,8 +167,8 @@ SEED_LIMIT = 2**31
 #: (node_image.WORKER_IP: one definition of the worker's address).
 #: tests/test_videogen_rewrite_unit.py pins the port and the model to the unit.
 REWRITE_UNIT = clip_log.REWRITE_UNIT
-REWRITE_PORT = 8030
-REWRITE_MODEL = "qwen3.6-35b-a3b-nvfp4"
+REWRITE_PORT = clip_log.REWRITE_PORT
+REWRITE_MODEL = clip_log.REWRITE_MODEL
 REWRITE_SERVER = f"http://{node_image.WORKER_IP}:{REWRITE_PORT}"
 #: Seconds to wait for the LLM's rewrite. Each of the 18 rewrites of #1562
 #: took 1.6-4.5 s. The T5 count of the rewrite comes after it (up to
@@ -397,8 +397,7 @@ def build_request(
 
 def default_server(arms_file: pathlib.Path = FAST_ARMS_FILE) -> str:
     """The FastWan server on this machine, at the port its block names."""
-    arms = generate.load_json(arms_file)
-    port = arms["servers"][arms["arms"][ARM]["server"]]["port"]
+    port, _model = clip_log.fastwan_server(arms_file)
     return f"http://127.0.0.1:{port}"
 
 
