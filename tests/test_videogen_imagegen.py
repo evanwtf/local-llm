@@ -255,13 +255,29 @@ def test_the_image_prompts_have_names_and_10_to_12_checks() -> None:
         assert data["media"] == "image"
         assert len(data["clips"]) == count
         assert len(data["defects"]) == 6
-        shorts = [d.split(" (")[0] for d in data["defects"]]
-        assert len(set(shorts)) == len(shorts)  # judge.defect_labels needs this
         for entry in data["clips"]:
             assert entry["id"] == f"{entry['name']}-v1"
             assert prompt_name(entry) == entry["name"]
             assert 10 <= len(entry["checklist"]) <= 12
             assert entry["prompt"]
+
+
+def test_every_defect_list_has_distinct_short_forms() -> None:
+    # judge.DefectTypes refuses a short form two entries share, and the
+    # refusal help leaves it out (#1565). Every prompt file with a defect
+    # list must keep its short forms distinct.
+    found = sorted(p.name for p in PROMPTS_DIR.glob("*.json") if "defects" in load(p))
+    assert found == [
+        "edit-v1.json",
+        "image-v1.json",
+        "meme-v1.json",
+        "meme-v2.json",
+        "v1.json",
+    ]
+    for name in found:
+        defects = load(PROMPTS_DIR / name)["defects"]
+        shorts = [d.split(" (")[0].casefold() for d in defects]
+        assert len(set(shorts)) == len(shorts), name
 
 
 def test_the_arms_files_list_exactly_their_prompts() -> None:
