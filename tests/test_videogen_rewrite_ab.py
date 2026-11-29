@@ -569,13 +569,24 @@ def test_report_refuses_a_missing_or_stale_score(setup, made) -> None:
 def test_the_cli_report_logs_the_table(setup, made, caplog) -> None:
     write_scores(setup, made, made / "scores-1", lambda *a: True)
     rc = rewrite_ab.main(
-        ["--root", str(made), "report", "--scores", str(made / "scores-1")]
+        [
+            "--ab",
+            "rewrite-ab-v1",
+            "--root",
+            str(made),
+            "report",
+            "--scores",
+            str(made / "scores-1"),
+        ]
     )
     assert rc == 0
 
 
 def test_the_cli_refuses_with_exit_2(tmp_path) -> None:
-    assert rewrite_ab.main(["--root", str(tmp_path), "clips"]) == 2
+    assert (
+        rewrite_ab.main(["--ab", "rewrite-ab-v1", "--root", str(tmp_path), "clips"])
+        == 2
+    )
 
 
 def test_the_default_root_is_outside_the_repo() -> None:

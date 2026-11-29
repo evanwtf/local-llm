@@ -1,13 +1,13 @@
 """The prompt-rewrite A/Bs on the always-loaded FastWan server (#1562, #1567).
 
-    rewrite_ab.py rewrite --server URL --model NAME   # once, before any clip
-    rewrite_ab.py clips                                # both arms' clips, frames
-    rewrite_ab.py times                                # rewrite and clip seconds
-    rewrite_ab.py report --scores DIR [DIR ...]        # paired result per blind pass
-    rewrite_ab.py --ab rewrite-ab-v2 ...               # rewrite v1 against v2 (#1567)
+    rewrite_ab.py --ab AB rewrite --server URL --model NAME   # once, before any clip
+    rewrite_ab.py --ab AB clips                          # both arms' clips, frames
+    rewrite_ab.py --ab AB times                          # rewrite and clip seconds
+    rewrite_ab.py --ab AB report --scores DIR [DIR ...]  # paired result per pass
 
-`--ab` names the A/B file (default `rewrite-ab-v1`, the #1562 A/B below).
-`rewrite-ab-v2` (#1567) compares two rewrite arms, `rewrite-v1` and
+`--ab` names the A/B file, and every command needs it: `rewrite-ab-v1` is
+the #1562 A/B below; `rewrite-ab-v2` is #1567.
+`rewrite-ab-v2` compares two rewrite arms, `rewrite-v1` and
 `rewrite-v2`, on `prompts/meme-v2.json`: 10 prompts x 3 seeds. Each arm
 names its system prompt variant (`extend_prompt.SYSTEM_PROMPTS`), and the
 file names the control arm. Each prompt x seed x arm gets its own rewrite,
@@ -16,7 +16,8 @@ made with the pair's seed: 60 rewrites and 60 clips, under
 per arm, with the arm's variant, its system prompt sha256 and its rewrites.
 The steps, the checks and the layout are the same as below, with the arm
 names in place of `raw` and `rewrite`. An A/B has two arms: at most one
-`raw` arm, and rewrite arms with different variants.
+`raw` arm, and rewrite arms with different variants. `clips` also refuses
+rewrites made with a system prompt whose sha256 is not the variant's now.
 
 The A/B is `benchmarks/videogen/rewrite-ab-v1.json`: the short prompts of
 `prompts/meme-v1.json`, seeds 1, 2 and 3, and two arms. `raw` sends the
@@ -58,8 +59,8 @@ retries.
 one blind pass per DIR. Per pass: each pair's adherence fraction (raw and
 rewrite, same prompt and seed), wins, losses and ties, the two-sided exact
 sign test and Wilcoxon signed-rank p-values (`paired_stats.py`), the same for
-the action items only (`action_items` in meme-v1.json), and the means per
-prompt. With two or more passes, the agreement between passes: the
+the action items only (`action_items` in the prompt set's JSON), and the
+means per prompt. With two or more passes, the agreement between passes: the
 per-clip difference in fraction, and the share of items scored the same.
 
 Exit codes: 0 done, 1 a request failed, 2 refused before any request.
@@ -434,6 +435,19 @@ def make_rewrites(
     return 0
 
 
+def same_system(
+    path: pathlib.Path, arm: str, variant: str, block: Mapping[str, Any]
+) -> None:
+    """Raise Refused unless the stored system prompt sha256 is the variant's
+    sha256 now: the rewrites must come from the system prompt the A/B names."""
+    now = extend_prompt.load_variant(variant).sha256
+    if block.get("system_prompt_sha256") != now:
+        raise Refused(
+            f"{path}: arm {arm} was rewritten with system prompt sha256 "
+            f"{block.get('system_prompt_sha256')}, but {variant} is {now} now"
+        )
+
+
 def load_rewrites(
     setup: Setup, root: pathlib.Path
 ) -> tuple[dict[tuple[str, str, int], str], str]:
@@ -453,6 +467,7 @@ def load_rewrites(
         )
     by_arm: dict[str, Any] = {}
     if setup.legacy:
+        same_system(path, REWRITE, setup.systems[REWRITE], data)
         by_arm[REWRITE] = data.get("rewrites") or {}
     else:
         blocks = data.get("arms") or {}
@@ -463,6 +478,7 @@ def load_rewrites(
                     f"{path}: arm {arm} was rewritten with system prompt "
                     f"{block.get('system')!r}, not {setup.systems[arm]!r}"
                 )
+            same_system(path, arm, setup.systems[arm], block)
             by_arm[arm] = block.get("rewrites") or {}
     out: dict[tuple[str, str, int], str] = {}
     for arm, rows in by_arm.items():
@@ -880,8 +896,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--ab",
         choices=list(ABS),
-        default="rewrite-ab-v1",
-        help="the A/B file (default rewrite-ab-v1, #1562; rewrite-ab-v2 is #1567)",
+        required=True,
+        help="the A/B file: rewrite-ab-v1 (#1562) or rewrite-ab-v2 (#1567). "
+        "Required, so a command never runs on the wrong A/B by default",
     )
     p.add_argument(
         "--root",

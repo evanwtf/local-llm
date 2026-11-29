@@ -495,7 +495,7 @@ def test_the_cli_picks_the_ab_and_its_own_root(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(rewrite_ab, "times", fake_times)
     assert rewrite_ab.main(["--ab", "rewrite-ab-v2", "times"]) == 0
     assert seen == {"version": "rewrite-ab-v2", "root": rewrite_ab.AB_V2_ROOT}
-    assert rewrite_ab.main(["times"]) == 0
+    assert rewrite_ab.main(["--ab", "rewrite-ab-v1", "times"]) == 0
     assert seen == {"version": "rewrite-ab-v1", "root": rewrite_ab.AB_ROOT}
     argv = ["--ab", "rewrite-ab-v2", "--root", str(tmp_path), "times"]
     assert rewrite_ab.main(argv) == 0
@@ -506,3 +506,64 @@ def test_the_v2_default_root_is_outside_the_repo() -> None:
     assert not rewrite_ab.AB_V2_ROOT.is_relative_to(ROOT)
     assert rewrite_ab.AB_V2_ROOT.name == "1567"
     assert rewrite_ab.AB_V2_ROOT != rewrite_ab.AB_ROOT
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["times"],
+        ["clips"],
+        ["report", "--scores", "x"],
+        ["rewrite", "--server", "http://x", "--model", "m"],
+    ],
+)
+def test_every_subcommand_needs_the_ab_named(argv) -> None:
+    with pytest.raises(SystemExit) as exc:
+        rewrite_ab.main(argv)
+    assert exc.value.code == 2
+
+
+def rewrite_file(root: pathlib.Path, edit: Any) -> None:
+    path = root / "rewrites.json"
+    data = json.loads(path.read_text())
+    edit(data)
+    path.unlink()
+    path.write_text(json.dumps(data))
+
+
+def test_a_stored_v2_sha_that_is_not_v2_now_is_refused(setup, tmp_path) -> None:
+    """The v2 file changed after the rewrites were made: they are not v2's."""
+    store(setup, tmp_path)
+
+    def edit(data: dict[str, Any]) -> None:
+        data["arms"][V2]["system_prompt_sha256"] = "0" * 64
+
+    rewrite_file(tmp_path, edit)
+    fake = FakeClips()
+    with pytest.raises(Refused, match="arm rewrite-v2 was rewritten with system"):
+        rewrite_ab.run_clips(setup, root=tmp_path, deps=fake.deps())
+    assert fake.calls == []
+
+
+def test_a_stored_1562_sha_that_is_not_v1_now_is_refused(tmp_path) -> None:
+    """The same check on the #1562 shape: its sha is at the top level."""
+    old = rewrite_ab.load_setup(rewrite_ab.AB_FILE)
+    rewrite_ab.make_rewrites(
+        old,
+        root=tmp_path,
+        server="http://x",
+        model="m",
+        extend=fake_extend([]),
+        count_tokens=counts,
+        get=fake_get,
+    )
+    data = json.loads((tmp_path / "rewrites.json").read_text())
+    assert data["system_prompt_sha256"] == extend_prompt.load_variant("v1").sha256
+    rewrite_ab.load_rewrites(old, tmp_path)  # the control: it loads
+
+    def edit(data: dict[str, Any]) -> None:
+        data["system_prompt_sha256"] = extend_prompt.load_variant("v2").sha256
+
+    rewrite_file(tmp_path, edit)
+    with pytest.raises(Refused, match="arm rewrite was rewritten with system"):
+        rewrite_ab.load_rewrites(old, tmp_path)

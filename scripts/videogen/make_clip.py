@@ -21,10 +21,11 @@ or the LLM rewrites it again.
 `systemd/local-llm-videogen-rewrite.service` keeps loaded on the worker node
 (`--rewrite-server`, `--rewrite-model`). `--rewrite-system` chooses the
 system prompt variant: `v1` (the default, upstream's text) or `v2` (#1567:
-upstream plus one rule that keeps the user's objects and action). A good rewrite adds about 5 s to
-a clip: about 2 s for the LLM, then about 3 s for a second T5 count (a new
-python process in the server's venv). The worst case before a fallback is
-`REWRITE_TIMEOUT_S` plus `COUNT_TIMEOUT_S`. A rewrite that fails in any way (no connection, a timeout, an HTTP
+upstream with one inserted rule that keeps the user's objects and action).
+A good rewrite adds about 5 s to a clip: about 2 s for the LLM, then about
+3 s for a second T5 count (a new python process in the server's venv). The
+worst case before a fallback is `REWRITE_TIMEOUT_S` plus `COUNT_TIMEOUT_S`.
+A rewrite that fails in any way (no connection, a timeout, an HTTP
 error, a finish reason other than `stop`, no text, over the token cap) does
 not stop the clip: the clip is made from the raw prompt, and the log line
 says why. `--no-rewrite` sends the raw prompt. A prompt given with

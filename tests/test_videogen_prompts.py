@@ -113,7 +113,7 @@ def test_meme_v1_tags_the_actions_that_failed_in_1559() -> None:
 
 MEME_V2 = ROOT / "benchmarks" / "videogen" / "prompts" / "meme-v2.json"
 #: sha256 of meme-v2.json as set for the #1567 A/B, before any clip.
-MEME_V2_SHA256 = "dede1f80c03f6df11e19145d6453a35fae57e203c4e4f03af3972c36577d4ab1"
+MEME_V2_SHA256 = "e59fe75b3d10fd13e822629e3869bb05f48740abb42039c84efef3d2f616d007"
 MEME_V2_NEW = [
     "goat-scooter",
     "beaver-canoe",
@@ -135,7 +135,9 @@ def test_meme_v2_has_eight_new_prompts_and_two_from_meme_v1() -> None:
     for clip in clips:
         assert clip["id"] == f"{clip['name']}-v1"
         assert re.fullmatch(r"[a-z][a-z-]*", clip["name"])
-        assert 7 <= len(clip["checklist"]) <= 10
+        # 6, not meme-v1's 7: koala-rocker lost an item that a still chair
+        # passed (#1567 review), and no item was invented to fill the gap.
+        assert 6 <= len(clip["checklist"]) <= 10
         assert len(clip["prompt"].split()) <= 20  # short: the rewrite makes it long
         actions = clip["action_items"]
         assert actions and len(set(actions)) == len(actions)
@@ -149,7 +151,28 @@ def test_meme_v2_copies_penguin_and_retriever_word_for_word() -> None:
     v1 = {c["name"]: c for c in json.loads(MEME.read_text())["clips"]}
     v2 = {c["name"]: c for c in json.loads(MEME_V2.read_text())["clips"]}
     for name in ("penguin-sled", "retriever-cape"):
-        assert v2[name] == v1[name]
+        assert v2[name]["prompt"] == v1[name]["prompt"]
+        assert v2[name]["checklist"] == v1[name]["checklist"]
+    # On purpose, not a copy: item 4 (the penguin sits or lies on the sled)
+    # was false in all six #1562 rewrite scores, so v2 scores it as action.
+    assert v1["penguin-sled"]["action_items"] == [5, 7, 8]
+    assert v2["penguin-sled"]["action_items"] == [4, 5, 7, 8]
+    assert v2["retriever-cape"]["action_items"] == v1["retriever-cape"]["action_items"]
+
+
+def test_meme_v2_action_items_name_the_posture_and_the_motion() -> None:
+    """Each action item must be about the verb, after the review renumbering."""
+    clips = {c["name"]: c for c in json.loads(MEME_V2.read_text())["clips"]}
+
+    def action_text(name: str) -> str:
+        c = clips[name]
+        return " ".join(c["checklist"][n - 1] for n in c["action_items"])
+
+    assert "sits in the canoe" in action_text("beaver-canoe")
+    assert "sits or lies on the sled" in action_text("penguin-sled")
+    assert "rocks back and forth" in action_text("koala-rocker")
+    assert "higher rung at the end" in action_text("hedgehog-ladder")
+    assert "two or more frames" in action_text("owl-typewriter")
 
 
 def test_meme_v2_new_prompts_are_not_meme_v1_prompts() -> None:

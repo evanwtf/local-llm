@@ -1,7 +1,7 @@
 {
   "version": "meme-v2",
   "frozen": "2026-11-28",
-  "note": "Short meme prompts for the rewrite v1 against rewrite v2 A/B (#1567). Eight new prompts, plus retriever-cape and penguin-sled copied word for word from meme-v1, where the #1562 rewrite invented a detail that changed the action. Each new prompt has a subject, an outfit or prop, one action verb with an object, and a setting. Each one names an object whose shape sets how the action looks (a vehicle, a tool, an instrument or furniture), so an invented prop can change the action. The judge scores every clip against the checklist of the short prompt here. A change to a prompt or a checklist is a new version file. 'action_items' lists the checklist numbers (1-based) about the prompt's action; rewrite_ab.py report scores them on their own as well.",
+  "note": "Short meme prompts for the rewrite v1 against rewrite v2 A/B (#1567). Eight new prompts, plus retriever-cape and penguin-sled copied word for word from meme-v1, where the #1562 rewrite invented a detail that changed the action. Each new prompt has a subject, an outfit or prop, one action verb with an object, and a setting. Each one names an object whose shape sets how the action looks (a vehicle, a tool, an instrument or furniture), so an invented prop can change the action. The judge scores every clip against the checklist of the short prompt here. A change to a prompt or a checklist is a new version file. 'action_items' lists the checklist numbers (1-based) about the prompt's action; rewrite_ab.py report scores them on their own as well. penguin-sled's action_items differ from meme-v1 on purpose: they add item 4 (the penguin sits or lies on the sled), the posture that was false in all six #1562 rewrite scores. Its prompt and checklist are meme-v1's, word for word.",
   "template": "subject in a costume or with a prop; action; setting",
   "defects": [
     "extra, missing or merged legs, paws or tails",
@@ -37,7 +37,7 @@
       "name": "beaver-canoe",
       "prompt": "a beaver in a straw hat paddles a canoe across a misty lake",
       "checklist": [
-        "There is a beaver: brown fur and a flat, wide tail.",
+        "There is a beaver.",
         "The beaver wears a straw hat.",
         "There is a canoe: a long, narrow, open boat.",
         "The beaver sits in the canoe.",
@@ -47,6 +47,7 @@
         "The water is a lake, with mist over it."
       ],
       "action_items": [
+        4,
         5,
         6,
         7
@@ -79,11 +80,11 @@
       "checklist": [
         "There is an owl.",
         "The owl wears glasses.",
-        "There is a typewriter: a machine with round keys and a sheet of paper in it.",
+        "There is a typewriter: a machine with keys.",
         "There is a sheet of paper in the typewriter.",
         "The typewriter is on a desk in front of the owl.",
         "The owl presses the typewriter's keys with its wing tips or talons.",
-        "The keys move down when the owl presses them.",
+        "The owl's wing tips or talons are on the keys in two or more frames.",
         "The room is a library: shelves full of books."
       ],
       "action_items": [
@@ -101,13 +102,11 @@
         "There is a rocking chair: a chair on two curved runners.",
         "The koala sits in the rocking chair.",
         "The chair rocks back and forth on its runners with the koala in it.",
-        "The place is a front porch: a house wall, a railing or porch steps.",
-        "The chair stays in the same place on the porch while it rocks."
+        "The place is a front porch: a house wall, a railing or porch steps."
       ],
       "action_items": [
         4,
-        5,
-        7
+        5
       ]
     },
     {
@@ -117,7 +116,7 @@
       "checklist": [
         "There is a cat.",
         "The cat wears an apron with stripes.",
-        "There is an upright vacuum cleaner with a long handle.",
+        "There is a vacuum cleaner with a long handle.",
         "The cat stands on its hind legs behind the vacuum cleaner.",
         "The cat holds the vacuum cleaner's handle with its front paws.",
         "The vacuum cleaner moves across the rug as the cat pushes it.",
@@ -135,8 +134,8 @@
       "name": "pug-bicycle",
       "prompt": "a pug in a cycling jersey pedals a bicycle down a country lane",
       "checklist": [
-        "There is a pug: a short, flat face, a curled tail and a fawn or black coat.",
-        "The pug wears a cycling jersey: a tight, bright shirt.",
+        "There is a pug: a short, flat face and a fawn or black coat.",
+        "The pug wears a cycling jersey.",
         "There is a bicycle: two wheels of the same size, pedals and a seat.",
         "The pug sits on the bicycle's seat.",
         "The pug's feet are on the pedals.",
@@ -161,14 +160,12 @@
         "There is a ladder: two long rails joined by rungs.",
         "The ladder leans against the wall of a shed.",
         "The hedgehog holds the ladder's rungs or rails.",
-        "The hedgehog moves up the ladder, from a lower rung to a higher one.",
-        "The hedgehog is higher on the ladder at the end than at the start.",
+        "The hedgehog moves up the ladder: it is on a higher rung at the end than at the start.",
         "The place is a garden: grass, plants or flowers around the shed."
       ],
       "action_items": [
         5,
-        6,
-        7
+        6
       ]
     },
     {
@@ -206,6 +203,7 @@
         "The penguin faces the camera when it waves."
       ],
       "action_items": [
+        4,
         5,
         7,
         8

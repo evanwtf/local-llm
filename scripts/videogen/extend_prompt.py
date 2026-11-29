@@ -15,13 +15,14 @@ URL, the upstream commit and the license (Apache-2.0) are in
 text against the sha256 recorded there before each run.
 
 **Variants (#1567).** `--system` chooses the system prompt: `v1` (the
-default) is the upstream text above. `v2` is the upstream text, unchanged,
-with one rule appended: keep the user's characters, objects and action, and
-add no prop, vehicle, material or style that changes how the action looks.
-It is in `wan22-t2v-en-system-prompt-v2.json` and departs from upstream.
-The script refuses v2 unless its text is the v1 text plus that rule, and
-matches its own sha256. An unknown variant is refused. The log line records
-the variant and its sha256.
+default) is the upstream text above. `v2` is the upstream text with one
+inserted rule, rule 11, just before the examples: keep the user's
+characters, objects and action, and add no prop, vehicle, material or style
+that changes how the action looks. Every upstream line is unchanged. It is
+in `wan22-t2v-en-system-prompt-v2.json` and departs from upstream. The
+script refuses v2 unless its text is the v1 text with that rule inserted,
+and matches its own sha256. An unknown variant is refused. The log line
+records the variant and its sha256.
 
 **The request** follows upstream's local extender
 (`QwenPromptExpander.extend`): a system message, a user message with the
@@ -49,8 +50,9 @@ instead, and its caller decides.
 **The log.** Each call appends one JSON line to `--log` (default
 `~/bench-logs/videogen/rewrites.jsonl`, outside every git work tree): the
 time with its offset, the original, the rewrite, the model, the server, the
-system prompt variant and its sha256, the seed, the seconds, the prompt and completion tokens when the server returns
-them, the finish reason, the outcome and the error.
+system prompt variant and its sha256, the seed, the seconds, the prompt and
+completion tokens when the server returns them, the finish reason, the
+outcome and the error.
 
 Exit codes: 0 a rewrite, 1 the request failed, 2 refused before any request
 (an empty prompt, a log inside a git work tree, a changed system prompt, an
@@ -95,7 +97,7 @@ logger = logging.getLogger(__name__)
 
 #: Wan2.2's system prompt, with its source and license.
 SYSTEM_PROMPT_FILE = BENCH_DIR / "wan22-t2v-en-system-prompt.json"
-#: Rewrite v2 (#1567): the upstream text plus one appended rule. Not upstream.
+#: Rewrite v2 (#1567): the upstream text with one inserted rule. Not upstream.
 SYSTEM_PROMPT_V2_FILE = BENCH_DIR / "wan22-t2v-en-system-prompt-v2.json"
 #: The system prompt variants, by name. make_clip's default stays v1 until
 #: the #1567 A/B decides.
@@ -207,9 +209,11 @@ def load_variant(variant: str) -> SystemPrompt:
 def load_system_prompt(path: pathlib.Path = SYSTEM_PROMPT_FILE) -> SystemPrompt:
     """The system prompt. Raise Refused if its text does not match its sha256.
 
-    A file with an `appended_rule` (v2, #1567) must also be its `base_file`'s
-    text, unchanged, plus that rule and a newline: a recomputed sha alone
-    would hide an edit to the upstream part.
+    A file that departs from upstream (it names a `variant`, a `base_file` or
+    `departs_from_upstream`; v2, #1567) must hold an `inserted_rule`, and
+    its text must be its `base_file`'s text, unchanged, with that rule and a
+    newline put once before `insert_before`. A recomputed sha alone would
+    hide an edit to the upstream part.
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -224,18 +228,38 @@ def load_system_prompt(path: pathlib.Path = SYSTEM_PROMPT_FILE) -> SystemPrompt:
             f"{path}: the text has sha256 {digest}, not the recorded "
             f"{data.get('text_sha256')}; the upstream copy was changed"
         )
-    rule = data.get("appended_rule")
-    if rule is not None:
-        base = load_system_prompt(path.parent / str(data.get("base_file")))
-        if (
-            base.sha256 != data.get("base_sha256")
-            or text != base.text + str(rule) + "\n"
-        ):
-            raise Refused(
-                f"{path}: the text is not the base file's text plus its "
-                "appended rule; the base part was changed"
-            )
+    if any(key in data for key in ("variant", "base_file", "departs_from_upstream")):
+        check_insertion(path, data, text)
     return SystemPrompt(text, digest, str(data["commit"]), str(data["source"]))
+
+
+def check_insertion(path: pathlib.Path, data: Mapping[str, Any], text: str) -> None:
+    """Raise Refused unless `text` is the base file's text with
+    `inserted_rule` and a newline put once before `insert_before`. The
+    message names the part that differs."""
+    rule = data.get("inserted_rule")
+    marker = data.get("insert_before")
+    if not isinstance(rule, str) or not rule.strip():
+        raise Refused(f"{path} departs from upstream but holds no inserted_rule")
+    if not isinstance(marker, str) or not marker:
+        raise Refused(f"{path} departs from upstream but holds no insert_before")
+    base = load_system_prompt(path.parent / str(data.get("base_file")))
+    if base.sha256 != data.get("base_sha256"):
+        raise Refused(
+            f"{path}: base_sha256 is {data.get('base_sha256')}, but the base "
+            f"file's text has sha256 {base.sha256}; the base file was changed"
+        )
+    if base.text.count(marker) != 1:
+        raise Refused(
+            f"{path}: insert_before occurs {base.text.count(marker)} times in "
+            "the base text, not once"
+        )
+    if text != base.text.replace(marker, rule + "\n" + marker, 1):
+        raise Refused(
+            f"{path}: the text is not the base text with inserted_rule put "
+            "before insert_before; the text and inserted_rule disagree, or an "
+            "upstream line was changed"
+        )
 
 
 def build_body(
