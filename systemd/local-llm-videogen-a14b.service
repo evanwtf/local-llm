@@ -53,11 +53,13 @@
 [Unit]
 Description=local-llm Wan2.2-A14B 4-step video server, always loaded (:8041, #1592)
 Documentation=https://github.com/evanwtf/local-llm/issues/1592
-# A failed start is retried 30 s later (RestartSec). After 3 starts in 10
+# A failed start is retried 30 s later (RestartSec). After 3 starts in 60
 # minutes systemd gives up, so the unit does not wait for a benchmark to end
-# and then take the GPU. To start it again: systemctl --user reset-failed,
-# then start.
-StartLimitIntervalSec=600
+# and then take the GPU. 60, not FastWan's 10: a cold load plus the LoRA
+# check takes up to about 8 minutes a cycle (13 on a wait timeout), and no
+# 10-minute window would ever hold 3 starts. To start it again:
+# systemctl --user reset-failed, then start.
+StartLimitIntervalSec=3600
 StartLimitBurst=3
 
 [Service]

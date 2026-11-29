@@ -17,15 +17,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
 import cluster_heartbeat as hb
 
-
-@pytest.fixture(autouse=True)
-def fastwan_on_the_head(monkeypatch: pytest.MonkeyPatch) -> None:
-    """These tests render FastWan's text, whatever make_clip's default arm is
-    (clip_log.VIDEO_ARM, #1592). tests/test_videogen_a14b_unit.py checks
-    that the real ALWAYS_LOADED follows that constant."""
-    monkeypatch.setattr(hb, "ALWAYS_LOADED", hb.always_loaded(hb.clip_log.FASTWAN_ARM))
-
-
 EDT = dt.timezone(dt.timedelta(hours=-4), "EDT")
 NOW = dt.datetime(2026, 9, 24, 9, 40, tzinfo=EDT)
 
@@ -373,6 +364,7 @@ def test_a_missing_outlet_falls_back_to_gpu_power():
 # every clip raw with nobody told. The heartbeat shows both units and warns.
 
 FASTWAN = "local-llm-videogen-fastwan.service"
+A14B = "local-llm-videogen-a14b.service"
 REWRITE = "local-llm-videogen-rewrite.service"
 #: NOW as a unix time, for the probe's InactiveExitTimestamp.
 NOW_S = int(NOW.timestamp())
@@ -399,6 +391,7 @@ def with_unit(n: hb.Node, probe: str) -> hb.Node:
 def test_the_units_are_defined_once_one_per_node():
     assert [(u.node, u.unit) for u in hb.ALWAYS_LOADED] == [
         ("head", FASTWAN),
+        ("head", A14B),
         ("worker", REWRITE),
     ]
     probe = hb.probe(hb.units_on("worker"))
@@ -430,6 +423,81 @@ def test_all_units_active():
     body = hb.render(NOW, head, worker, 0.43, {}, "x", {"issue": 1}, None)
     assert "- " + line in body
     assert "Unit down" not in body
+
+
+# --- #1592: the head's video unit is the enabled one ---------------------------
+
+
+def video_head(fastwan: tuple[str, str], a14b: tuple[str, str]) -> hb.Node:
+    """The head with both video units read: (ActiveState, UnitFileState)."""
+    probe = unit_probe(FASTWAN, fastwan[0], UnitFileState=fastwan[1]) + unit_probe(
+        A14B, a14b[0], UnitFileState=a14b[1]
+    )
+    return with_unit(node(51), probe)
+
+
+def test_the_enabled_fastwan_unit_is_the_head_unit():
+    head = video_head(("active", "enabled"), ("inactive", "disabled"))
+    worker = with_unit(node(5), unit_probe(REWRITE, "active"))
+    assert hb.units_line(head, worker, NOW) == (
+        "**Units:** head FastWan (#1559) active, readiness unknown"
+        " · worker rewrite LLM (#1566) active, readiness unknown."
+    )
+    assert hb.unit_alerts(head, worker, NOW) == []
+
+
+def test_the_enabled_a14b_unit_is_the_head_unit():
+    """After the switch: FastWan disabled and stopped, A14B enabled. No
+    warning for the stopped FastWan unit, and the A14B unit's readiness."""
+    head = video_head(("inactive", "disabled"), ("active", "enabled"))
+    head.units[A14B].ready = hb.parse_ready("200 0.001 1 200")
+    worker = with_unit(node(5), unit_probe(REWRITE, "active"))
+    line = hb.units_line(head, worker, NOW)
+    assert line.startswith("**Units:** head A14B (#1592) active, answers")
+    assert "FastWan" not in line
+    assert hb.unit_alerts(head, worker, NOW) == []
+    assert hb.serves(head, worker, NOW)["head"] == "A14B (#1592)"
+    port, _model = hb.clip_log.video_server(hb.clip_log.A14B_ARM)
+    assert hb.target(hb.current(head)[0]) == (port, _model)
+
+
+def test_no_video_unit_enabled_warns():
+    head = video_head(("inactive", "disabled"), ("inactive", "disabled"))
+    worker = with_unit(node(5), unit_probe(REWRITE, "active"))
+    line = hb.units_line(head, worker, NOW)
+    assert line == "**Units:** worker rewrite LLM (#1566) active, readiness unknown."
+    [alert] = hb.unit_alerts(head, worker, NOW)
+    assert alert.startswith("**No video unit enabled on the head:**")
+    assert FASTWAN in alert and A14B in alert
+    body = hb.render(NOW, head, worker, 0.43, {}, "x", {"issue": 1}, None)
+    assert "- ⚠ **No video unit enabled on the head:**" in body
+
+
+def test_both_video_units_enabled_warns():
+    head = video_head(("active", "enabled"), ("failed", "enabled"))
+    worker = with_unit(node(5), unit_probe(REWRITE, "active"))
+    line = hb.units_line(head, worker, NOW)
+    assert "head FastWan (#1559) active" in line
+    assert "head A14B (#1592) **failed**" in line
+    alerts = hb.unit_alerts(head, worker, NOW)
+    assert alerts[0].startswith("**Both video units enabled on the head:**")
+
+
+def test_an_unread_enable_state_falls_back_to_the_default_arm():
+    """No UnitFileState line (an old probe, a hung bus): the default arm's
+    unit, read as before."""
+    head = with_unit(node(51), unit_probe(FASTWAN, "active"))
+    assert hb.enabled_video(head) is None
+    default = hb.clip_log.VIDEO_UNITS[hb.clip_log.VIDEO_ARM].unit
+    assert [s.unit for s in hb.current(head)] == [default, REWRITE]
+    assert hb.video_alerts(head) == []
+
+
+def test_the_probe_reads_the_enable_state():
+    assert "UnitFileState" in hb.UNIT_PROPS
+    probe = hb.probe(hb.units_on("head"))
+    assert probe.count("systemctl --user show") == 2  # one per video unit
+    assert probe.count("UnitFileState") == 2
 
 
 def test_a_failed_worker_unit_warns():
@@ -1256,7 +1324,11 @@ def test_the_probe_reads_each_active_unit_with_a_timeout():
     port, model = hb.clip_log.fastwan_server()
     assert f"curl -s -m {hb.READY_CURL_S}" in head
     assert f"http://127.0.0.1:{port}/health" in head
-    assert head.count(f"timeout -k 2 {hb.READY_TIMEOUT_S} curl") == 2
+    # Two curls per video unit; each runs only while its unit is active.
+    assert head.count(f"timeout -k 2 {hb.READY_TIMEOUT_S} curl") == 4
+    a14b_port, _ = hb.clip_log.video_server(hb.clip_log.A14B_ARM)
+    assert f"http://127.0.0.1:{a14b_port}/v1/models" in head
+    assert f"is-active -q {A14B} 2>/dev/null; then" in head
     assert f"timeout -k 2 {hb.READY_TIMEOUT_S} curl" in head
     assert f"http://127.0.0.1:{port}/v1/models" in head
     assert f"grep -cF '\"{model}\"'" in head
@@ -1289,7 +1361,7 @@ def test_the_probe_runs_in_bash_and_prints_one_ready_line(tmp_path):
         'case "$*" in *health*) printf 200 ;;'
         f" *) printf '%s\\n200 0.000971' '{body}' ;; esac",
     )
-    spec = hb.ALWAYS_LOADED[1]
+    spec = hb.REWRITE_SPEC
     env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}"}
     cmd = hb.ready_command(spec).removeprefix("; ")
     out = subprocess.run(
@@ -1441,7 +1513,7 @@ def test_the_ports_come_from_one_place():
     server: clip_log for the rewrite LLM, the arm block for FastWan."""
     from videogen import make_clip
 
-    fastwan, rewrite = (hb.target(s) for s in hb.ALWAYS_LOADED)
+    fastwan, _a14b, rewrite = (hb.target(s) for s in hb.ALWAYS_LOADED)
     assert fastwan is not None and rewrite is not None
     arm = hb.clip_log.FASTWAN_ARM
     assert make_clip.default_server(arm=arm) == f"http://127.0.0.1:{fastwan[0]}"

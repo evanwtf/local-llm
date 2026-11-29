@@ -7,12 +7,14 @@
     make_clip.py "..." --server http://127.0.0.1:8040 --out-dir ~/bench-logs/videogen/clips
     make_clip.py "..." --arm wan-t2v-4step
 
-`--arm` picks the video arm (#1592): `fastwan-t2v` (the default,
-`clip_log.VIDEO_ARM`) or `wan-t2v-4step` (Wan2.2-T2V-A14B with the 4-step
-LoRA, kept loaded by `systemd/local-llm-videogen-a14b.service`). The arm
-names the server block, so it sets the port, the request fields, the
-tokenizer and the unit whose claim must hold the machine. The text below
-names FastWan, the default; each rule holds for both arms.
+The video arm (#1592) is the one whose unit holds the machine's claim:
+`fastwan-t2v` while `systemd/local-llm-videogen-fastwan.service` holds it,
+`wan-t2v-4step` (Wan2.2-T2V-A14B with the 4-step LoRA) while
+`systemd/local-llm-videogen-a14b.service` holds it. With no video unit
+holding the claim, it refuses. `--arm` names the arm; it still refuses
+unless that arm's unit holds the claim. The arm names the server block, so
+it sets the port, the request fields, the tokenizer and the unit. The text
+below names FastWan; each rule holds for both arms.
 
 One `POST /v1/videos/sync` to the server that
 `systemd/local-llm-videogen-fastwan.service` keeps loaded. The request comes
@@ -138,9 +140,9 @@ import logs
 
 logger = logging.getLogger(__name__)
 
-#: The default video arm (#1592). It lives in videogen/clip_log.py, which
-#: the heartbeat reads without importing this module (#1569), so the two
-#: cannot disagree on which unit should be loaded.
+#: The fallback video arm for the helpers below when no arm is given
+#: (clip_log.VIDEO_ARM). make_clip() itself takes the arm from the claim
+#: holder (`arm_from_claim`, #1592).
 ARM = clip_log.VIDEO_ARM
 #: The arms `--arm` takes.
 ARMS = tuple(clip_log.VIDEO_UNITS)
@@ -152,8 +154,25 @@ def unit_for(arm: str) -> str:
     return clip_log.VIDEO_UNITS[arm].unit
 
 
-#: The default arm's unit.
+#: The fallback arm's unit.
 UNIT = unit_for(ARM)
+
+
+def arm_from_claim(hold: service_claim.Hold | None) -> str | Refused:
+    """The arm whose unit holds the machine, or a Refused that names both
+    video units and `--arm`."""
+    arm = clip_log.arm_for_unit(hold.unit if hold else None)
+    if arm is not None:
+        return arm
+    holder = f"service {hold.unit}" if hold else "no service"
+    units = " or ".join(v.unit for v in clip_log.VIDEO_UNITS.values())
+    return Refused(
+        f"{holder} holds the machine, and it is no video unit. Start {units} "
+        "(on the operator's word), or name the arm with --arm "
+        f"({', '.join(clip_log.VIDEO_UNITS)})"
+    )
+
+
 #: Where clips and their log go by default. Outside every repository.
 CLIPS_DIR = clip_log.CLIPS_DIR
 LOG_NAME = clip_log.LOG_NAME
@@ -649,10 +668,18 @@ def make_clip(
 ) -> Result:
     """Make one clip and write its log line. Never raises for a bad request.
 
-    The prompt is rewritten first unless `rewrite` is None (#1566).
+    The prompt is rewritten first unless `rewrite` is None (#1566). With no
+    `arm`, the arm is the one whose unit holds the machine (#1592).
     """
-    arm = ARM if arm is None else arm
     deps = deps or Deps()
+    no_arm: Refused | None = None
+    if arm is None:
+        got = arm_from_claim(deps.claim())
+        if isinstance(got, Refused):
+            # The row keeps its shape; its arm, model and server stay null.
+            no_arm, arm = got, ARM
+        else:
+            arm = got
     out_dir = out_dir.expanduser()
     unit = unit_for(arm)
     server = (server or default_server(arms_file, arm)).rstrip("/")
@@ -726,6 +753,10 @@ def make_clip(
         logger.error("%s", err)
         return Result(REFUSED, seed, None, None, str(err))
     out_dir.mkdir(parents=True, exist_ok=True)
+    if no_arm is not None:
+        for key in ("arm", "arms_version", "model", "revision", "server"):
+            row[key] = None
+        return done(REFUSED, str(no_arm))
     try:
         if source is not None:
             utf8_or_refuse(source, "the source prompt")
@@ -886,8 +917,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--arm",
         choices=list(ARMS),
-        default=ARM,
-        help=f"the video arm and its always-loaded unit (default {ARM}; #1592)",
+        help="the video arm; its unit must hold the machine (default: the arm "
+        "whose unit holds it, #1592)",
     )
     p.add_argument("--seed", type=int, help="default: a random seed, logged")
     p.add_argument("--server", help="default: http://127.0.0.1:<the block's port>")

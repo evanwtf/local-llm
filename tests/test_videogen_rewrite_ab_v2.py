@@ -322,6 +322,8 @@ def test_clips_sends_each_arms_own_rewrite_with_the_same_seed(setup, tmp_path) -
     assert all(c["source_prompt"] in setup.prompts.values() for c in fake.calls)
     # make_clip must not rewrite the stored rewrite again.
     assert all(c["rewrite"] is None for c in fake.calls)
+    # The FastWan arm, pinned: not the arm of whichever unit holds the head.
+    assert all(c["arm"] == "fastwan-t2v" for c in fake.calls)
     for arm, variant in ((V1, "v1"), (V2, "v2")):
         run = json.loads(
             (tmp_path / "out" / arm / "goat-scooter-s1" / "run.json").read_text()

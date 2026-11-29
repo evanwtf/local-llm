@@ -87,12 +87,21 @@ def test_the_unit_claims_as_the_fastwan_unit_does() -> None:
     assert unit_lines("ExecStartPre") == unit_lines("ExecStartPre", FASTWAN_UNIT)
     assert unit_lines("ExecStopPost") == unit_lines("ExecStopPost", FASTWAN_UNIT)
     claim, _check = unit_lines("ExecStartPost")
-    assert "scripts/machine_claim.py acquire" in claim and "#1592" in claim
-    assert claim.endswith(f"--pid ${{MAINPID}} --service {clip_log.A14B_UNIT}")
+    assert not claim.startswith("-")  # a "-" would ignore a failed claim
+    [fastwan_claim] = unit_lines("ExecStartPost", FASTWAN_UNIT)
+    assert claim == fastwan_claim.replace(
+        '"FastWan video server, always loaded (#1559)"',
+        '"Wan2.2-A14B 4-step video server, always loaded (#1592)"',
+    ).replace(f"--service {clip_log.FASTWAN_UNIT}", f"--service {clip_log.A14B_UNIT}")
     env = unit_lines("Environment")
     assert f"LOCAL_LLM_AGENT={clip_log.A14B_UNIT}" in env
     assert "LOCAL_LLM_MODEL=none" in env and "LOCAL_LLM_EFFORT=none" in env
     assert unit_lines("Restart") == ["on-failure"]
+    # A cold start with the LoRA check takes up to about 8 min a cycle (up
+    # to 13 min on a wait timeout): 600 s would never hold 3 starts, and
+    # the restarts would never stop (#1592 review).
+    assert unit_lines("StartLimitIntervalSec") == ["3600"]
+    assert unit_lines("StartLimitBurst") == ["3"]
 
 
 def test_the_unit_fails_closed_on_the_lora_check() -> None:
@@ -127,16 +136,35 @@ def test_every_video_arm_has_a_block_and_a_unit_file() -> None:
         assert (ROOT / "systemd" / spec.unit).is_file()
 
 
-def test_make_clip_and_the_heartbeat_read_the_same_arm() -> None:
-    spec = clip_log.VIDEO_UNITS[clip_log.VIDEO_ARM]
-    assert make_clip.ARM == clip_log.VIDEO_ARM
-    assert make_clip.UNIT == spec.unit
-    [head] = [u for u in hb.ALWAYS_LOADED if u.node == "head"]
-    assert head.unit == spec.unit
-    assert head.issue == spec.issue
-    assert head.target() == clip_log.video_server(clip_log.VIDEO_ARM)
-    port = clip_log.video_server(clip_log.VIDEO_ARM)[0]
-    assert make_clip.default_server() == f"http://127.0.0.1:{port}"
+def test_the_heartbeat_reads_every_video_unit() -> None:
+    """The heartbeat probes both video units and reports the enabled one."""
+    heads = [u for u in hb.ALWAYS_LOADED if u.node == "head"]
+    assert [u.unit for u in heads] == [v.unit for v in clip_log.VIDEO_UNITS.values()]
+    for spec, arm in zip(heads, clip_log.VIDEO_UNITS, strict=True):
+        assert spec.issue == clip_log.VIDEO_UNITS[arm].issue
+        assert spec.target() == clip_log.video_server(arm)
+
+
+@pytest.mark.parametrize(
+    ("unit", "arm"),
+    [
+        (clip_log.FASTWAN_UNIT, clip_log.FASTWAN_ARM),
+        (clip_log.A14B_UNIT, clip_log.A14B_ARM),
+        (None, None),
+        ("local-llm-videogen-rewrite.service", None),
+    ],
+)
+def test_the_claim_holder_picks_the_arm(unit: str | None, arm: str | None) -> None:
+    hold = None if unit is None else service_claim.Hold(unit, 1, "x")
+    assert clip_log.arm_for_unit(unit) == arm
+    got = make_clip.arm_from_claim(hold)
+    if arm is not None:
+        assert got == arm
+    else:
+        assert isinstance(got, make_clip.Refused)
+        text = str(got)
+        assert clip_log.FASTWAN_UNIT in text and clip_log.A14B_UNIT in text
+        assert "--arm" in text
 
 
 def test_the_cli_offers_both_arms() -> None:
@@ -223,6 +251,44 @@ def test_make_clip_refuses_without_the_a14b_units_claim(
     assert fake.posts == []
 
 
+@pytest.mark.parametrize(
+    ("hold", "posts"),
+    [
+        (A14B_HOLD, ["http://127.0.0.1:8041" + generate.ENDPOINT]),
+        (FASTWAN_HOLD, []),  # the fake serves A14B only: refused, no post
+    ],
+)
+def test_make_clip_with_no_arm_follows_the_claim(
+    tmp_path: pathlib.Path, hold: service_claim.Hold, posts: list[str]
+) -> None:
+    fake = Fake(hold)
+    make_clip.make_clip("a corgi", out_dir=tmp_path, rewrite=None, deps=fake.deps())
+    assert fake.posts == posts
+    row = json.loads((tmp_path / make_clip.LOG_NAME).read_text())
+    assert row["arm"] == clip_log.arm_for_unit(hold.unit)
+
+
+@pytest.mark.parametrize(
+    "hold", [None, service_claim.Hold("local-llm-videogen-rewrite.service", 1, "x")]
+)
+def test_make_clip_with_no_arm_refuses_without_a_video_unit(
+    tmp_path: pathlib.Path, hold: service_claim.Hold | None
+) -> None:
+    fake = Fake(hold)
+    result = make_clip.make_clip(
+        "a corgi", out_dir=tmp_path, rewrite=None, deps=fake.deps()
+    )
+    assert result.outcome == make_clip.REFUSED
+    assert result.exit_code == 2
+    error = result.error or ""
+    assert clip_log.FASTWAN_UNIT in error and clip_log.A14B_UNIT in error
+    assert "--arm" in error
+    assert fake.posts == [] and fake.counted == []
+    row = json.loads((tmp_path / make_clip.LOG_NAME).read_text())
+    assert (row["arm"], row["model"], row["server"]) == (None, None, None)
+    assert row["outcome"] == make_clip.REFUSED
+
+
 def test_the_cli_passes_the_arm(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
 
@@ -234,4 +300,4 @@ def test_the_cli_passes_the_arm(monkeypatch: pytest.MonkeyPatch) -> None:
     assert make_clip.main(["a corgi", "--arm", clip_log.A14B_ARM]) == 0
     assert seen["arm"] == clip_log.A14B_ARM
     assert make_clip.main(["a corgi"]) == 0
-    assert seen["arm"] == make_clip.ARM
+    assert seen["arm"] is None  # make_clip takes it from the claim

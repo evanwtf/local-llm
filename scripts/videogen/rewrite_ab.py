@@ -1,5 +1,8 @@
 """The prompt-rewrite A/Bs on the always-loaded FastWan server (#1562, #1567).
 
+Every clip is FastWan's (`AB_VIDEO_ARM`, #1592): make_clip refuses unless
+the FastWan unit holds the head, also after a switch to A14B.
+
     rewrite_ab.py --ab AB rewrite --server URL --model NAME   # once, before any clip
     rewrite_ab.py --ab AB clips                          # both arms' clips, frames
     rewrite_ab.py --ab AB times                          # rewrite and clip seconds
@@ -42,8 +45,9 @@ work tree (default `~/bench-logs/videogen/1562/`):
 That is the layout `judge.py blind --arms raw rewrite --root ROOT` reads.
 The judge scores each clip against the short prompt's checklist.
 
-`clips` sends each request through `make_clip.make_clip`, so its checks hold:
-the FastWan unit's claim, the served model, and the token cap. It turns
+`clips` sends each request through `make_clip.make_clip` with the FastWan
+arm (`AB_VIDEO_ARM`), so its checks hold: the FastWan unit's claim, the
+served model, and the token cap. It turns
 make_clip's own rewrite off (#1566): both arms send the stored prompts. Before the
 first clip, it takes `clips.lock` (a second `clips` refuses), checks that
 `rewrites.json` belongs to this A/B and its prompts, and counts every
@@ -104,9 +108,10 @@ import logs
 
 logger = logging.getLogger(__name__)
 
-#: The arm whose tokenizer counts this A/B's prompts: FastWan's, as when it
-#: ran, whatever make_clip's default arm becomes (#1592).
-COUNT_ARM = clip_log.FASTWAN_ARM
+#: The video arm of these A/Bs: FastWan, as when they ran. Its server makes
+#: every clip and its tokenizer counts every prompt, whichever video unit
+#: holds the head (#1592), so a re-run never mixes in another model's clip.
+AB_VIDEO_ARM = clip_log.FASTWAN_ARM
 
 AB_FILE = BENCH_DIR / "rewrite-ab-v1.json"
 AB_ROOT = DEFAULT_ROOT / "1562"
@@ -337,7 +342,7 @@ def make_rewrites(
     arms = setup.rewrite_arms()
     systems = {arm: extend_prompt.load_variant(setup.systems[arm]) for arm in arms}
     # Fail closed before the LLM works: no count, no cap.
-    count_tokens(list(setup.prompts.values()), FAST_ARMS_FILE, COUNT_ARM)
+    count_tokens(list(setup.prompts.values()), FAST_ARMS_FILE, AB_VIDEO_ARM)
     engine = engine_info(server, get)
     rows: dict[str, dict[str, dict[str, dict[str, Any]]]] = {
         arm: {name: {} for name in setup.prompts} for arm in arms
@@ -379,7 +384,9 @@ def make_rewrites(
             row["words"],
         )
     counts = count_tokens(
-        [rows[a][n][str(s)]["rewrite"] for a, n, s in keys], FAST_ARMS_FILE, COUNT_ARM
+        [rows[a][n][str(s)]["rewrite"] for a, n, s in keys],
+        FAST_ARMS_FILE,
+        AB_VIDEO_ARM,
     )
     over = []
     for (arm, name, seed), n in zip(keys, counts, strict=True):
@@ -597,7 +604,7 @@ def clips_locked(
                 else setup.prompts[name]
             )
     keys = list(sent)
-    counts = deps.count_tokens([sent[k] for k in keys], FAST_ARMS_FILE, COUNT_ARM)
+    counts = deps.count_tokens([sent[k] for k in keys], FAST_ARMS_FILE, AB_VIDEO_ARM)
     tokens = dict(zip(keys, counts, strict=True))
     over = [
         f"{arm} {name} seed {seed}: {n} tokens"
@@ -636,6 +643,8 @@ def clips_locked(
                     # default rewrite (#1566) would rewrite the raw arm, or
                     # rewrite a stored rewrite again.
                     rewrite=None,
+                    # Pinned: never the arm of whichever unit holds the head.
+                    arm=AB_VIDEO_ARM,
                 )
                 if result.outcome != make_clip.OK or result.clip is None:
                     logger.error("%s %s-s%d: %s", arm, name, seed, result.error)
@@ -653,6 +662,7 @@ def clips_locked(
                     "clip_sha256": sha256(run_dir / "clip.mp4"),
                     "clip_file": result.clip.name,
                     "generate_s": result.generate_s,
+                    "video_arm": AB_VIDEO_ARM,
                 }
                 write_json(run_dir / "run.json", run)
                 made += 1

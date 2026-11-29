@@ -330,12 +330,15 @@ def test_clips_makes_both_arms_with_the_same_seeds(setup, tmp_path) -> None:
     assert all(c["out_dir"] == tmp_path / "clips" for c in fake.calls)
     # make_clip's own rewrite (#1566) is off: the raw arm stays raw.
     assert all(c["rewrite"] is None for c in fake.calls)
+    # The FastWan arm, pinned: not the arm of whichever unit holds the head.
+    assert all(c["arm"] == "fastwan-t2v" for c in fake.calls)
     run = json.loads(
         (tmp_path / "out" / "rewrite" / "corgi-surf-s1" / "run.json").read_text()
     )
     assert run["status"] == "ok"
     assert run["arms_status"] == "locked"
     assert run["ab"] == "rewrite-ab-v1"
+    assert run["video_arm"] == "fastwan-t2v"
     assert run["prompt"] == long_form(short, 1)
     assert run["source_prompt"] == short
     assert run["prompt_tokens"] == len(long_form(short, 1).split()) + 1

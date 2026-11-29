@@ -38,7 +38,7 @@ every frame `frames.py` makes from it.
 | `generate.py` | Makes one clip: one `POST /v1/videos/sync` to a vLLM-Omni server, with the prompt from `prompts/v1.json` and every other field from [`benchmarks/videogen/arms-v1.json`](../../benchmarks/videogen/arms-v1.json). An I2V arm attaches `frames/<clip>/first.png`, and the script refuses a frame whose sha256 differs from `refs-v1.json`. It refuses a server that serves another model, and a GPU that does not fall to idle within 120 s. It writes `clip.mp4` and `run.json`: the request, the server block, the seed, start and end, wall seconds, outlet energy (Wh), mean and peak GPU power, peak memory, what ffprobe found, the node role and the output sha256. A failure, a clip unlike the arm included, writes `run.json` with the error, leaves no `clip.mp4`, and exits 1. |
 | `batch.py` | Runs `generate.py` for every clip and seed of one arm, in a fixed order. It skips a run whose `run.json` is good, stops at the first failure, and then runs `frames.py` on each clip. |
 | `serve.py` | Logs, or with `--start` launches, the exact vLLM-Omni server command for one model, from the `servers` block of `arms-v1.json`. It refuses a `--boundary-ratio` flag. `--exec` makes the process become the server, for a systemd service (#1559). |
-| `make_clip.py` | Makes one clip from your own prompt on the always-loaded video server (#1559). The request is the default arm (`clip_log.VIDEO_ARM`, today `fastwan-t2v`; `--arm wan-t2v-4step` picks A14B, #1592), with a random seed unless `--seed` gives one. By default an LLM on the worker node rewrites the prompt first (#1566); a failed rewrite falls back to the raw prompt, and `--no-rewrite` turns it off. It refuses a prompt over 512 tokens, counted with the server's own tokenizer code. It writes the clip and one line in `clips.jsonl` per call. |
+| `make_clip.py` | Makes one clip from your own prompt on the always-loaded video server (#1559). The request is the arm whose unit holds the head's claim (FastWan, or A14B after #1592; `--arm` names one), with a random seed unless `--seed` gives one. By default an LLM on the worker node rewrites the prompt first (#1566); a failed rewrite falls back to the raw prompt, and `--no-rewrite` turns it off. It refuses a prompt over 512 tokens, counted with the server's own tokenizer code. It writes the clip and one line in `clips.jsonl` per call. |
 | `extend_prompt.py` | Rewrites a short prompt into Wan2.2's long form with a local LLM on an OpenAI-compatible endpoint, with Wan2.2's own text-to-video system prompt (#1562). `--system v2` uses that prompt with one inserted rule (#1567). It turns thinking off and logs one line per rewrite, with the variant and its sha256. |
 | `rewrite_ab.py` | The prompt-rewrite A/Bs: two arms, each the raw prompt or a rewrite with system prompt v1 or v2. `--ab rewrite-ab-v1` is raw against rewrite v1 (#1562); `--ab rewrite-ab-v2` is rewrite v1 against rewrite v2 (#1567). It stores one rewrite per prompt, seed and rewrite arm, makes both arms' clips per prompt and seed through `make_clip.py` in the layout `judge.py` reads, and reports the paired result of each blind pass. |
 | `lora_check.py` | Fails closed unless a Wan A14B server fused both 4-step LoRA files: exactly two `N lora keys loaded into WanTransformer3DModel` lines with N > 0, and no miss or skip line (#1585 M6). `a14b_ab.py` uses it on the worker's log; the A14B unit runs it as an `ExecStartPost`, on the journal of that start (#1592). |
@@ -505,8 +505,8 @@ tail -n 1 "$CLIPS/rewrites.jsonl"
 #1585 found that `wan-t2v-4step` (Wan2.2-T2V-A14B with the lightx2v 4-step
 LoRA) follows the action better than FastWan on the meme prompts.
 `systemd/local-llm-videogen-a14b.service` can replace the FastWan unit as
-the head's always-loaded video server. **Only the operator decides the
-switch, and only the operator stops the FastWan unit.**
+the head's video unit. **Only the operator decides the switch, and only the
+operator stops the FastWan unit.**
 
 - **The recipe:** the unit runs `serve.py --model wan-t2v-4step --exec`.
   That is the locked #1412 block of `fast-arms-v1.json`, unchanged, so the
@@ -525,85 +525,97 @@ switch, and only the operator stops the FastWan unit.**
   loading lora key` or `Skip LoRA` line. A refusal fails the start, and
   systemd stops the server. So the unit stays `activating` while the model
   loads (about 115 s in #1412), and `systemctl --user start` returns only
-  when the check is done.
-- **One constant:** `clip_log.VIDEO_ARM` is make_clip's default arm, and
-  the heartbeat expects that arm's unit on the head. `make_clip.py --arm
-  wan-t2v-4step` uses A14B before the switch.
+  when the check is done. After 3 failed starts in 60 minutes, systemd
+  stops trying.
+- **The machine picks the arm; no code change.** make_clip takes the arm
+  whose unit holds the head's claim: FastWan or A14B. With neither, it
+  refuses and names both units and `--arm`. `--arm` names an arm; it still
+  refuses unless that arm's unit holds the claim. The heartbeat reports the
+  video unit that is enabled, with its readiness. With none enabled, or
+  both, it warns. `rewrite_ab.py` always uses FastWan: its A/Bs ran on it.
 
-The weights must be on the head first. In #1412 and #1585 they were on the
-worker only. Copy them over the fabric, never while a benchmark runs, and
-compare the sha256 on both nodes (`CONVENTIONS.md`). These commands were not
-run when this section was written.
+The weights are on the head (the operator copied them on 2026-11-29; the
+sha256 of all 161 files matched the worker). Before the first start, check
+that both nodes still hold the same files. Copy over the fabric only on a
+mismatch, never while a benchmark runs (`CONVENTIONS.md`).
 
 ```sh
 export WORKER=10.0.0.2      # the worker's fabric address
 export WAN=Wan2.2-T2V-A14B-Diffusers
 export LORAS=Wan2.2-Distill-Loras
-
-rsync -a --info=progress2 "$WORKER:models/$WAN/" ~/models/$WAN/
-rsync -a --info=progress2 "$WORKER:models/$LORAS/" ~/models/$LORAS/
 export SUMS=$(mktemp -d)
+
 cd ~/models && find "$WAN" "$LORAS" -type f -print0 | sort -z | xargs -0 sha256sum > "$SUMS/head"
 ssh "$WORKER" "cd ~/models && find $WAN $LORAS -type f -print0 | sort -z | xargs -0 sha256sum" > "$SUMS/worker"
+wc -l < "$SUMS/head"                               # 161
 diff "$SUMS/head" "$SUMS/worker" && echo same      # no diff lines, then "same"
+
+# Only on a mismatch: copy again, then check again.
+rsync -a --info=progress2 "$WORKER:models/$WAN/" ~/models/$WAN/
+rsync -a --info=progress2 "$WORKER:models/$LORAS/" ~/models/$LORAS/
 ```
 
-**The switch**, on the head, as the operator's user, in this order. Each
-step is the operator's, on the operator's word.
+**Install the unit file once**, on the head, as the operator's user.
+Nothing starts.
+
+```sh
+export REPO=~/git/local-llm
+
+git -C "$REPO" pull --ff-only
+cd "$REPO" && uv sync
+cp "$REPO/systemd/local-llm-videogen-a14b.service" ~/.config/systemd/user/
+systemctl --user daemon-reload
+```
+
+**The switch**, on the head, on the operator's word, in this order:
 
 ```sh
 export REPO=~/git/local-llm
 export OLD=local-llm-videogen-fastwan.service
 export NEW=local-llm-videogen-a14b.service
+export PORT=8041
 
-# 1. The code, and the unit file. Nothing starts yet.
-git -C "$REPO" pull --ff-only
-cd "$REPO" && uv sync
-cp "$REPO/systemd/$NEW" ~/.config/systemd/user/
-systemctl --user daemon-reload
-
-# 2. Stop and disable FastWan. The stop releases its claim.
+cd "$REPO"
+# 1. Stop and disable FastWan. The stop releases its claim.
 systemctl --user disable --now "$OLD"
 uv run python scripts/machine_state.py          # FREE
 
-# 3. Install and start A14B. The start returns after the load and the LoRA
+# 2. Enable and start A14B. The start returns after the load and the LoRA
 #    check (at most 900 s). A failed check fails the start.
 systemctl --user enable --now "$NEW"
 
-# 4. The readiness probe.
+# 3. Readiness.
 systemctl --user is-active "$NEW"               # active
-curl -s http://127.0.0.1:8041/v1/models         # lists ...A14B-Diffusers+lightx2v-4step
+curl -s "http://127.0.0.1:$PORT/v1/models"      # lists ...A14B-Diffusers+lightx2v-4step
 journalctl --user -u "$NEW" --no-pager | grep -E "lora keys loaded|LoRA check"
 uv run python scripts/machine_state.py          # the A14B server holds the head
 
-# 5. One clip by hand.
-uv run python scripts/videogen/make_clip.py --arm wan-t2v-4step "a corgi in sunglasses surfs a wave at sunset"
+# 4. One clip. make_clip takes the A14B arm from the claim.
+uv run python scripts/videogen/make_clip.py "a corgi in sunglasses surfs a wave at sunset"
+tail -n 1 ~/bench-logs/videogen/clips/clips.jsonl    # "arm": "wan-t2v-4step"
 ```
 
-6. **The default change**, a PR with one line in
-`scripts/videogen/clip_log.py`, plus the docs:
-
-```python
-VIDEO_ARM = A14B_ARM
-```
-
-The tests pin FastWan where they mean FastWan, so no test changes with it.
-After the merge, `git pull` on the head. make_clip then sends to A14B by
-default, and the heartbeat expects the A14B unit. Between step 2 and the
-merge, a make_clip with no `--arm` refuses (the FastWan claim is gone), and
-the heartbeat warns that FastWan is down.
-
-**The switch back**, in the same order:
+**The switch back** is the mirror:
 
 ```sh
-systemctl --user disable --now "$NEW"
+export REPO=~/git/local-llm
+export OLD=local-llm-videogen-a14b.service
+export NEW=local-llm-videogen-fastwan.service
+export PORT=8040
+
+cd "$REPO"
+systemctl --user disable --now "$OLD"
 uv run python scripts/machine_state.py          # FREE
-systemctl --user reset-failed "$OLD"
-systemctl --user enable --now "$OLD"
-curl -s http://127.0.0.1:8040/v1/models         # lists FastWan, 115-148 s after the start
+systemctl --user reset-failed "$NEW"
+systemctl --user enable --now "$NEW"
+systemctl --user is-active "$NEW"               # active
+curl -s "http://127.0.0.1:$PORT/v1/models"      # lists FastWan, 115-148 s after the start
+uv run python scripts/videogen/make_clip.py "a corgi in sunglasses surfs a wave at sunset"
 ```
 
-Then a PR that sets `VIDEO_ARM = FASTWAN_ARM` again.
+Between step 1 and the end of step 2, make_clip refuses: no video unit
+holds the claim. The heartbeat then shows the enabled unit as `activating`
+or `failed`. It warns when no video unit is enabled, or both are.
 
 **Stop the A14B unit only when the operator asks**, as for the FastWan unit.
 A two-node run needs it stopped too.

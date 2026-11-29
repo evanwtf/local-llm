@@ -694,9 +694,13 @@ def test_the_unit_execs_the_fastwan_server_block() -> None:
 
 def test_the_unit_holds_a_claim_on_the_server_pid_for_its_life() -> None:
     [post] = unit_lines("ExecStartPost")
-    assert "scripts/machine_claim.py acquire" in post
-    assert "#1559" in post
-    assert post.endswith(f"--pid ${{MAINPID}} --service {make_clip.UNIT}")
+    # The whole line: no "-" prefix (it would ignore a failed claim), the
+    # project's uv, and this unit's pid and name.
+    assert post == (
+        "%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py"
+        ' acquire --what "FastWan video server, always loaded (#1559)"'
+        f" --pid ${{MAINPID}} --service {make_clip.UNIT}"
+    )
     assert UNIT.name == make_clip.UNIT
     pre = unit_lines("ExecStartPre")
     assert pre[0].startswith("-") and pre[0].endswith("machine_claim.py release")

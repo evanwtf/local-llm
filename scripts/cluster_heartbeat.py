@@ -134,36 +134,91 @@ def _rewrite_target() -> tuple[int, str]:
     return clip_log.REWRITE_PORT, clip_log.REWRITE_MODEL
 
 
-def always_loaded(video_arm: str) -> tuple[AlwaysLoaded, ...]:
-    """The always-loaded units when make_clip's default arm is `video_arm`:
-    that arm's unit on the head (#1592), the rewrite LLM on the worker."""
-    video = clip_log.VIDEO_UNITS[video_arm]
-    return (
-        AlwaysLoaded(
-            "head",
-            video.unit,
-            video.name,
-            video.name,
-            video.issue,
-            "make_clip.py refuses, so no clip can be made",
-            _video_target(video_arm),
-        ),
-        AlwaysLoaded(
-            "worker",
-            clip_log.REWRITE_UNIT,
-            "rewrite LLM",
-            "the rewrite LLM",
-            1566,
-            "make_clip.py sends the raw prompt, so every clip is a raw clip",
-            _rewrite_target,
-        ),
+def _video_spec(arm: str) -> AlwaysLoaded:
+    video = clip_log.VIDEO_UNITS[arm]
+    return AlwaysLoaded(
+        "head",
+        video.unit,
+        video.name,
+        video.name,
+        video.issue,
+        "make_clip.py refuses, so no clip can be made",
+        _video_target(arm),
     )
 
 
-#: The always-loaded units (#1569). The one place that lists them: the probe,
-#: the **Units:** line, the warnings and the power reason all read it. The
-#: head's unit follows make_clip's default arm, clip_log.VIDEO_ARM (#1592).
-ALWAYS_LOADED = always_loaded(clip_log.VIDEO_ARM)
+#: The head's video units (#1559, #1592). At most one is enabled; the
+#: heartbeat reports the enabled one (`current`).
+VIDEO_SPECS = tuple(_video_spec(arm) for arm in clip_log.VIDEO_UNITS)
+#: The rewrite LLM on the worker (#1566).
+REWRITE_SPEC = AlwaysLoaded(
+    "worker",
+    clip_log.REWRITE_UNIT,
+    "rewrite LLM",
+    "the rewrite LLM",
+    1566,
+    "make_clip.py sends the raw prompt, so every clip is a raw clip",
+    _rewrite_target,
+)
+#: Every unit the probe reads (#1569): both video units on the head, the
+#: rewrite LLM on the worker. The Units line, the warnings and the power
+#: reason read `current`: the enabled video unit and the rewrite LLM.
+ALWAYS_LOADED = (*VIDEO_SPECS, REWRITE_SPEC)
+#: `systemctl show -p UnitFileState` values that start the unit at boot.
+ENABLED = frozenset({"enabled", "enabled-runtime"})
+
+
+def _enabled(spec: AlwaysLoaded, head: Node) -> bool | None:
+    """True or False from the unit's UnitFileState; None when not read."""
+    u = head.units.get(spec.unit)
+    if not head.reachable or u is None or u.enabled is None:
+        return None
+    return u.enabled in ENABLED
+
+
+def enabled_video(head: Node) -> tuple[AlwaysLoaded, ...] | None:
+    """The head's enabled video units (#1592), or None when any of them
+    could not be read."""
+    states = [_enabled(s, head) for s in VIDEO_SPECS]
+    if any(e is None for e in states):
+        return None
+    return tuple(s for s, e in zip(VIDEO_SPECS, states, strict=True) if e)
+
+
+def current(head: Node) -> tuple[AlwaysLoaded, ...]:
+    """The units the heartbeat reports: the enabled video unit and the
+    rewrite LLM. Both video units when both are enabled, none when none is.
+    When the enable state is not read, the default arm's unit
+    (clip_log.VIDEO_ARM), which then reads as before: unknown or its state.
+    """
+    video = enabled_video(head)
+    if video is None:
+        video = (_video_spec(clip_log.VIDEO_ARM),)
+    return (*video, REWRITE_SPEC)
+
+
+def video_alerts(head: Node) -> list[str]:
+    """A warning when no video unit, or both, are enabled on the head."""
+    video = enabled_video(head)
+    names = " or ".join(f"{s.unit} (#{s.issue})" for s in VIDEO_SPECS)
+    if video == ():
+        return [
+            (
+                "**No video unit enabled on the head:** make_clip.py refuses,"
+                f" so no clip can be made. Enable one of {names}, on the"
+                " operator's word (scripts/videogen/README.md)."
+            )
+        ]
+    if video is not None and len(video) > 1:
+        return [
+            (
+                "**Both video units enabled on the head:** only one fits, and"
+                " the second start is refused. Disable one, on the operator's"
+                " word (scripts/videogen/README.md)."
+            )
+        ]
+    return []
+
 
 #: An `activating` unit warns after this many minutes. The rewrite unit sets
 #: TimeoutStartSec=900; the FastWan unit sets none, so systemd's default
@@ -188,6 +243,8 @@ UNIT_PROPS = (
     # Why the unit last stopped or failed: `start-limit-hit` after its starts
     # were refused (#1574), `exit-code`, `signal`, ...
     "Result",
+    # enabled or disabled: picks the head's video unit (#1592).
+    "UnitFileState",
 )
 #: Seconds for each `systemctl --user show`: a hung user bus must not use up
 #: the ssh call's time and lose the node's sensor reading with it.
@@ -341,6 +398,9 @@ class UnitState:
     result: str | None = None
     #: The readiness read of its server (#1575). None: not read, or garbled.
     ready: Ready | None = None
+    #: UnitFileState: "enabled", "disabled", "" when not installed. None:
+    #: not read (#1592).
+    enabled: str | None = None
 
 
 @dataclass(frozen=True)
@@ -481,6 +541,8 @@ def parse_probe(text: str) -> Node:
             u.restarts = int(r)
         elif prop == "Result":
             u.result = value or None
+        elif prop == "UnitFileState":
+            u.enabled = value
     return n
 
 
@@ -770,7 +832,7 @@ def units_line(
     make_clip rewrites of the window when there are any."""
     nodes = _nodes(head, worker)
     parts = []
-    for spec in ALWAYS_LOADED:
+    for spec in current(head):
         n = nodes[spec.node]
         u = _unit_state(spec, n)
         text = unit_text(u, now)
@@ -801,8 +863,8 @@ def unit_alerts(head: Node, worker: Node, now: dt.datetime) -> list[str]:
     belong to a run that died. A failed unit names the other holder, the
     likely reason its start was refused."""
     nodes = _nodes(head, worker)
-    out = []
-    for spec in ALWAYS_LOADED:
+    out = video_alerts(head)
+    for spec in current(head):
         n = nodes[spec.node]
         u = _unit_state(spec, n)
         if u is not None and u.ready is not None and not_answering(u, now):
@@ -844,7 +906,7 @@ def serves(head: Node, worker: Node, now: dt.datetime | None = None) -> dict[str
     now = now or dt.datetime.now().astimezone()
     nodes = _nodes(head, worker)
     out: dict[str, list[str]] = {}
-    for spec in ALWAYS_LOADED:
+    for spec in current(head):
         u = _unit_state(spec, nodes[spec.node])
         if u is not None and u.active == "active" and _quiet(spec, u, now) is None:
             out.setdefault(spec.node, []).append(spec.what)
@@ -855,7 +917,7 @@ def quiet_units(head: Node, worker: Node, now: dt.datetime) -> dict[str, str]:
     """Each node's active units that load or do not answer (#1575)."""
     nodes = _nodes(head, worker)
     out: dict[str, list[str]] = {}
-    for spec in ALWAYS_LOADED:
+    for spec in current(head):
         if (q := _quiet(spec, _unit_state(spec, nodes[spec.node]), now)) is not None:
             out.setdefault(spec.node, []).append(q)
     return {k: " and ".join(v) for k, v in out.items()}
@@ -867,7 +929,7 @@ def not_serving(head: Node, worker: Node, now: dt.datetime) -> dict[str, str]:
     or do not answer (#1575). An unread unit is left out."""
     nodes = _nodes(head, worker)
     out: dict[str, list[str]] = {}
-    for spec in ALWAYS_LOADED:
+    for spec in current(head):
         u = _unit_state(spec, nodes[spec.node])
         if u is not None and u.active != "active":
             out.setdefault(spec.node, []).append(

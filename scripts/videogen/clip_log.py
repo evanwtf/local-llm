@@ -47,9 +47,19 @@ VIDEO_UNITS = {
     FASTWAN_ARM: VideoUnit(FASTWAN_UNIT, "FastWan", 1559),
     A14B_ARM: VideoUnit(A14B_UNIT, "A14B", 1592),
 }
-#: make_clip's default video arm. The heartbeat expects its unit loaded on
-#: the head. The switch to A14B (#1592) changes this line only.
+#: The fallback video arm, for code that must not depend on the machine:
+#: make_clip's helpers when no arm is given, and the heartbeat when it
+#: cannot read which video unit is enabled. make_clip itself takes the arm
+#: whose unit holds the head's claim (`arm_for_unit`), and the heartbeat
+#: reports the enabled video unit (#1592), so the switch needs no change here.
 VIDEO_ARM = FASTWAN_ARM
+
+
+def arm_for_unit(unit: str | None) -> str | None:
+    """The video arm whose unit is `unit`, or None (no unit, or not a video
+    unit)."""
+    return next((a for a, v in VIDEO_UNITS.items() if v.unit == unit), None)
+
 
 #: The rewrite LLM's port and served model name on the worker node.
 #: tests/test_videogen_rewrite_unit.py pins both to the unit's ExecStart.
