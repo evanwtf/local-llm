@@ -218,6 +218,7 @@ def test_a_clip_is_saved_and_logged(tmp_path) -> None:
         "rewrite_reason": "the rewrite is off (--no-rewrite, or rewrite=None)",
         "rewrite_s": None,
         "rewrite_tokens": None,
+        "rewrite_count_s": None,
         "rewrite_model": None,
         "rewrite_server": None,
         "rewrite_system_sha256": None,
@@ -746,7 +747,7 @@ def test_the_rewrite_timeout_is_short() -> None:
 
 def test_the_function_rewrites_by_default(tmp_path) -> None:
     """The default is the rewrite, for every caller, not only the CLI."""
-    fake = Fake(ticks=[10.0, 12.5, 100.0, 207.5])
+    fake = Fake(ticks=[10.0, 12.5, 20.0, 23.25, 100.0, 207.5])
     result = make_clip.make_clip(
         "a corgi surfs",
         server="http://127.0.0.1:8040",
@@ -760,7 +761,7 @@ def test_the_function_rewrites_by_default(tmp_path) -> None:
 
 
 def test_a_good_rewrite_is_sent_and_logged(tmp_path) -> None:
-    fake = Fake(ticks=[10.0, 12.5, 100.0, 207.5])
+    fake = Fake(ticks=[10.0, 12.5, 20.0, 23.25, 100.0, 207.5])
     result = rw_run(tmp_path, fake, seed=7)
     assert result.outcome == make_clip.OK
     assert result.generate_s == 107.5
@@ -789,6 +790,8 @@ def test_a_good_rewrite_is_sent_and_logged(tmp_path) -> None:
     assert row["rewrite_reason"] is None
     assert row["rewrite_s"] == 2.5
     assert row["rewrite_tokens"] == word_count(REWRITE)
+    # The second T5 count is about 3 s on the head: logged on its own.
+    assert row["rewrite_count_s"] == 3.25
     assert row["rewrite_model"] == "qwen3.6-35b-a3b-nvfp4"
     assert row["rewrite_server"] == LLM
     assert row["rewrite_system_sha256"] == system_sha()
@@ -931,13 +934,63 @@ def test_a_changed_system_prompt_falls_back(tmp_path, monkeypatch) -> None:
 
 
 def test_a_rewrite_failure_is_logged_as_a_warning(tmp_path, caplog) -> None:
+    """A handled fallback on a good clip shows a WARNING and no ERROR line,
+    from make_clip or from extend_prompt."""
     fake = Fake(chat_error=ConnectionRefusedError(111, "refused"))
-    with caplog.at_level("WARNING", logger=make_clip.logger.name):
-        rw_run(tmp_path, fake)
+    with caplog.at_level("INFO"):
+        result = rw_run(tmp_path, fake)
+    assert result.outcome == make_clip.OK
     assert any(
         r.levelname == "WARNING" and "raw prompt" in r.getMessage()
         for r in caplog.records
     )
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+    # extend_prompt still says what failed, at INFO.
+    assert any(
+        r.name == extend_prompt.logger.name
+        and r.levelname == "INFO"
+        and r.getMessage().startswith("server_down: ")
+        for r in caplog.records
+    )
+
+
+def test_the_count_seconds_are_logged_when_the_count_fails(tmp_path) -> None:
+    calls = 0
+
+    def count(texts: Any, arms_file: pathlib.Path) -> list[int]:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise make_clip.Refused("the token counter took over 60 s")
+        return [word_count(t) for t in texts]
+
+    fake = Fake(ticks=[10.0, 12.5, 20.0, 80.0, 100.0, 207.5])
+    deps = fake.deps()
+    deps.count_tokens = count
+    make_clip.make_clip(
+        "a corgi surfs",
+        server="http://127.0.0.1:8040",
+        out_dir=tmp_path,
+        rewrite=make_clip.RewriteSettings(server=LLM),
+        deps=deps,
+    )
+    row = log_rows(tmp_path)[0]
+    assert row["rewrite_outcome"] == "failed"
+    assert row["rewrite_count_s"] == 60.0
+    assert row["generate_s"] == 107.5
+
+
+def test_a_cut_off_reply_leaves_the_rewrite_field_null(tmp_path) -> None:
+    """Only a reply that finished with `stop` is a rewrite; a cut-off text
+    stays in rewrites.jsonl, not in clips.jsonl."""
+    fake = Fake(chat=chat_reply(REWRITE, "length"))
+    row = assert_fell_back(tmp_path, fake, rw_run(tmp_path, fake), "truncated")
+    assert row["rewrite"] is None
+    [rw] = [
+        json.loads(line)
+        for line in (tmp_path / make_clip.REWRITE_LOG_NAME).read_text().splitlines()
+    ]
+    assert rw["rewrite"] == REWRITE
 
 
 @pytest.mark.parametrize(
@@ -979,13 +1032,22 @@ def test_a_failed_clip_after_a_good_rewrite_keeps_the_rewrite_fields(
 ) -> None:
     fake = Fake(
         reply=generate.Reply(500, {}, b"CUDA out of memory"),
-        ticks=[10.0, 12.5, 100.0, 207.5],
+        ticks=[10.0, 12.5, 20.0, 23.25, 100.0, 207.5],
     )
     result = rw_run(tmp_path, fake)
     assert result.outcome == make_clip.FAILED
     row = log_rows(tmp_path)[0]
     assert row["rewrite_outcome"] == "ok"
     assert row["prompt"] == REWRITE
+
+
+def test_the_prompt_file_help_says_a_stored_rewrite_needs_no_rewrite(
+    capsys,
+) -> None:
+    with pytest.raises(SystemExit):
+        make_clip.main(["--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "for a stored rewrite, add --no-rewrite" in help_text
 
 
 def test_the_cli_turns_the_rewrite_off(monkeypatch) -> None:

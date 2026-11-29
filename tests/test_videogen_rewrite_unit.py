@@ -136,12 +136,23 @@ def test_the_unit_execs_vllm_itself() -> None:
 def test_the_unit_environment_has_cuda() -> None:
     env = unit_lines("Environment")
     [path] = [v for v in env if v.startswith("PATH=")]
-    assert "/usr/local/cuda/bin" in path.removeprefix("PATH=").split(":")
+    dirs = path.removeprefix("PATH=").split(":")
+    assert "/usr/local/cuda/bin" in dirs
     assert "CUDACXX=/usr/local/cuda/bin/nvcc" in env
+    # FlashInfer runs a bare `ninja`. The venv's bin is a fallback, last, so
+    # it shadows no system tool.
+    assert dirs[-1] == "%h/venvs/vllm-0.32.0/bin"
+
+
+def test_the_unit_bounds_the_jit_build() -> None:
+    """#406: FlashInfer's NVFP4 build with ninja's nproc+2 jobs exhausted
+    memory twice. The default of dgx_server.DEFAULT_MAX_JOBS."""
+    assert "MAX_JOBS=3" in unit_lines("Environment")
 
 
 def test_the_unit_has_a_memory_ceiling_and_a_restart_policy() -> None:
-    # 15 GiB (45%) over the 33 GiB measured at 0.25.
+    # A CPU-side cap only: on GB10 a cgroup's MemoryMax does not count CUDA
+    # allocations (#456). Re-size it from memory.peak after the first deploy.
     assert unit_lines("MemoryMax") == ["48G"]
     assert unit_lines("MemorySwapMax") == ["0"]
     assert unit_lines("Restart") == ["on-failure"]

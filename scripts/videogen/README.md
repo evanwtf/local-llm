@@ -314,7 +314,9 @@ tail -n 1 "$CLIPS/clips.jsonl"
   English words is far over 500 characters but well under 512 tokens.
 - A prompt that is not valid UTF-8 (a lone surrogate) is refused.
 - `--prompt-file FILE` reads a long prompt from a file. `--source-prompt`
-  logs the short prompt that a rewrite came from.
+  logs the short prompt that a rewrite came from. Both mark a stored
+  rewrite, so add `--no-rewrite` (#1566): without it, the LLM rewrites the
+  rewrite, and `--source-prompt` is refused.
 - The script refuses to send unless the unit's claim holds the machine.
   Port 8040 is also H3's, and a clip must never go to a benchmark server.
 - Each call writes one line to `clips.jsonl`: the time, `prompt` (the
@@ -348,6 +350,24 @@ systemctl --user start "$UNIT"
 claim behind, the next start of the unit releases it. Only the unit's own
 identity can release it.
 
+**A two-node run needs both always-loaded units stopped**: this one on the
+head, and `local-llm-videogen-rewrite.service` on the worker (#1566). The
+head's two-node launchers do not read the worker's claim yet (#1568), so
+nothing stops a two-node start while the worker unit runs. Check both
+nodes before the run. These commands were not run when this section was
+written.
+
+```sh
+export REPO=~/git/local-llm
+export WORKER=10.0.0.2      # the worker's fabric address
+export REWRITE_UNIT=local-llm-videogen-rewrite.service
+
+systemctl --user stop local-llm-videogen-fastwan.service
+ssh "$WORKER" systemctl --user stop "$REWRITE_UNIT"
+cd "$REPO" && uv run python scripts/machine_state.py                     # FREE on the head
+ssh "$WORKER" "cd ~/git/local-llm && ~/.local/bin/uv run python scripts/machine_state.py"   # FREE on the worker
+```
+
 ## The rewrite LLM and make_clip.py (#1566)
 
 `make_clip.py` rewrites every prompt by default, as #1562 measured: the
@@ -372,6 +392,10 @@ export REPO=~/git/local-llm
 export UNIT=local-llm-videogen-rewrite.service
 export LLM=http://127.0.0.1:8030
 
+# The unit's ExecStartPost needs `machine_claim.py acquire --service`,
+# which landed in 6f4fce2c. The log line must show a commit at or after it.
+git -C "$REPO" pull --ff-only
+git -C "$REPO" log -1 --oneline
 cd "$REPO" && uv sync
 cp "$REPO/systemd/$UNIT" ~/.config/systemd/user/
 systemctl --user daemon-reload
@@ -397,9 +421,28 @@ uv run python scripts/videogen/extend_prompt.py --server "$LLM" \
     "a corgi in sunglasses surfs a wave at sunset"
 ```
 
+**Stop the unit only when the operator asks**, as for the FastWan unit. The
+stop releases the worker's claim. A two-node run needs this unit AND the
+FastWan unit stopped (see the FastWan section). On the worker node:
+
+```sh
+export REPO=~/git/local-llm
+export UNIT=local-llm-videogen-rewrite.service
+
+systemctl --user stop "$UNIT"
+cd "$REPO" && uv run python scripts/machine_state.py      # FREE
+
+# When the operator says to start it again:
+systemctl --user reset-failed "$UNIT"
+systemctl --user start "$UNIT"
+```
+
+While the unit is stopped, make_clip makes each clip from the raw prompt
+(`rewrite_reason` starts with `server_down`).
+
 Make a clip as before; the rewrite is on by default (these commands were
-not run when this section was written: they use the live servers). `--no-rewrite` sends
-the raw prompt. A prompt given with `--source-prompt` is a rewrite
+not run when this section was written: they use the live servers).
+`--no-rewrite` sends the raw prompt. A prompt given with `--source-prompt` is a rewrite
 already, so it needs `--no-rewrite`.
 
 ```sh
@@ -415,20 +458,28 @@ tail -n 1 "$CLIPS/rewrites.jsonl"
 - The rewrite is `extend_prompt.extend()`: Wan2.2's system prompt
   (unchanged), at most 512 new tokens, no sampling fields, thinking off,
   and the clip's seed. A rewrite took 1.6-4.5 s in #1562. make_clip waits
-  30 s at most (`REWRITE_TIMEOUT_S`).
+  30 s at most for it (`REWRITE_TIMEOUT_S`).
+- **A good rewrite adds about 5 s to a clip**: about 2 s for the LLM
+  (`rewrite_s`), then about 3 s for the second T5 count
+  (`rewrite_count_s`). The worst case before a fallback is 30 s for the
+  LLM plus 60 s for the count.
 - The rewrite must fit the same 512-token cap as any prompt. The raw
   prompt must fit too, because it is the fallback.
 - **A failed rewrite does not stop the clip.** No connection, a timeout,
   an HTTP error, a finish reason other than `stop`, no text, or a rewrite
   over the cap: the clip is made from the raw prompt, and the log line says
-  why. A bot gets a plain clip rather than no clip.
+  why. A bot gets a plain clip rather than no clip. The console shows one
+  WARNING for the fallback; extend_prompt's line about the failure is at
+  INFO.
 - make_clip asks for the rewrite only when a clip can be made: after the
   raw prompt passes the cap, the FastWan claim holds and the server answers.
-- The rewrite fields in `clips.jsonl`: `rewrite` (the LLM's text, also when
-  it was over the cap and not sent), `rewrite_outcome` (`ok`: the rewrite
+- The rewrite fields in `clips.jsonl`: `rewrite` (the LLM's text when its
+  reply finished with `stop`, also when it was over the cap and not sent;
+  null for a cut-off reply, whose text is in `rewrites.jsonl` only),
+  `rewrite_outcome` (`ok`: the rewrite
   was sent; `failed`: the raw prompt was sent; `off`: `--no-rewrite`; null:
   the call stopped before the rewrite step), `rewrite_reason`, `rewrite_s`,
-  `rewrite_tokens`, `rewrite_model`, `rewrite_server` and
+  `rewrite_tokens`, `rewrite_count_s`, `rewrite_model`, `rewrite_server` and
   `rewrite_system_sha256`. `prompt` is always what FastWan got.
   extend_prompt's own line (finish reason, LLM token counts) goes to
   `rewrites.jsonl` in the same directory.

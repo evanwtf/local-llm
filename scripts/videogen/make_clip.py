@@ -12,14 +12,17 @@ from `generate.build_fields` and the `fastwan-t2v` arm of
 `benchmarks/videogen/fast-arms-v1.json`: size, frames, fps, steps and
 guidance are read from the locked file, never copied here. The prompt is
 yours, and the seed is random unless `--seed` gives one. `--prompt-file`
-reads a long prompt (a rewrite, #1562) from a file.
+reads the prompt from a file. A stored rewrite (#1562) needs `--no-rewrite`,
+or the LLM rewrites it again.
 
 **The rewrite (#1566).** By default an LLM rewrites the prompt first:
 `extend_prompt.extend()` with Wan2.2's own system prompt and the request
 #1562 measured, seeded with the clip's seed. The LLM is the one that
 `systemd/local-llm-videogen-rewrite.service` keeps loaded on the worker node
-(`--rewrite-server`, `--rewrite-model`). The rewrite has `REWRITE_TIMEOUT_S`
-at most. A rewrite that fails in any way (no connection, a timeout, an HTTP
+(`--rewrite-server`, `--rewrite-model`). A good rewrite adds about 5 s to
+a clip: about 2 s for the LLM, then about 3 s for a second T5 count (a new
+python process in the server's venv). The worst case before a fallback is
+`REWRITE_TIMEOUT_S` plus `COUNT_TIMEOUT_S`. A rewrite that fails in any way (no connection, a timeout, an HTTP
 error, a finish reason other than `stop`, no text, over the token cap) does
 not stop the clip: the clip is made from the raw prompt, and the log line
 says why. `--no-rewrite` sends the raw prompt. A prompt given with
@@ -53,12 +56,15 @@ error. A failed call also writes its line, with no clip. The directory is
 outside every git work tree (the script refuses one inside): the repository
 is public.
 
-The rewrite fields: `rewrite` (the LLM's text, also when it was over the cap
-and not sent, else null), `rewrite_outcome` (`ok`: the rewrite was sent;
-`failed`: the raw prompt was sent; `off`: no rewrite was asked for; null:
-the call stopped before the rewrite step), `rewrite_reason` (why it failed
-or was off), `rewrite_s`, `rewrite_tokens` (its T5 count), `rewrite_model`,
-`rewrite_server` and `rewrite_system_sha256`. A rewrite failure is not a clip
+The rewrite fields: `rewrite` (the LLM's text when its reply finished with
+`stop`, also when it was over the cap and not sent; else null: the text of
+a cut-off reply is in `rewrites.jsonl` only), `rewrite_outcome` (`ok`: the
+rewrite was sent; `failed`: the raw prompt was sent; `off`: no rewrite was
+asked for; null: the call stopped before the rewrite step),
+`rewrite_reason` (why it failed or was off), `rewrite_s` (the LLM's
+seconds), `rewrite_tokens` (its T5 count), `rewrite_count_s` (the seconds
+of that count), `rewrite_model`, `rewrite_server` and
+`rewrite_system_sha256`. A rewrite failure is not a clip
 failure: `outcome` and `error` describe the clip only.
 
 Exit codes: 0 a clip, 1 the request failed (server down, timeout, HTTP
@@ -142,8 +148,9 @@ REWRITE_UNIT = "local-llm-videogen-rewrite.service"
 REWRITE_PORT = 8030
 REWRITE_MODEL = "qwen3.6-35b-a3b-nvfp4"
 REWRITE_SERVER = f"http://{node_image.WORKER_IP}:{REWRITE_PORT}"
-#: Seconds to wait for a rewrite. Each of the 18 rewrites of #1562 took
-#: 1.6-4.5 s. A failed rewrite falls back to the raw prompt, so a short wait
+#: Seconds to wait for the LLM's rewrite. Each of the 18 rewrites of #1562
+#: took 1.6-4.5 s. The T5 count of the rewrite comes after it (up to
+#: COUNT_TIMEOUT_S; about 3 s on the head). A failed rewrite falls back to the raw prompt, so a short wait
 #: costs one plain clip, and a long one delays every clip behind it.
 REWRITE_TIMEOUT_S = 30.0
 #: extend_prompt's own log, beside clips.jsonl.
@@ -412,6 +419,9 @@ def rewrite_or_raw(
         seed=seed,
         timeout=settings.timeout,
         log=out_dir / REWRITE_LOG_NAME,
+        # make_clip logs the fallback as a WARNING; a handled failure is no
+        # ERROR line on a clip that worked.
+        failure_level=logging.INFO,
         deps=extend_prompt.Deps(post=deps.rewrite_post, now=deps.now, clock=deps.clock),
     )
     row["rewrite_s"] = result.seconds
@@ -419,10 +429,13 @@ def rewrite_or_raw(
         return fall_back(f"{result.outcome}: {result.error}")
     text = result.text
     row["rewrite"] = loggable(text[:PROMPT_LOG_CHARS])
+    t0 = deps.clock()
     try:
         [tokens] = deps.count_tokens([text], arms_file)
     except Refused as err:
         return fall_back(f"the rewrite's tokens could not be counted: {err}")
+    finally:
+        row["rewrite_count_s"] = round(deps.clock() - t0, 3)
     row["rewrite_tokens"] = tokens
     if tokens > MAX_PROMPT_TOKENS:
         return fall_back(
@@ -473,6 +486,7 @@ def make_clip(
         "rewrite_reason": REWRITE_OFF_REASON if rewrite is None else None,
         "rewrite_s": None,
         "rewrite_tokens": None,
+        "rewrite_count_s": None,
         "rewrite_model": None,
         "rewrite_server": None,
         "rewrite_system_sha256": None,
@@ -635,7 +649,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--prompt-file",
         type=pathlib.Path,
-        help="read the prompt from this file instead (a long rewrite)",
+        help="read the prompt from this file instead; for a stored rewrite, "
+        "add --no-rewrite",
     )
     p.add_argument(
         "--source-prompt",

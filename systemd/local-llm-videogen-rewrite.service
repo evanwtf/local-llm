@@ -7,8 +7,10 @@
 # If this unit is down, make_clip makes the clip from the raw prompt.
 #
 # While this unit runs, it holds the worker's machine claim
-# (scripts/machine_claim.py), so no benchmark can start on the worker. While
-# the FastWan unit holds the head, two-node runs cannot start anyway (#1566).
+# (scripts/machine_claim.py), so no benchmark that checks the worker's claim
+# can start (see #1568: the head's two-node launchers do not read it yet).
+# A two-node run needs BOTH this unit and the FastWan unit on the head
+# stopped (scripts/videogen/README.md).
 # machine_state.py shows the server, with its memory, as the occupant: the
 # claim names the service's main pid, and ExecStart execs vllm itself.
 #
@@ -29,12 +31,13 @@
 # The identity below names this unit. It is a service, not an agent session,
 # so model and effort are "none".
 #
-# --host 0.0.0.0, as every vLLM start in this repo binds
-# (scripts/dgx_server.py PROFILES["vllm"], and the FastWan block). The head
-# reaches it at the worker's fabric address. A bind to that one address
-# would fail the start while the fabric link is down, and would hide the
-# server from the worker's own 127.0.0.1 checks (machine_health.py probes
-# :8030 there).
+# --host 0.0.0.0. The always-loaded FastWan unit binds 127.0.0.1
+# (serve.py EXEC_HOST), but this server must answer the head, which reaches
+# it at the worker's fabric address. 127.0.0.1 must answer too:
+# machine_health.py probes 127.0.0.1:8030 on the worker. A bind to the
+# fabric address alone would couple the start to the link: with the link
+# down, the start fails. The cost: the server has no authentication, and
+# it also answers on the worker's LAN interface.
 #
 # --gpu-memory-utilization 0.25, measured on the worker node for #1566
 # (2026-11-28T21:32:00-0500, vLLM 0.32.0, these flags): weights 20.28 GiB;
@@ -45,10 +48,13 @@
 # about 46 GiB (KV 16.9 GiB, 1.26 M tokens), and the 0.6 of #1562 about
 # 76 GiB.
 #
-# MemoryMax=48G: 15 GiB (45%) over the 33 GiB measured. The 33 GiB is the
-# steady state after the load; the peak during the load (autotune, graph
-# capture) was not measured. If the kernel kills the server at that limit,
-# the journal shows an OOM kill, and the limit needs the peak measured.
+# MemoryMax=48G is a cap on the CPU side only. On GB10 a cgroup's
+# MemoryMax does not count CUDA allocations (#456; scripts/dgx_server.py,
+# MEM_FLOOR_GIB): the weights and the KV cache are outside it. The value is
+# a first guess. Re-size it from the worker cgroup's memory.peak after the
+# first deploy:
+#   systemctl --user show -p ControlGroup local-llm-videogen-rewrite.service
+#   cat /sys/fs/cgroup<that path>/memory.peak
 #
 # The start. The first start with a cold autotune cache took about 10
 # minutes in #1562; a warm one, 184 s. ExecStartPost does NOT wait for the
@@ -63,6 +69,13 @@
 # needs no wait, because a rewrite server that is not ready yet falls back
 # to the raw prompt.
 #
+# MAX_JOBS=3: FlashInfer compiles its NVFP4 CUTLASS kernels on first use,
+# on top of the loaded weights, and reads MAX_JOBS for the parallel build.
+# Unset, ninja runs nproc+2 nvcc processes, which exhausted memory twice
+# (#406; scripts/dgx_server.py DEFAULT_MAX_JOBS). FlashInfer runs a bare
+# `ninja`: /usr/bin/ninja serves, and the venv's bin at the END of PATH is a
+# fallback that shadows no system tool.
+#
 # --default-chat-template-kwargs: systemd splits ExecStart as a shell does
 # for quotes, so the single quotes give vllm the JSON as one argument.
 # tests/test_videogen_rewrite_unit.py proves the split.
@@ -70,6 +83,8 @@
 # Install (as the operator's user, on the worker node; linger must be on).
 # The model must be at ~/models/nvidia--Qwen3.6-35B-A3B-NVFP4-1355db6a, and
 # vLLM 0.32.0 at ~/venvs/vllm-0.32.0:
+#   git -C ~/git/local-llm pull --ff-only
+#   git -C ~/git/local-llm log -1 --oneline   # at or after 6f4fce2c (--service)
 #   uv sync
 #   cp systemd/local-llm-videogen-rewrite.service ~/.config/systemd/user/
 #   systemctl --user daemon-reload
@@ -87,12 +102,13 @@ StartLimitBurst=3
 [Service]
 Type=simple
 WorkingDirectory=%h/git/local-llm
-Environment=PATH=%h/.local/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin:%h/venvs/vllm-0.32.0/bin
 Environment=CUDACXX=/usr/local/cuda/bin/nvcc
+Environment=MAX_JOBS=3
 Environment=LOCAL_LLM_AGENT=local-llm-videogen-rewrite.service
 Environment=LOCAL_LLM_MODEL=none
 Environment=LOCAL_LLM_EFFORT=none
-# 45% over the measured 33 GiB (see the header).
+# A CPU-side cap; CUDA allocations are outside it on GB10 (#456, header).
 MemoryMax=48G
 MemorySwapMax=0
 ExecStartPre=-%h/.local/bin/uv run --frozen --no-sync python scripts/machine_claim.py release

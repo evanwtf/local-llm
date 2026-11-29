@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import pathlib
 import sys
 import urllib.error
@@ -240,6 +241,25 @@ def test_a_reply_cut_at_the_token_limit_is_truncated(tmp_path) -> None:
 
 
 # --- errors ------------------------------------------------------------------
+
+
+def test_a_failure_is_an_error_line_by_default(tmp_path, caplog) -> None:
+    """The CLI's behavior: a failed rewrite is an ERROR."""
+    err = urllib.error.URLError(ConnectionRefusedError(111, "refused"))
+    with caplog.at_level("INFO", logger=extend_prompt.logger.name):
+        run(tmp_path, Fake(error=err))
+    assert [r.levelname for r in caplog.records if "server_down" in r.getMessage()] == [
+        "ERROR"
+    ]
+
+
+def test_a_caller_can_log_a_failure_quieter(tmp_path, caplog) -> None:
+    """make_clip falls back on its own and passes a quieter level (#1566)."""
+    err = urllib.error.URLError(ConnectionRefusedError(111, "refused"))
+    with caplog.at_level("INFO", logger=extend_prompt.logger.name):
+        run(tmp_path, Fake(error=err), failure_level=logging.INFO)
+    levels = [r.levelname for r in caplog.records if "server_down" in r.getMessage()]
+    assert levels == ["INFO"]
 
 
 def test_a_server_that_is_down_is_server_down(tmp_path) -> None:
