@@ -825,7 +825,8 @@ def stopped_for(
 #: The longest stop `--set` takes (#1579): a stop that runs longer needs
 #: the operator's word again, and the heartbeat then warns.
 STOP_MAX_H = 24
-#: The keys of `units_stopped`, and nothing else.
+#: The keys of `units_stopped` a caller gives, and nothing else. `--set`
+#: stamps `set_at` itself.
 STOP_KEYS = frozenset({"units", "reason", "until"})
 
 
@@ -836,18 +837,26 @@ class OperatorStop:
     units: frozenset[str]
     reason: str
     until: dt.datetime
+    #: When `--set` wrote the key.
+    set_at: dt.datetime
 
     def hhmm(self) -> str:
         return self.until.astimezone(NEW_YORK).strftime("%H:%M")
 
     def applies(self, spec: AlwaysLoaded, u: UnitState | None) -> bool:
-        """It names the unit, and the unit is `inactive`. A `failed` unit
-        always warns: the operator stopped it, it did not fail."""
+        """It names the unit, the unit is `inactive` after a clean stop
+        (`Result` success), and it has not started since the key was set
+        (`InactiveExitTimestamp` at or before `set_at`). A unit that ran
+        again and then stopped was not stopped by this order, so it warns.
+        A `failed` unit always warns: the operator stopped it, it did not
+        fail."""
         return (
             spec.unit in self.units
             and u is not None
             and u.load != "not-found"
             and u.active == "inactive"
+            and u.result in (None, "success")
+            and (u.since is None or u.since <= self.set_at.timestamp())
         )
 
     def ended(self, now: dt.datetime) -> bool:
@@ -858,16 +867,20 @@ class StopRefused(ValueError):
     """A `units_stopped` value that `--set` refuses (#1579)."""
 
 
-def _until(value: object) -> dt.datetime:
+def _when(value: object, key: str = "until") -> dt.datetime:
+    """An ISO 8601 time with a UTC offset, in UTC. A time that cannot be
+    held in UTC (year 9999 with a negative offset) is refused too."""
     if not isinstance(value, str):
-        raise StopRefused("units_stopped.until must be an ISO 8601 string")
+        raise StopRefused(f"units_stopped.{key} must be an ISO 8601 string")
     try:
-        until = dt.datetime.fromisoformat(value)
-    except ValueError:
-        raise ValueError(f"units_stopped.until does not parse: {value!r}") from None
-    if until.tzinfo is None:
-        raise ValueError(f"units_stopped.until has no UTC offset: {value!r}")
-    return until
+        when = dt.datetime.fromisoformat(value)
+        if when.tzinfo is None:
+            raise StopRefused(f"units_stopped.{key} has no UTC offset: {value!r}")
+        return when.astimezone(dt.UTC)
+    except (ValueError, OverflowError) as e:
+        if isinstance(e, StopRefused):
+            raise
+        raise StopRefused(f"units_stopped.{key} does not parse: {value!r}") from None
 
 
 def check_units_stopped(value: object, now: dt.datetime) -> None:
@@ -879,6 +892,8 @@ def check_units_stopped(value: object, now: dt.datetime) -> None:
     """
     if not isinstance(value, dict):
         raise StopRefused("units_stopped must be an object or null")
+    if "set_at" in value:
+        raise StopRefused("units_stopped.set_at is stamped by --set; leave it out")
     if extra := set(value) - STOP_KEYS:
         raise ValueError(f"units_stopped has an unknown key: {sorted(extra)}")
     units = value.get("units")
@@ -891,7 +906,7 @@ def check_units_stopped(value: object, now: dt.datetime) -> None:
     reason = value.get("reason")
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("units_stopped.reason must be non-empty text")
-    until = _until(value.get("until"))
+    until = _when(value.get("until"))
     if until <= now:
         raise ValueError(f"units_stopped.until must be in the future: {until}")
     if until - now > dt.timedelta(hours=STOP_MAX_H):
@@ -900,10 +915,14 @@ def check_units_stopped(value: object, now: dt.datetime) -> None:
         )
 
 
-def operator_stop(state: Mapping[str, object]) -> OperatorStop | None:
+def operator_stop(state: Mapping[str, object], now: dt.datetime) -> OperatorStop | None:
     """The state's `units_stopped`, or None when it is unset or malformed.
-    `--set` checks the value; a hand edit that breaks it gives the
-    warnings, the safe answer."""
+
+    `cluster_heartbeat.py --set` checks the value and stamps `set_at`. Any
+    other writer (a hand edit, `heartbeat.py --set`) is not checked, so the
+    key is also malformed without `set_at`, or when `until` is more than
+    STOP_MAX_H after `set_at` or after now. Malformed gives the warnings,
+    the safe answer."""
     value = state.get("units_stopped")
     if not isinstance(value, dict):
         return None
@@ -911,10 +930,14 @@ def operator_stop(state: Mapping[str, object]) -> OperatorStop | None:
     if not isinstance(units, list) or not isinstance(reason, str) or not reason:
         return None
     try:
-        until = _until(value.get("until"))
+        until = _when(value.get("until"))
+        set_at = _when(value.get("set_at"), "set_at")
     except ValueError:
         return None
-    return OperatorStop(frozenset(str(u) for u in units), reason, until)
+    longest = dt.timedelta(hours=STOP_MAX_H)
+    if until - set_at > longest or until - now > longest:
+        return None
+    return OperatorStop(frozenset(str(u) for u in units), reason, until, set_at)
 
 
 def _stop_text(stop: OperatorStop) -> str:
@@ -923,8 +946,10 @@ def _stop_text(stop: OperatorStop) -> str:
 
 def stop_over(stop: OperatorStop | None, head: Node, worker: Node) -> bool:
     """True when every unit the stop names, of those the heartbeat reports
-    (`current`), was read `active`: the operator's stop is over. A named
-    video unit that is not the head's enabled one does not count (#1592).
+    (`current`), was read `active` and became active after the key was set
+    (`ActiveEnterTimestamp` after `set_at`): the operator's stop is over. A
+    key set while the units still run is not dropped at once. A named video
+    unit that is not the head's enabled one does not count (#1592).
     """
     if stop is None:
         return False
@@ -934,7 +959,9 @@ def stop_over(stop: OperatorStop | None, head: Node, worker: Node) -> bool:
         return False
     for spec in named:
         u = _unit_state(spec, nodes[spec.node])
-        if u is None or u.active != "active":
+        if u is None or u.active != "active" or u.active_since is None:
+            return False
+        if u.active_since <= stop.set_at.timestamp():
             return False
     return True
 
@@ -1428,7 +1455,7 @@ def render(
     extra = []
     if serving:
         extra.append(f"**Serving:** {serving}.")
-    stop = operator_stop(state)
+    stop = operator_stop(state, now)
     extra.append(units_line(head, worker, now, rewrites, stop))
     eo = [
         f"{name} {n.earlyoom or 'unknown'}" if n.reachable else f"{name} unreachable"
@@ -1508,7 +1535,9 @@ write_state = hb.write_state
 minutes_since = hb.minutes_since
 
 
-def gather(peer: str, rtt_target: str, state: dict) -> tuple[str, dict]:
+def gather(
+    peer: str, rtt_target: str, state: dict, dry_run: bool = False
+) -> tuple[str, dict]:
     """Read both nodes; return the body and the bookkeeping to record."""
     import dgx_metrics  # gcx transport; imported here so tests need no token
 
@@ -1541,7 +1570,7 @@ def gather(peer: str, rtt_target: str, state: dict) -> tuple[str, dict]:
     merged = state | hb.idle_power_updates(state, idle, now)
     merged["single_node"] = single_node(merged, service_claim.held())
     book_keys = ["idle_power_since"]
-    stop = operator_stop(merged)
+    stop = operator_stop(merged, now)
     if stop is not None and stop_over(stop, head, worker):
         # The operator's stop is over (#1579): drop the key, so a later stop
         # of the same unit needs the operator's word again. Say so once.
@@ -1550,7 +1579,12 @@ def gather(peer: str, rtt_target: str, state: dict) -> tuple[str, dict]:
             *(merged.get("notes") or []),
             (
                 f"Operator stop over: {', '.join(sorted(stop.units))} active"
-                " again; the heartbeat cleared units_stopped."
+                " again; "
+                + (
+                    "the timer clears units_stopped at its next run."
+                    if dry_run
+                    else "the heartbeat cleared units_stopped."
+                )
             ),
         ]
         book_keys.append("units_stopped")
@@ -1594,18 +1628,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not isinstance(updates, dict):
             ap.error("--set takes a JSON object")
         if updates.get("units_stopped") is not None:
+            now = dt.datetime.now().astimezone()
             try:
-                check_units_stopped(
-                    updates["units_stopped"], dt.datetime.now().astimezone()
-                )
+                check_units_stopped(updates["units_stopped"], now)
             except ValueError as e:
                 ap.error(str(e))
+            # The heartbeat quiets only a unit that has not started since.
+            updates["units_stopped"] = updates["units_stopped"] | {
+                "set_at": now.isoformat(timespec="seconds")
+            }
         state = write_state(args.state, updates, dt.datetime.now().astimezone())
         print(json.dumps(state, indent=2))
         return 0
 
     state = read_state(args.state)
-    body, book = gather(args.peer, args.rtt_target, state)
+    body, book = gather(args.peer, args.rtt_target, state, args.dry_run)
     if not args.dry_run:
         now = dt.datetime.now().astimezone()
         write_state(
