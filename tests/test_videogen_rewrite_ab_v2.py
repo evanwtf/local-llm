@@ -40,7 +40,7 @@ NAMES = [
 MEME_V2 = rewrite_ab.AB_V2_FILE.parent / "prompts" / "meme-v2.json"
 
 
-def counts(texts: Any, arms_file: pathlib.Path) -> list[int]:
+def counts(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
     return [len(t.split()) + 1 for t in texts]
 
 
@@ -289,7 +289,7 @@ def test_one_failed_rewrite_in_either_arm_stores_nothing(setup, tmp_path) -> Non
 
 
 def test_a_v2_rewrite_over_the_cap_stores_nothing(setup, tmp_path) -> None:
-    def count(texts: Any, arms_file: pathlib.Path) -> list[int]:
+    def count(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
         return [600 if "(v2), seed 3" in t else 20 for t in texts]
 
     rc = rewrite_ab.make_rewrites(
@@ -322,6 +322,8 @@ def test_clips_sends_each_arms_own_rewrite_with_the_same_seed(setup, tmp_path) -
     assert all(c["source_prompt"] in setup.prompts.values() for c in fake.calls)
     # make_clip must not rewrite the stored rewrite again.
     assert all(c["rewrite"] is None for c in fake.calls)
+    # The FastWan arm, pinned: not the arm of whichever unit holds the head.
+    assert all(c["arm"] == "fastwan-t2v" for c in fake.calls)
     for arm, variant in ((V1, "v1"), (V2, "v2")):
         run = json.loads(
             (tmp_path / "out" / arm / "goat-scooter-s1" / "run.json").read_text()

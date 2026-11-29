@@ -537,8 +537,8 @@ The heartbeat flags, and what each tick does about them:
 | **Stale state** | `task` was not updated for 45 minutes | update it with what is true now |
 | **Idle, no reason** | nothing runs, nothing is asked, and `task` gives no reason | launch the next item, ask a question, or write the reason |
 | **Loop expiring** | the loop job is six days old | arm a new `/loop`, then delete the old job |
-| **Unit down** (the DGX cluster) | an always-loaded unit (`cluster_heartbeat.ALWAYS_LOADED`: FastWan on the head, the rewrite LLM on the worker) is failed, inactive or not installed; or it is `activating` and is in auto-restart, has restarted automatically, or has been activating for over 15 minutes. An `active` unit never warns here (see **Unit not answering**); the **Units:** line shows its restarts | read its journal; tell the operator; start it only on the operator's word (`scripts/videogen/README.md`). **Exception (#1574):** an `inactive` unit does not warn while a holder other than the unit has its node's claim (`machine_claim.py status --json` reads `held`, and the lock's `service` is not the unit) and the claim's `started` is less than 24 h old. The **Units:** line then reads "stopped (node held 3 h 20 min by <what>)". A two-node batch holds the claims only while its trials run, so the warning still shows from the stop through the server load, between batches, and after the last batch. Past 24 h a **Unit stopped** warning asks you to check that the run is alive. A `failed` unit always warns, and names the other holder: after a power loss the claims outlive the run and refuse the unit's start. A free node, a stale lock, the unit's own claim, a claim with no `started`, or a claim the heartbeat could not read still warns |
-| **Unit not answering** (the DGX cluster) | an always-loaded unit is `active`, it became active more than 20 minutes ago (`ActiveEnterTimestamp`), and its server did not answer this tick. Answering means `GET http://127.0.0.1:<port>/v1/models` returns HTTP 200 and lists the unit's model, and `GET /health` returns HTTP 200 (FastWan: :8040, the `fastwan-t2v` arm block's `served_model_name`; the rewrite LLM: :8030, `qwen3.6-35b-a3b-nvfp4`). Answering does not prove the engine can generate: no request runs the model. The warning names why: no reply in 3 s, no connection, an HTTP code, another model on the port, or a failed health check. Inside the 20 minutes the server may still load the model (the #1566 unit took 537 s), and the **Units:** line reads "not answering yet (3 min)" with no ⚠. A read that is missing or garbled, a unit with no `ActiveEnterTimestamp`, or an arms file that cannot be read is "readiness unknown", never a warning | read its journal; check `nvidia-smi` and the port; tell the operator; restart it only on the operator's word (`scripts/videogen/README.md`) |
+| **Unit down** (the DGX cluster) | an always-loaded unit (the head's video unit (FastWan #1559 or A14B #1592, whichever is enabled), and the rewrite LLM on the worker; `cluster_heartbeat.current`) is failed, inactive or not installed; or it is `activating` and is in auto-restart, has restarted automatically, or has been activating for over 15 minutes. An `active` unit never warns here (see **Unit not answering**); the **Units:** line shows its restarts | read its journal; tell the operator; start it only on the operator's word (`scripts/videogen/README.md`). **No video unit enabled on the head**, or **both video units enabled**, is its own warning (#1592): tell the operator. **Exception (#1574):** an `inactive` unit does not warn while a holder other than the unit has its node's claim (`machine_claim.py status --json` reads `held`, and the lock's `service` is not the unit) and the claim's `started` is less than 24 h old. The **Units:** line then reads "stopped (node held 3 h 20 min by <what>)". A two-node batch holds the claims only while its trials run, so the warning still shows from the stop through the server load, between batches, and after the last batch. Past 24 h a **Unit stopped** warning asks you to check that the run is alive. A `failed` unit always warns, and names the other holder: after a power loss the claims outlive the run and refuse the unit's start. A free node, a stale lock, the unit's own claim, a claim with no `started`, or a claim the heartbeat could not read still warns |
+| **Unit not answering** (the DGX cluster) | an always-loaded unit is `active`, it became active more than 20 minutes ago (`ActiveEnterTimestamp`), and its server did not answer this tick. Answering means `GET http://127.0.0.1:<port>/v1/models` returns HTTP 200 and lists the unit's model, and `GET /health` returns HTTP 200 (the head's video unit (FastWan #1559 or A14B #1592, whichever is enabled): its arm block's port and `served_model_name`, FastWan :8040 from `fastwan-t2v`, A14B :8041 from `wan-t2v-4step`; the rewrite LLM: :8030, `qwen3.6-35b-a3b-nvfp4`). Answering does not prove the engine can generate: no request runs the model. The warning names why: no reply in 3 s, no connection, an HTTP code, another model on the port, or a failed health check. Inside the 20 minutes the server may still load the model (the #1566 unit took 537 s), and the **Units:** line reads "not answering yet (3 min)" with no ⚠. A read that is missing or garbled, a unit with no `ActiveEnterTimestamp`, or an arms file that cannot be read is "readiness unknown", never a warning | read its journal; check `nvidia-smi` and the port; tell the operator; restart it only on the operator's word (`scripts/videogen/README.md`) |
 | **Rewrites failing** (the DGX cluster) | the latest make_clip rewrite in `clips.jsonl` failed, and at least 2 of the last 6 in 24 h did, so those clips used the raw prompt. One good rewrite clears it | check the rewrite unit, the fabric link, and `rewrite_reason` |
 
 "Idle power" does not use GPU utilization. Utilization reads 96% while a model
@@ -908,10 +908,13 @@ the turn with the chat heartbeat when it is due (§3a).
   **Except a systemd unit's claim** (the lock names a `"service"`): the unit
   takes it back itself when it starts. Never delete that lock file and never
   stop the unit's server; only the operator does.
-- **The always-loaded FastWan unit** (`local-llm-videogen-fastwan.service`,
-  #1559) holds the head while it runs, so two-node benchmarks cannot run.
-  Stop it only when the operator asks, with the commands in
-  [`scripts/videogen/README.md`](../scripts/videogen/README.md#fastwan-server-and-make_clippy-1559).
+- **The head's video unit (FastWan #1559 or A14B #1592, whichever is
+  enabled)** (`local-llm-videogen-fastwan.service` or
+  `local-llm-videogen-a14b.service`) holds the head while it runs, so
+  two-node benchmarks cannot run. Stop it only when the operator asks, with
+  the commands in
+  [`scripts/videogen/README.md`](../scripts/videogen/README.md#fastwan-server-and-make_clippy-1559)
+  (A14B: [the #1592 section](../scripts/videogen/README.md#a14b-on-the-head-1592)).
   **A two-node run needs this unit AND the rewrite unit on the worker
   stopped.** Check the worker over ssh, with the fabric address in a
   variable: `ssh "$WORKER" "cd ~/git/local-llm && ~/.local/bin/uv run
@@ -1104,8 +1107,8 @@ a two-node run peaked at 186.8 W and 193.8 W); the link (cabled interfaces up,
 RoCE ACTIVE, RTT); disk per node against the 600 GB line; `earlyoom` per node.
 Fan RPM is missing on node B until a MOK-signed `nvfanread` is installed there
 (`evanwtf/dgx-spark-fan-override#14`); "fan n/a" on the worker is expected.
-A **Units:** line gives the state of each always-loaded unit (FastWan on the
-head, #1559; the rewrite LLM on the worker, #1566) and the make_clip rewrites
+A **Units:** line gives the state of each always-loaded unit (the head's video unit (FastWan #1559 or A14B #1592, whichever is enabled);
+the rewrite LLM on the worker, #1566) and the make_clip rewrites
 of the last 24 h ("rewrites in 24 h: 3 ok, 0 failed"). The power reason names
 what an idle node serves, or why it does not.
 For an `active` unit the line also says whether its server answers (#1575):
@@ -1114,9 +1117,11 @@ answering yet (3 min)" while the model may still load, "**active, not
 answering**" past 20 minutes active (with a ⚠ Unit not answering), or
 "active, readiness unknown". Each node's probe runs two GETs, only while the
 unit is `active`, each `curl -s -m 3` under `timeout -k 2 5`:
-`http://127.0.0.1:<port>/v1/models` and `/health`. The head reads FastWan's
-port and model from the `fastwan-t2v` arm block (the one make_clip reads)
-when it builds the probe; the worker reads :8030 in the same ssh call. The
+`http://127.0.0.1:<port>/v1/models` and `/health`. The head probes both video units'
+`systemctl show` (with `UnitFileState`, which picks the enabled one) and
+reads each one's port and model from its arm block (`fastwan-t2v`,
+`wan-t2v-4step`: the blocks make_clip reads) when it builds the probe; each
+GET runs only while that unit is active; the worker reads :8030 in the same ssh call. The
 server answers only with HTTP 200 and the unit's model in the list, because
 each port is also a benchmark port, and HTTP 200 from `/health`: vLLM-Omni
 returns 503 there when its engine or a stage is dead. **"Answers" does not

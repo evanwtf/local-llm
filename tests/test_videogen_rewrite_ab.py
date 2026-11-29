@@ -36,7 +36,7 @@ NAMES = [
 MEME = rewrite_ab.AB_FILE.parent / "prompts" / "meme-v1.json"
 
 
-def counts(texts: Any, arms_file: pathlib.Path) -> list[int]:
+def counts(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
     """The Counter shape: one token per word, plus the end token."""
     return [len(t.split()) + 1 for t in texts]
 
@@ -246,7 +246,7 @@ def test_one_failed_rewrite_stores_nothing(setup, tmp_path) -> None:
 
 
 def test_a_rewrite_over_the_token_cap_stores_nothing(setup, tmp_path) -> None:
-    def count(texts: Any, arms_file: pathlib.Path) -> list[int]:
+    def count(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
         return [600 if "seed 3" in t else 20 for t in texts]
 
     rc = rewrite_ab.make_rewrites(
@@ -263,7 +263,7 @@ def test_a_rewrite_over_the_token_cap_stores_nothing(setup, tmp_path) -> None:
 
 
 def test_no_counter_refuses_before_the_llm_works(setup, tmp_path) -> None:
-    def no_counter(texts: Any, arms_file: pathlib.Path) -> list[int]:
+    def no_counter(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
         raise Refused("no python at the venv")
 
     calls: list[dict[str, Any]] = []
@@ -306,7 +306,7 @@ def test_a_rewrite_over_the_token_cap_stops_before_any_clip(setup, tmp_path) -> 
     store(setup, tmp_path)
     fake = FakeClips()
 
-    def count(texts: Any, arms_file: pathlib.Path) -> list[int]:
+    def count(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
         return [600 if t.startswith("Sunset") else 10 for t in texts]
 
     with pytest.raises(Refused, match="600 tokens"):
@@ -330,12 +330,15 @@ def test_clips_makes_both_arms_with_the_same_seeds(setup, tmp_path) -> None:
     assert all(c["out_dir"] == tmp_path / "clips" for c in fake.calls)
     # make_clip's own rewrite (#1566) is off: the raw arm stays raw.
     assert all(c["rewrite"] is None for c in fake.calls)
+    # The FastWan arm, pinned: not the arm of whichever unit holds the head.
+    assert all(c["arm"] == "fastwan-t2v" for c in fake.calls)
     run = json.loads(
         (tmp_path / "out" / "rewrite" / "corgi-surf-s1" / "run.json").read_text()
     )
     assert run["status"] == "ok"
     assert run["arms_status"] == "locked"
     assert run["ab"] == "rewrite-ab-v1"
+    assert run["video_arm"] == "fastwan-t2v"
     assert run["prompt"] == long_form(short, 1)
     assert run["source_prompt"] == short
     assert run["prompt_tokens"] == len(long_form(short, 1).split()) + 1

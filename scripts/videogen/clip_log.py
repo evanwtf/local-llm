@@ -1,6 +1,6 @@
 """The names that make_clip.py's log and units share with its readers (#1569).
 
-`make_clip.py` writes one row per call to `CLIPS_DIR / LOG_NAME`, and two
+`make_clip.py` writes one row per call to `CLIPS_DIR / LOG_NAME`, and
 systemd user units keep its servers loaded. `scripts/cluster_heartbeat.py`
 reads both. This module holds those names, so the heartbeat does not import
 make_clip and its HTTP, tokenizer and claim code.
@@ -11,6 +11,7 @@ Standard library only (with `videogen.common`, also standard library only).
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import pathlib
 import re
@@ -19,11 +20,47 @@ from videogen.common import DEFAULT_ROOT, FAST_ARMS_FILE
 
 #: The FastWan video server unit, always loaded on the head (#1559).
 FASTWAN_UNIT = "local-llm-videogen-fastwan.service"
+#: The Wan2.2-T2V-A14B + 4-step LoRA video server unit for the head (#1592).
+A14B_UNIT = "local-llm-videogen-a14b.service"
 #: The prompt-rewrite LLM unit, always loaded on the worker node (#1566).
 REWRITE_UNIT = "local-llm-videogen-rewrite.service"
 #: The arm whose server block the FastWan unit serves (`serve.py --model
 #: fastwan`): its port and served model name are in FAST_ARMS_FILE.
 FASTWAN_ARM = "fastwan-t2v"
+#: The arm whose server block the A14B unit serves (`serve.py --model
+#: wan-t2v-4step`): the #1412 recipe that #1585 pins by sha256.
+A14B_ARM = "wan-t2v-4step"
+
+
+@dataclasses.dataclass(frozen=True)
+class VideoUnit:
+    """The head unit that keeps one video arm's server loaded."""
+
+    unit: str
+    #: The server's name in the heartbeat ("FastWan").
+    name: str
+    issue: int
+
+
+#: The video arms make_clip can send to, each with its head unit.
+VIDEO_UNITS = {
+    FASTWAN_ARM: VideoUnit(FASTWAN_UNIT, "FastWan", 1559),
+    A14B_ARM: VideoUnit(A14B_UNIT, "A14B", 1592),
+}
+#: The fallback video arm, for code that must not depend on the machine:
+#: make_clip's helpers when no arm is given, and the heartbeat when it
+#: cannot read which video unit is enabled. make_clip itself takes the arm
+#: whose unit holds the head's claim (`arm_for_unit`), and the heartbeat
+#: reports the enabled video unit (#1592), so the switch needs no change here.
+VIDEO_ARM = FASTWAN_ARM
+
+
+def arm_for_unit(unit: str | None) -> str | None:
+    """The video arm whose unit is `unit`, or None (no unit, or not a video
+    unit)."""
+    return next((a for a, v in VIDEO_UNITS.items() if v.unit == unit), None)
+
+
 #: The rewrite LLM's port and served model name on the worker node.
 #: tests/test_videogen_rewrite_unit.py pins both to the unit's ExecStart.
 REWRITE_PORT = 8030
@@ -48,15 +85,20 @@ EXTEND_CODES = frozenset(
 )
 
 
-def fastwan_server(arms_file: pathlib.Path = FAST_ARMS_FILE) -> tuple[int, str]:
-    """The FastWan server's port and served model name, from its arm's block.
+def video_server(arm: str, arms_file: pathlib.Path = FAST_ARMS_FILE) -> tuple[int, str]:
+    """A video arm's server port and served model name, from its block.
 
     make_clip.py reads the same block; the heartbeat reads it here, so the
     two cannot name different ports (#1575).
     """
     arms = json.loads(arms_file.read_text())
-    block = arms["servers"][arms["arms"][FASTWAN_ARM]["server"]]
+    block = arms["servers"][arms["arms"][arm]["server"]]
     return int(block["port"]), str(block["served_model_name"])
+
+
+def fastwan_server(arms_file: pathlib.Path = FAST_ARMS_FILE) -> tuple[int, str]:
+    """The FastWan server's port and served model name."""
+    return video_server(FASTWAN_ARM, arms_file)
 
 
 def reason_code(reason: object) -> str:

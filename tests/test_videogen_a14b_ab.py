@@ -24,7 +24,15 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
 import worker_claim
-from videogen import a14b_ab, extend_prompt, generate, judge, make_clip, rewrite_ab
+from videogen import (
+    a14b_ab,
+    extend_prompt,
+    generate,
+    judge,
+    lora_check,
+    make_clip,
+    rewrite_ab,
+)
 from videogen.common import FAST_ARMS_FILE, Refused, sha256
 
 MEME_V2 = a14b_ab.PREREG.parent / "prompts" / "meme-v2.json"
@@ -388,24 +396,10 @@ def test_claim_command_takes_and_drops_the_named_session_claim(
     assert a14b_ab.claim_command("acquire", lambda a, t: (1, "held")) == 2
 
 
-@pytest.mark.parametrize(
-    ("log", "ok"),
-    [
-        (GOOD_LOG, True),
-        ("", False),
-        (GOOD_LOG.splitlines()[0], False),
-        (GOOD_LOG.replace("800", "0", 1), False),
-        (GOOD_LOG + "WARNING Missing loading lora key: blocks.0.attn\n", False),
-        (GOOD_LOG + "WARNING Skip LoRA /x: target module 'y'\n", False),
-        (GOOD_LOG + GOOD_LOG, False),
-    ],
-)
-def test_lora_lines_need_two_loaded_lines_and_no_miss(log: str, ok: bool) -> None:
-    if ok:
-        assert len(a14b_ab.lora_lines(log)) == 2
-    else:
-        with pytest.raises(Refused):
-            a14b_ab.lora_lines(log)
+def test_the_lora_check_is_the_shared_one() -> None:
+    """One implementation for this A/B and the A14B unit (#1592); its cases
+    are in tests/test_videogen_lora_check.py."""
+    assert a14b_ab.lora_lines is lora_check.lora_lines
 
 
 def test_run_refuses_a_server_without_its_lora(
