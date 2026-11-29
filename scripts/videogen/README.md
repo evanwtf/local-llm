@@ -703,6 +703,81 @@ uv run python scripts/videogen/rewrite_ab.py --ab rewrite-ab-v2 --root "$AB" rep
     --scores "$AB/scores-1" "$AB/scores-2"
 ```
 
+## Rewrite check (#1576)
+
+The rewrite LLM sometimes changes the action of a short prompt: "a penguin
+... rides a sled" becomes "The penguin stands upright on a wooden sled", and
+FastWan draws a standing penguin. A rule in the system prompt did not stop
+it (#1567). `rewrite_check.py` checks the rewrite's output against the
+short prompt instead. **make_clip leaves it off by default.**
+
+- **`heuristic`**: no LLM. Each content word of the short prompt (or a
+  synonym in `SYNONYMS`) must be in the rewrite. `POSTURE_CONFLICTS` flags
+  a posture that conflicts with the action on an object ("stands" on a
+  sled), in a sentence about the subject. `TYPE_CONFLICTS` flags a word
+  that makes an object another type ("cart" for a wheelbarrow).
+- **`llm`**: one call to the rewrite server, with the pinned system prompt
+  `benchmarks/videogen/rewrite-check-prompt-v1.json` (refused when its
+  text does not match its sha256). Temperature 0, seed 0, thinking off and
+  a JSON schema. The reply is parsed strictly: any other shape is
+  `unknown`, never a pass.
+- Each check returns `pass`, `fail` or `unknown`, the items that missed,
+  and the seconds.
+
+**In make_clip**, `--rewrite-check heuristic` or `llm` turns it on. A failed
+or unknown check asks the LLM once more, with the first rewrite and a
+correction that names the misses. A second failure sends the raw prompt,
+with `rewrite_outcome` `failed` and `rewrite_reason` `check: <misses>`.
+`clips.jsonl` logs `rewrite_check`, `rewrite_check_verdicts` (one per
+attempt), `rewrite_attempts`, and `rewrite_s` for both rewrites. The retry's
+correction is in `rewrites.jsonl` (`correction`).
+
+**The measurement.** `rewrite_check_eval.py` runs both checks on the 78
+stored rewrites of #1567 and #1562. The ground truth is
+`benchmarks/videogen/rewrite-check-labels-v1.json`: each rewrite labeled by
+hand with a rubric (a dropped subject or object, a changed action, a
+conflicting posture, a prop that changes the action), before any check
+ran. It reports precision, recall and F1 against the labels, the seconds
+per check, and the mean blind action-item score of the clips whose rewrite
+each check flagged or passed. The eval refuses a label whose quote or
+sha256 does not match the stored rewrite.
+
+```sh
+export REPO=~/git/local-llm
+export OUT=~/bench-logs/videogen/1576
+
+cd "$REPO"
+# Both checks; the llm check sends one request per rewrite (78) to the
+# always-loaded rewrite unit.
+uv run python scripts/videogen/rewrite_check_eval.py --out "$OUT"
+# The report again from the stored llm verdicts, with no request.
+uv run python scripts/videogen/rewrite_check_eval.py --out "$OUT" --overwrite \
+    --reuse-llm "$OUT/eval.jsonl"
+# One check by hand.
+uv run python scripts/videogen/rewrite_check.py --check heuristic \
+    "a penguin rides a sled" "The penguin stands upright on a sled."
+```
+
+Result on 2026-11-29 (11 of 78 rewrites fail by the labels; `unknown`
+counts as a flag):
+
+| check | TP | FP | FN | TN | precision | recall | F1 | seconds per check |
+|---|---|---|---|---|---|---|---|---|
+| heuristic | 9 | 3 | 2 | 64 | 0.750 | 0.818 | 0.783 | under 0.001 |
+| llm | 1 | 0 | 10 | 67 | 1.000 | 0.091 | 0.167 | 3.55 median (4.73 max) |
+
+- The heuristic's lists were written after the 78 rewrites were read, so
+  its score here is in-sample: an upper bound, not a forecast. Its 3 false
+  flags are words of the setting or a secondary verb ("meeting", "farm",
+  "cheers"). It misses both goat rewrites (hops; front hooves on the deck).
+- The LLM check passes 10 of the 11 labeled failures. In its replies it
+  takes the posture from the rewrite, not from the short prompt: for "The
+  penguin stands upright on a wooden sled" it lists the needed posture as
+  "standing on the sled", kept. It found 1 failure (penguin v2 s3).
+- Blind action-item scores: the clips of the 11 labeled failures score
+  0.583 in both passes, against 0.624 and 0.632 for the other 67. The gap
+  is small, with n = 11.
+
 ## Images and image edits (#1424)
 
 The image screen uses the same scripts. Two more arms files hold its
