@@ -256,7 +256,7 @@ def test_the_image_prompts_have_names_and_10_to_12_checks() -> None:
         assert len(data["clips"]) == count
         assert len(data["defects"]) == 6
         shorts = [d.split(" (")[0] for d in data["defects"]]
-        assert len(set(shorts)) == len(shorts)  # judge.defect_labels needs this
+        assert len(set(shorts)) == len(shorts)  # judge.DefectTypes needs this
         for entry in data["clips"]:
             assert entry["id"] == f"{entry['name']}-v1"
             assert prompt_name(entry) == entry["name"]

@@ -1286,9 +1286,23 @@ folder, `<OUT>-answers/<clip>.json`, never inside the blind tree.
   is an error.
 - The reply must answer every id of each clip that it touches.
 - Each checklist number must occur exactly once.
-- Each defect type must be on the fixed list. The full label, the text
-  before " (" (`body morph`), and the list number (`2` or `"2"`) all count.
-  The score file stores the full label.
+- Each defect type must name one entry of the fixed list. The prompt asks
+  for the list number. These forms also count, with case and extra spaces
+  ignored (#1565):
+  - the list number: `2`, `"2"` or `"2."`;
+  - the full label, or the text before " (" (`body morph`);
+  - a prefix of two words or more that only one label starts with;
+  - a name in `DEFECT_ALIASES` in `judge.py` (`identity change`);
+  - `"N <name>"` or `"N. <name>"` (`"3 identity change"`), when the name
+    is entry N.
+
+  A trailing `(note)` that is not part of a label is kept as a note
+  (`"identity change (outfit)"`). A name that matches two entries, or a
+  number that disagrees with its name, is an error. The refusal names the
+  answer file, the clip id and the bad string, and lists every accepted
+  form. The score file stores the full label as `type`, the list number as
+  `type_number`, the judge's own text as `type_as_written` when it differs,
+  and the note as `type_note`.
 - Each clip must still have the sha256 it had at `blind`. A run remade since
   then is an error.
 

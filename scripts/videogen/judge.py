@@ -171,6 +171,9 @@ Use the frames and the strip. Count each defect you see from this fixed list, \
 and name the frame:
 {defects}
 
+Write each defect's type as its list number (for example 3). A number cannot \
+be misread; ingest maps a name too, but refuses a name it cannot place.
+
 Occlusion is not a defect. A leg hidden behind another dog, or an object that \
 leaves the frame because the camera moves, does not count. Count only a defect \
 you can see clearly.
@@ -178,7 +181,7 @@ you can see clearly.
 ## Report
 Reply with one JSON object and nothing else:
 {{"<id>": {{"items": [{{"n": 1, "true": true, "why": "..."}}, ...], \
-"defects": [{{"type": "...", "frame": "...", "note": "..."}}]}}, ...}}
+"defects": [{{"type": 1, "frame": "...", "note": "..."}}]}}, ...}}
 """
 
 
@@ -207,12 +210,15 @@ Count each defect you see from this fixed list. Put where it is in the image \
 in "frame" (for example "lower left"):
 {defects}
 
+Write each defect's type as its list number (for example 3). A number cannot \
+be misread; ingest maps a name too, but refuses a name it cannot place.
+
 Count only a defect you can see clearly.
 
 ## Report
 Reply with one JSON object and nothing else:
 {{"<id>": {{"items": [{{"n": 1, "true": true, "why": "..."}}, ...], \
-"defects": [{{"type": "...", "frame": "...", "note": "..."}}]}}, ...}}
+"defects": [{{"type": 1, "frame": "...", "note": "..."}}]}}, ...}}
 """
 
 INPUTS_TEXT = """
@@ -829,44 +835,161 @@ def blind(
 # ----------------------------------------------------------------- ingest ----
 
 
-def defect_labels(defects: Sequence[str]) -> dict[object, str]:
-    """What a judge may write as a defect type -> the full label.
+#: Defect names judges wrote that are not a prefix of any label (#1565). Each
+#: name (case ignored) maps to words that must all appear in exactly one label
+#: of the run's fixed list. In no label or in two, the name is refused. Add a
+#: name here only after a judge wrote it, and name the issue.
+DEFECT_ALIASES: dict[str, tuple[str, ...]] = {
+    "identity change": ("identity",),  # #1562, #1567
+    "extra/missing/merged limbs": ("extra", "missing", "merged"),  # #1562
+    "object appears/vanishes": ("appear", "vanish"),  # #1562
+}
+#: "3", "3." or "3. name" / "3 name".
+NUMBERED = re.compile(r"^(\d+)\.?(?:\s+(.*))?$")
+#: "name (note)": the note is kept, not matched.
+WITH_NOTE = re.compile(r"^(.*?)\s*\(([^()]*)\)$")
+
+
+def fold(text: str) -> str:
+    """Case and runs of spaces do not count when names are compared."""
+    return " ".join(text.split()).casefold()
+
+
+@dataclasses.dataclass(frozen=True)
+class DefectType:
+    """One defect type, mapped to its entry in the fixed list."""
+
+    number: int
+    label: str
+    note: str | None = None
+
+
+class DefectTypes:
+    """A run's fixed defect list, and what a judge may write as a type.
 
     Judges shorten the labels: all three live judges wrote "body morph" for
     "body morph (a body changes shape in a way no dog can)", and image judges
     wrote "objects merged" for "objects merged, melted or cut through in a way
-    no real object is" (#1428). So the full label, the text before " (", any
-    prefix of two words or more that ends at a word, and the list number (as
-    int or text) all count. A short form two labels share is left out.
+    no real object is" (#1428). Blind judges also wrote "3 identity change",
+    "6 object appears/vanishes" and "identity change (outfit)" (#1565).
+
+    These forms count, case and extra spaces ignored:
+    - the list number, as int or text, with or without a dot;
+    - the full label;
+    - a short form: the text before " (", or a prefix of two words or more
+      that ends at a word;
+    - a name in DEFECT_ALIASES;
+    - "N <name>" or "N. <name>", when the name is entry N.
+    A trailing "(note)" that does not match is kept as a note. A full label
+    wins over every other match. A name that matches two entries, or a number
+    that disagrees with its name, is refused: a guess would put a defect on
+    the wrong line of the score.
     """
-    lookup: dict[object, str] = {}
-    shorts: dict[str, list[str]] = {}
-    for n, label in enumerate(defects, 1):
-        lookup[label] = label
-        lookup[n] = label
-        lookup[str(n)] = label
-        forms = {label.split(" (")[0]}
-        words = label.split()
-        forms.update(" ".join(words[:k]).rstrip(",") for k in range(2, len(words)))
-        for form in forms:
-            shorts.setdefault(form, []).append(label)
-    for short, labels in shorts.items():
-        if len(labels) == 1:
-            lookup.setdefault(short, labels[0])
-    return lookup
+
+    def __init__(self, defects: Sequence[str]) -> None:
+        self.labels = list(defects)
+        self.full = {fold(label): n for n, label in enumerate(self.labels, 1)}
+        self.shorts: dict[str, set[int]] = {}
+        for n, label in enumerate(self.labels, 1):
+            forms = {label.split(" (")[0]}
+            words = label.split()
+            forms.update(" ".join(words[:k]).rstrip(",") for k in range(2, len(words)))
+            for form in forms:
+                self.shorts.setdefault(fold(form), set()).add(n)
+
+    def aliases(self) -> dict[str, set[int]]:
+        """Each alias -> the entries whose label holds all its words."""
+        folded = [fold(label) for label in self.labels]
+        return {
+            alias: {
+                n
+                for n, label in enumerate(folded, 1)
+                if all(word in label for word in words)
+            }
+            for alias, words in DEFECT_ALIASES.items()
+        }
+
+    def entries_named(self, name: str) -> tuple[set[int], str | None]:
+        """(the entries a name matches, the note in its trailing brackets)."""
+        key = fold(name)
+        if key in self.full:
+            return {self.full[key]}, None
+        found = set(self.shorts.get(key, set()))
+        found |= self.aliases().get(key, set())
+        if found:
+            return found, None
+        match = WITH_NOTE.match(name.strip())
+        if match and match.group(1):
+            found, _ = self.entries_named(match.group(1))
+            return found, match.group(2).strip() or None
+        return set(), None
+
+    def resolve(self, written: object) -> DefectType | str:
+        """The entry a judge's defect type names, or why it is refused."""
+        what = f"defect type {written!r}"
+        if isinstance(written, bool) or not isinstance(written, (int, str)):
+            return f"{what} is not in the fixed list"
+        rest: str | None = None
+        if isinstance(written, int):
+            number = written
+        else:
+            found, note = self.entries_named(written)
+            if len(found) == 1:
+                (n,) = found
+                return DefectType(n, self.labels[n - 1], note)
+            if found:
+                return f"{what} matches more than one entry: {sorted(found)}"
+            numbered = NUMBERED.match(written.strip())
+            if not numbered:
+                return f"{what} is not in the fixed list"
+            number, rest = int(numbered.group(1)), numbered.group(2)
+        if not 1 <= number <= len(self.labels):
+            return f"{what} is not in the fixed list (1..{len(self.labels)})"
+        label = self.labels[number - 1]
+        if rest is None:
+            return DefectType(number, label)
+        found, note = self.entries_named(rest)
+        if not found:
+            return f"{what}: the name {rest!r} is not in the fixed list"
+        if len(found) > 1:
+            return f"{what}: the name matches more than one entry: {sorted(found)}"
+        (named,) = found
+        if named != number:
+            return f"{what}: the name names {named}, not {number}"
+        return DefectType(number, label, note)
+
+    def accepted_forms(self) -> list[str]:
+        """Every accepted form, for a refusal message."""
+        aliases = self.aliases()
+        lines = ["Accepted defect types (case and extra spaces do not count):"]
+        for n, label in enumerate(self.labels, 1):
+            also = [label.split(" (")[0]] if " (" in label else []
+            also += [a for a, found in aliases.items() if found == {n}]
+            names = ", ".join(f'"{a}"' for a in also)
+            lines.append(f"  {n}. {label}" + (f"; also {names}" if names else ""))
+        lines.append(
+            '  Or: the number alone (3); "N <name>" or "N. <name>" when the name '
+            "is entry N; a prefix of two words or more that only one label "
+            'starts with. A trailing "(note)" is kept as a note.'
+        )
+        return lines
 
 
 def check_entry(
     run_id: str,
     entry: object,
     checklist: Sequence[str],
-    labels: Mapping[object, str],
-) -> tuple[list[str], list[dict[str, Any]]]:
-    """(every problem with one id's answer, its defects with full labels)."""
+    types: DefectTypes,
+    *,
+    clip: str = "",
+) -> tuple[list[str], list[dict[str, Any]], int]:
+    """(every problem with one id's answer, its defects with full labels,
+    how many defect types were refused)."""
     errors: list[str] = []
     canon: list[dict[str, Any]] = []
+    bad_types = 0
     if not isinstance(entry, dict):
-        return [f"{run_id}: the answer must be an object"], canon
+        return [f"{run_id}: the answer must be an object"], canon, bad_types
     extra = set(entry) - {"items", "defects", "notes"}
     if extra:
         errors.append(f"{run_id}: unknown fields {sorted(extra)}")
@@ -906,19 +1029,24 @@ def check_entry(
             errors.append(f"{run_id}: each defect must be an object")
             continue
         written = defect.get("type")
-        label = None
-        if isinstance(written, (str, int)) and not isinstance(written, bool):
-            label = labels.get(written)
-        if label is None:
-            errors.append(f"{run_id}: defect type {written!r} is not in the fixed list")
+        found = types.resolve(written)
+        if isinstance(found, str):
+            bad_types += 1
+            where = f"{run_id} (clip {clip})" if clip else run_id
+            errors.append(f"{where}: {found}")
         for field in ("frame", "note"):
             if not isinstance(defect.get(field), str):
                 errors.append(f"{run_id}: defect {field} must be text")
-        fixed = {**defect, "type": label}
-        if written != label:
+        if isinstance(found, str):
+            continue
+        # Keep what the judge wrote beside the mapped entry (#1565).
+        fixed = {**defect, "type": found.label, "type_number": found.number}
+        if written != found.label:
             fixed["type_as_written"] = written
+        if found.note:
+            fixed["type_note"] = found.note
         canon.append(fixed)
-    return errors, canon
+    return errors, canon, bad_types
 
 
 def read_answers(path: pathlib.Path) -> dict[str, Any]:
@@ -979,7 +1107,7 @@ def ingest(
     refuse_inside_repo(scores_root)
     runs: Mapping[str, Mapping[str, Any]] = key["runs"]
     checklists: Mapping[str, list[str]] = key["checklists"]
-    labels = defect_labels(key["defects"])
+    types = DefectTypes(key["defects"])
     answers = read_answers(answers_file)
 
     errors: list[str] = []
@@ -995,13 +1123,17 @@ def ingest(
 
     stamp = now_iso()
     scores: dict[pathlib.Path, dict[str, Any]] = {}
+    bad_types = 0
     for run_id, entry in answers.items():
         if run_id not in runs:
             continue
         run = runs[run_id]
         clip = str(run["clip"])
-        found, canon = check_entry(run_id, entry, checklists[clip], labels)
+        found, canon, bad = check_entry(
+            run_id, entry, checklists[clip], types, clip=clip
+        )
         errors.extend(found)
+        bad_types += bad
         arm, seed = str(run["arm"]), int(run["seed"])
         if not (SAFE.match(arm) and SAFE.match(clip)):
             errors.append(f"{run_id}: the key names an unsafe arm or clip")
@@ -1048,7 +1180,10 @@ def ingest(
             errors.append(f"{run_id}: the score is not valid: {err}")
         scores[path] = score
     if errors:
-        raise Refused("refused, nothing written:\n  " + "\n  ".join(errors))
+        text = f"refused {answers_file}, nothing written:\n  " + "\n  ".join(errors)
+        if bad_types:
+            text += "\n" + "\n".join(types.accepted_forms())
+        raise Refused(text)
 
     written: list[pathlib.Path] = []
     for path, score in sorted(scores.items()):
