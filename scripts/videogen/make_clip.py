@@ -118,9 +118,8 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 import node_image
 import service_claim
-from videogen import extend_prompt, generate, rewrite_check
+from videogen import clip_log, extend_prompt, generate, rewrite_check
 from videogen.common import (
-    DEFAULT_ROOT,
     FAST_ARMS_FILE,
     InsideRepo,
     Refused,
@@ -133,10 +132,12 @@ logger = logging.getLogger(__name__)
 
 ARM = "fastwan-t2v"
 #: The unit that keeps the server loaded; its claim must hold the machine.
-UNIT = "local-llm-videogen-fastwan.service"
+#: These names live in videogen/clip_log.py, which the heartbeat reads
+#: without importing this module (#1569).
+UNIT = clip_log.FASTWAN_UNIT
 #: Where clips and their log go by default. Outside every repository.
-CLIPS_DIR = DEFAULT_ROOT / "clips"
-LOG_NAME = "clips.jsonl"
+CLIPS_DIR = clip_log.CLIPS_DIR
+LOG_NAME = clip_log.LOG_NAME
 #: Seconds to wait for the clip. A FastWan clip took 105-108 s on one Spark
 #: (#1412). The server keeps working after the client gives up, so a request
 #: sent after a timeout waits behind the one that timed out.
@@ -165,7 +166,7 @@ SEED_LIMIT = 2**31
 #: it loaded on the worker node, and the head reaches it over the fabric
 #: (node_image.WORKER_IP: one definition of the worker's address).
 #: tests/test_videogen_rewrite_unit.py pins the port and the model to the unit.
-REWRITE_UNIT = "local-llm-videogen-rewrite.service"
+REWRITE_UNIT = clip_log.REWRITE_UNIT
 REWRITE_PORT = 8030
 REWRITE_MODEL = "qwen3.6-35b-a3b-nvfp4"
 REWRITE_SERVER = f"http://{node_image.WORKER_IP}:{REWRITE_PORT}"
@@ -176,7 +177,11 @@ REWRITE_SERVER = f"http://{node_image.WORKER_IP}:{REWRITE_PORT}"
 REWRITE_TIMEOUT_S = 30.0
 #: extend_prompt's own log, beside clips.jsonl.
 REWRITE_LOG_NAME = "rewrites.jsonl"
-REWRITE_OK, REWRITE_FAILED, REWRITE_OFF = "ok", "failed", "off"
+REWRITE_OK, REWRITE_FAILED, REWRITE_OFF = (
+    clip_log.REWRITE_OK,
+    clip_log.REWRITE_FAILED,
+    clip_log.REWRITE_OFF,
+)
 #: The rewrite checks make_clip takes (#1576). The `llm` check of
 #: rewrite_check.py is left out: it found 1 of 11 labeled failures, because
 #: it reads the needed posture from the rewrite instead of the short prompt.
@@ -486,13 +491,13 @@ def rewrite_or_raw(
     try:
         [tokens] = deps.count_tokens([text], arms_file)
     except Refused as err:
-        return fall_back(f"the rewrite's tokens could not be counted: {err}")
+        return fall_back(f"{clip_log.COUNT_FAILED_PREFIX}: {err}")
     finally:
         row["rewrite_count_s"] = round(deps.clock() - t0, 3)
     row["rewrite_tokens"] = tokens
     if tokens > MAX_PROMPT_TOKENS:
         return fall_back(
-            f"over the token cap: the rewrite is {tokens} tokens; the limit is "
+            f"{clip_log.OVER_CAP_PREFIX}: the rewrite is {tokens} tokens; the limit is "
             f"{MAX_PROMPT_TOKENS} (the end token included)"
         )
     row["rewrite_outcome"] = REWRITE_OK

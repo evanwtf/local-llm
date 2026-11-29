@@ -1326,3 +1326,24 @@ def test_the_cli_wants_the_rewrite_on_for_a_check() -> None:
     with pytest.raises(SystemExit) as exc:
         make_clip.main(["a corgi", "--no-rewrite", "--rewrite-check", "heuristic"])
     assert exc.value.code == 2
+
+
+def test_the_heartbeat_counts_a_fail_open_row_as_a_good_rewrite(tmp_path) -> None:
+    """#1569's "Rewrites failing" warning reads rewrite_outcome. A check that
+    fails open sends a rewrite, so it is no failed rewrite there; a refused
+    check name is one, with the code "refused"."""
+    import datetime as dt
+
+    import cluster_heartbeat
+
+    fake = Fake()
+    fake.chat_seq = [chat_reply(STANDS), chat_reply(STANDS)]
+    rw_run(tmp_path, fake, SLED, rewrite=checked())
+    rw_run(tmp_path, Fake(), SLED, rewrite=checked("vibes"))
+    rows = log_rows(tmp_path)
+    assert rows[0]["rewrite_check_failed"] is True
+    now = dt.datetime.fromisoformat(rows[0]["time"]) + dt.timedelta(minutes=1)
+    share = cluster_heartbeat.read_rewrite_share(tmp_path / make_clip.LOG_NAME, now)
+    assert share is not None
+    assert (share.ok, share.failed) == (1, 1)
+    assert [a.code for a in share.recent] == ["", "refused"]
