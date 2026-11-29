@@ -1466,3 +1466,62 @@ The test run used commit 4247cf1e. The report is
 `eval.jsonl` (sha256 `910d12ed…`). The seed-neutral and sensitivity
 numbers come from the same rows, rebuilt with `--reuse` into a new
 directory. The v1 selector does not go into make_clip.
+
+## Clip judge: selector v2 on the spent clips (#1583, step 1)
+
+Step 1 of #1583 asks one question: can the tie-break use information
+instead of the seed number? It compares three scores on the 96 spent clips
+(#1562: 36, #1567: 60). Every request uses the frozen v1 judge prompt, so
+only the scoring differs.
+
+- `clip_judge.py --logprobs N` asks for the top N token logprobs. Each
+  item then also gets P(true), read at the token of its `true`/`false`
+  value. The verdicts still come from the strict parser. vLLM 0.32 returns
+  logprobs under the JSON schema: the value is one token (` true` or
+  ` false`), and the other value is in the top list.
+- `clip_judge_eval.py --set spent` judges each clip 3 times (sample-major,
+  resumable) into `$VG/1583/`. It refuses an output inside `$VG/1578/`,
+  `$VG/1562/` or `$VG/1567/`, and any prompt but the frozen one.
+- The scores: (a) the mean action share over the 3 samples, then the mean
+  all-items share; (b) the sum of the action items' P(true), then of all
+  items', from one sample; (c) the mean of the (b) sums over the samples.
+  An exact tie left is a uniform pick, scored by its expected value.
+
+```sh
+export VG=~/bench-logs/videogen
+uv run python scripts/videogen/clip_judge_eval.py --set spent
+uv run python scripts/videogen/clip_judge_eval.py --set spent \
+    --reuse $VG/1583/eval.jsonl --out "$(mktemp -d)/report"
+```
+
+**Result (2026-11-29, 288 requests, 0 unknown, commit 07dff2c5): FAIL.**
+The gate was: the best of (a), (b) and (c) has a seed-neutral G of at
+least +0.050 on #1567 (the mean of both blind passes) and above 0 on #1562.
+
+| score | #1567 G (pass 1 / 2, mean) | #1562 G (mean) | prompt-arms still tied on #1567 |
+|---|---|---|---|
+| v1, one sample (reference) | +0.069 / +0.034, **+0.052** | +0.072 | 10, 10, 11 |
+| (a) 3 samples | +0.056 / +0.019, **+0.037** | +0.058 | 7 |
+| (b) P(true), one sample | +0.056 / +0.026, **+0.041** | +0.104 | 0 |
+| (c) P(true), 3 samples | +0.056 / +0.024, **+0.040** | +0.044 | 0 |
+
+- No score reaches +0.050 on #1567. The best is (b), at +0.041.
+- (b) and (c) remove every tie, but they do not beat v1 with a random
+  tie-break. P(true) is nearly binary: only 33 of 2286 items fall between
+  0.05 and 0.95. So it breaks a tie almost at random.
+- v1 with a random tie-break gives +0.052 on #1567, averaged over the 3
+  new samples. The #1578 run gave +0.028. The difference is sampling noise
+  in the judge.
+- The judge is not stable from one sample to the next. On #1567, 30 of 462
+  items flip in at least one of the 3 samples (22 of 180 action items). On
+  #1562, 29 of 300 items flip (20 of 102 action items).
+- P(true) is not well calibrated. On items that the blind passes mark false,
+  its mean is 0.54 on #1567 and 0.28 to 0.29 on #1562. Its Brier score
+  (0.140) is almost the same as the plain verdict's (0.142).
+- These sets are spent: #1562 tuned the prompt, and #1567 measured it in
+  #1578. The choice among the scores is in-sample, so a pass would only
+  have justified the A/B. Under the #1583 plan, the work stops at step 1.
+
+The report is `$VG/1583/eval.md` (sha256 `b5da07b0…`), with
+`selectors.json` beside it. The rows are in `eval.jsonl` (sha256
+`e02b4dc6…`).
