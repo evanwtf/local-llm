@@ -44,6 +44,7 @@ import pathlib
 import re
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -52,6 +53,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import heartbeat as hb
 import service_claim
+from videogen import make_clip
 
 import logs
 
@@ -88,6 +90,78 @@ PROBE = (
     " echo roce_active=$(rdma link show 2>/dev/null | grep -c ACTIVE)"
 )
 
+
+@dataclass(frozen=True)
+class AlwaysLoaded:
+    """A systemd user unit that keeps a server loaded on one node for good."""
+
+    node: str  # "head" or "worker"
+    unit: str
+    name: str
+    issue: int
+    #: What goes wrong while the unit is down, for the warning.
+    down_effect: str
+
+    @property
+    def label(self) -> str:
+        return f"{self.node} {self.name} (#{self.issue})"
+
+
+#: The always-loaded units (#1569). The one place that lists them: the probe,
+#: the **Units:** line, the warnings and the power reason all read it.
+ALWAYS_LOADED = (
+    AlwaysLoaded(
+        "head",
+        "local-llm-videogen-fastwan.service",
+        "FastWan",
+        1559,
+        "make_clip.py refuses, so no clip can be made",
+    ),
+    AlwaysLoaded(
+        "worker",
+        "local-llm-videogen-rewrite.service",
+        "rewrite LLM",
+        1566,
+        "make_clip.py sends the raw prompt, so every clip is a raw clip",
+    ),
+)
+
+#: An `activating` unit warns after this many minutes. Both unit files set
+#: TimeoutStartSec=900, and systemd fails a start step that takes longer.
+#: A healthy start leaves `activating` in seconds: with Type=simple the start
+#: is done when ExecStartPost exits, and the model loads while `active`
+#: (184 s for the rewrite LLM, #1566). So past 15 minutes the unit is stuck,
+#: or systemd's own bound did not fire.
+ACTIVATING_WARN_MIN = 15
+#: The `systemctl show` properties the probe reads for each unit.
+UNIT_PROPS = (
+    "LoadState",
+    "ActiveState",
+    "SubState",
+    "InactiveExitTimestamp",
+    "NRestarts",
+)
+
+
+def units_on(node: str) -> tuple[str, ...]:
+    return tuple(u.unit for u in ALWAYS_LOADED if u.node == node)
+
+
+def probe(units: Sequence[str] = ()) -> str:
+    """PROBE, plus each unit's state as `unit:<unit>.<Prop>=<value>` lines.
+
+    `systemctl --user` needs the user's bus: the heartbeat timer is a user
+    unit on the head, and the worker answers over ssh with linger on. With
+    no bus the lines are absent, and the unit reads "unknown".
+    """
+    props = " ".join(f"-p {p}" for p in UNIT_PROPS)
+    return PROBE + "".join(
+        f"; systemctl --user show {u} {props} --timestamp=unix 2>/dev/null"
+        f" | sed 's/^/unit:{u}./'"
+        for u in units
+    )
+
+
 #: Below this many watts a GB10 is at its idle floor: the watchdog's GB10 tier
 #: floor, through heartbeat.IDLE_FLOOR_W (#1454). The bands overlap (#1450):
 #: the worker idles at up to 12.2 W with a two-node model resident, and a
@@ -114,6 +188,19 @@ STALE_NOTES_MIN = 45
 
 
 @dataclass
+class UnitState:
+    """One unit's `systemctl --user show` reading. None: not read."""
+
+    load: str | None = None
+    active: str | None = None
+    sub: str | None = None
+    #: InactiveExitTimestamp, unix seconds: when the current activation began.
+    since: float | None = None
+    #: Automatic restarts since the last manual start.
+    restarts: int | None = None
+
+
+@dataclass
 class Node:
     """One node's reading. None means the probe could not read that field."""
 
@@ -129,6 +216,7 @@ class Node:
     links_up: int | None = None
     links_total: int | None = None
     roce_active: int | None = None
+    units: dict[str, UnitState] = field(default_factory=dict)
     reachable: bool = True
 
 
@@ -163,7 +251,198 @@ def parse_probe(text: str) -> Node:
     for key in ("links_up", "links_total", "roce_active"):
         if (v := _num(kv.get(key, ""))) is not None:
             setattr(n, key, int(v))
+    for key, value in kv.items():
+        if not key.startswith("unit:") or "." not in key:
+            continue
+        unit, prop = key.removeprefix("unit:").rsplit(".", 1)
+        u = n.units.setdefault(unit, UnitState())
+        value = value.strip()
+        if prop == "LoadState":
+            u.load = value or None
+        elif prop == "ActiveState":
+            u.active = value or None
+        elif prop == "SubState":
+            u.sub = value or None
+        elif prop == "InactiveExitTimestamp":
+            u.since = _num(value.removeprefix("@")) if value else None
+        elif prop == "NRestarts" and (r := _num(value)) is not None:
+            u.restarts = int(r)
     return n
+
+
+def _unit_state(spec: AlwaysLoaded, n: Node) -> UnitState | None:
+    u = n.units.get(spec.unit)
+    if not n.reachable or u is None or u.active is None:
+        return None
+    return u
+
+
+def _activating_min(u: UnitState, now: dt.datetime) -> float | None:
+    return None if u.since is None else max(0.0, (now.timestamp() - u.since) / 60)
+
+
+def unit_text(u: UnitState | None, now: dt.datetime) -> str:
+    """One unit's state in a few words: "active", "failed", "unknown"."""
+    if u is None:
+        return "unknown"
+    if u.load == "not-found":
+        return "not installed"
+    if u.active != "activating":
+        return str(u.active)
+    age = _activating_min(u, now)
+    text = "activating" + ("" if age is None else f" {age:.0f} min")
+    if u.restarts:
+        text += f", {u.restarts} restart{'s' if u.restarts != 1 else ''}"
+    return text
+
+
+def unit_down(u: UnitState | None, now: dt.datetime) -> bool:
+    """Warn-worthy: read, and not active. An `activating` unit is down only
+    past ACTIVATING_WARN_MIN, or after an automatic restart (a crash or a
+    failed start step). An unread unit is unknown, never down."""
+    if u is None or u.active == "active":
+        return False
+    if u.load != "not-found" and u.active == "activating":
+        age = _activating_min(u, now)
+        return bool(u.restarts) or (age is not None and age > ACTIVATING_WARN_MIN)
+    return True
+
+
+def _nodes(head: Node, worker: Node) -> dict[str, Node]:
+    return {"head": head, "worker": worker}
+
+
+def units_line(
+    head: Node,
+    worker: Node,
+    now: dt.datetime,
+    rewrites: RewriteShare | None = None,
+) -> str:
+    """The **Units:** line: each always-loaded unit's state, and the
+    make_clip rewrites of the window when there are any."""
+    nodes = _nodes(head, worker)
+    parts = []
+    for spec in ALWAYS_LOADED:
+        u = _unit_state(spec, nodes[spec.node])
+        text = unit_text(u, now)
+        parts.append(f"{spec.label} " + (f"**{text}**" if unit_down(u, now) else text))
+    line = "**Units:** " + " · ".join(parts)
+    if rewrites is not None and rewrites.attempts:
+        line += (
+            f"; rewrites in {REWRITE_WINDOW_H} h: {rewrites.ok} ok,"
+            f" {rewrites.failed} failed"
+        )
+    return line + "."
+
+
+def unit_alerts(head: Node, worker: Node, now: dt.datetime) -> list[str]:
+    """One warning per always-loaded unit that is down (`unit_down`)."""
+    nodes = _nodes(head, worker)
+    out = []
+    for spec in ALWAYS_LOADED:
+        u = _unit_state(spec, nodes[spec.node])
+        if unit_down(u, now):
+            out.append(
+                f"**Unit down:** {spec.label} is {unit_text(u, now)}:"
+                f" {spec.down_effect}. Read its journal; start it only on the"
+                " operator's word (scripts/videogen/README.md)."
+            )
+    return out
+
+
+def serves(head: Node, worker: Node) -> dict[str, str]:
+    """What each node serves for good: its active always-loaded units."""
+    nodes = _nodes(head, worker)
+    out: dict[str, list[str]] = {}
+    for spec in ALWAYS_LOADED:
+        u = _unit_state(spec, nodes[spec.node])
+        if u is not None and u.active == "active":
+            out.setdefault(spec.node, []).append(f"the {spec.name} (#{spec.issue})")
+    return {k: " and ".join(v) for k, v in out.items()}
+
+
+# -- the make_clip rewrite failure share (#1569) -------------------------------
+
+#: The clips log make_clip.py writes by default; one row per call.
+CLIPS_LOG = make_clip.CLIPS_DIR / make_clip.LOG_NAME
+#: The window of clips.jsonl rows the share reads. Clips are made by hand and
+#: in A/Bs, a few to a few dozen a day (7 rows on 2026-11-28): a shorter
+#: window would seldom reach REWRITE_MIN_ROWS.
+REWRITE_WINDOW_H = 24
+#: Fewer attempted rewrites than this never warn: too few to call a share.
+REWRITE_MIN_ROWS = 4
+#: Warn above this share of failed rewrites. A healthy server fails only on
+#: a rewrite over the token cap, now and then: one in four is not an outage.
+#: A down server or link fails every rewrite, so the share goes to 100 %.
+REWRITE_WARN_SHARE = 0.25
+
+
+@dataclass
+class RewriteShare:
+    """The attempted rewrites in the window. Rows with `rewrite_outcome`
+    "off" (no rewrite asked), null (the call stopped before it) or absent
+    (rows from before #1566) are not attempts, so they neither fail nor
+    dilute the share."""
+
+    ok: int = 0
+    failed: int = 0
+    #: The failure reasons by their leading code ("server_down"). Only the
+    #: code: the detail after it can carry the worker's address.
+    reasons: Counter[str] = field(default_factory=Counter)
+
+    @property
+    def attempts(self) -> int:
+        return self.ok + self.failed
+
+
+def _reason_code(reason: object) -> str:
+    text = str(reason or "").strip()
+    code = text.split(":", 1)[0].strip() if ":" in text else ""
+    return code if re.fullmatch(r"[a-z_]+", code) else "other"
+
+
+def read_rewrite_share(
+    path: pathlib.Path, now: dt.datetime, window_h: float = REWRITE_WINDOW_H
+) -> RewriteShare | None:
+    """The rewrites in `path`'s rows of the last `window_h` hours, or None
+    when the log is missing or unreadable. A bad row is skipped."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    share = RewriteShare()
+    start = now - dt.timedelta(hours=window_h)
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+            t = dt.datetime.fromisoformat(row["time"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        if not isinstance(row, dict) or t.tzinfo is None or not start <= t <= now:
+            continue
+        outcome = row.get("rewrite_outcome")
+        if outcome == make_clip.REWRITE_OK:
+            share.ok += 1
+        elif outcome == make_clip.REWRITE_FAILED:
+            share.failed += 1
+            share.reasons[_reason_code(row.get("rewrite_reason"))] += 1
+    return share
+
+
+def rewrite_alert(share: RewriteShare | None) -> str | None:
+    """A warning when the failed share is above REWRITE_WARN_SHARE over at
+    least REWRITE_MIN_ROWS attempts; else None."""
+    if share is None or share.attempts < REWRITE_MIN_ROWS:
+        return None
+    if share.failed / share.attempts <= REWRITE_WARN_SHARE:
+        return None
+    why = ", ".join(f"{code} {n}" for code, n in share.reasons.most_common())
+    return (
+        f"**Rewrites failing:** {share.failed} of {share.attempts} make_clip"
+        f" rewrites in {REWRITE_WINDOW_H} h failed ({why}); those clips used the"
+        " raw prompt. Check the worker's rewrite unit and the fabric link"
+        " (`rewrite_reason` in clips.jsonl)."
+    )
 
 
 def parse_rtt(ping_output: str) -> float | None:
@@ -221,8 +500,12 @@ def power_reason(
     a single-Spark task runs on. Then the other node at the idle floor is the
     design, not a finding: the S4 refresh and #1208 each raised "Asymmetric"
     every half hour for a split that did not exist (operator, 2026-10-23).
+
+    A node at the idle floor that runs an always-loaded unit is not idle by
+    design: it serves that unit's model between requests (#1569).
     """
     idle = occupant.lower().startswith("idle")
+    serving = serves(head, worker)
     lost = [name for name, n in (("head", head), ("worker", worker)) if not n.reachable]
     if lost:
         # Half a cluster is not evidence about the whole. Say what was seen,
@@ -244,6 +527,16 @@ def power_reason(
         return "GPU power could not be read on every node."
     low = [_idle(p) for p in read]
     if all(low):
+        if idle and serving:
+            what = "; ".join(
+                f"the {name} serves {serving[name]}"
+                for name in ("head", "worker")
+                if name in serving
+            )
+            return (
+                f"Both GPUs read the idle floor; {what} and"
+                f" {'is' if len(serving) == 1 else 'are'} idle between requests."
+            )
         if idle:
             return "Both GPUs read the idle floor: no model is loaded."
         return (
@@ -254,6 +547,11 @@ def power_reason(
         working = "head" if not low[0] else "worker"
         if single_node == working:
             other = "worker" if working == "head" else "head"
+            if other in serving:
+                return (
+                    f"Single-Spark task on the {working}: the {other} serves"
+                    f" {serving[other]} and is idle between requests."
+                )
             return f"Single-Spark task on the {working}: the {other} is idle by design."
         return (
             "**Asymmetric:** one GPU is working and the other is at the idle floor."
@@ -334,6 +632,7 @@ def render(
     prs: str = "n/a",
     log_age_min: float | None = None,
     ambient_f: float | None = None,
+    rewrites: RewriteShare | None = None,
 ) -> str:
     """The heartbeat body, in the operator's field order. Pure."""
     hw, ww = outlet.get("wall_w"), outlet.get("worker_wall_w")
@@ -360,6 +659,7 @@ def render(
     extra = []
     if serving:
         extra.append(f"**Serving:** {serving}.")
+    extra.append(units_line(head, worker, now, rewrites))
     eo = [
         f"{name} {n.earlyoom or 'unknown'}" if n.reachable else f"{name} unreachable"
         for name, n in (("head", head), ("worker", worker))
@@ -400,7 +700,9 @@ def render(
             gpu_idle=pair_idle(outlet, head, worker),
             log_age_min=log_age_min,
             stale_min=STALE_NOTES_MIN,
-        ),
+        )
+        + unit_alerts(head, worker, now)
+        + [a for a in [rewrite_alert(rewrites)] if a],
         extra=extra,
         on_gpu=occupant,
     )
@@ -418,10 +720,13 @@ def _run(cmd: Sequence[str], timeout: int = 60) -> str:
     return p.stdout + p.stderr
 
 
-def read_node(peer: str | None) -> Node:
+def read_node(peer: str | None, units: Sequence[str] = ()) -> Node:
+    """Probe the head (`peer` None) or the worker over ssh, with the state of
+    `units` on that node. An ssh failure gives an unreachable node."""
+    cmd = probe(units)
     if peer is None:
-        return parse_probe(_run(["bash", "-c", PROBE]))
-    out = _run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", peer, PROBE])
+        return parse_probe(_run(["bash", "-c", cmd]))
+    out = _run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", peer, cmd])
     node = parse_probe(out)
     node.reachable = node.power_w is not None or node.mem_gib is not None
     return node
@@ -437,7 +742,8 @@ def gather(peer: str, rtt_target: str, state: dict) -> tuple[str, dict]:
     import dgx_metrics  # gcx transport; imported here so tests need no token
 
     now = dt.datetime.now().astimezone()
-    head, worker = read_node(None), read_node(peer)
+    head = read_node(None, units_on("head"))
+    worker = read_node(peer, units_on("worker"))
     rtt = parse_rtt(_run(["ping", "-c5", "-q", "-W2", rtt_target]))
     try:
         outlet = dgx_metrics.wall_power("30m")
@@ -475,6 +781,7 @@ def gather(peer: str, rtt_target: str, state: dict) -> tuple[str, dict]:
         prs=hb.format_prs(hb.read_prs(), now),
         log_age_min=hb.log_age(state, now),  # a log on the head; not the client's
         ambient_f=ambient_f,
+        rewrites=read_rewrite_share(CLIPS_LOG, now),
     )
     return body, {k: merged.get(k) for k in ("idle_power_since",)}
 

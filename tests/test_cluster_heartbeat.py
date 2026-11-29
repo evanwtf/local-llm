@@ -354,3 +354,269 @@ def test_a_missing_outlet_falls_back_to_gpu_power():
     # 12 W: the worker idles at up to 12.2 W with a model resident (#1450).
     assert hb.pair_idle(outlet(None, 182.0), node(10), node(12)) is True
     assert hb.pair_idle({}, node(45), node(12)) is False
+
+
+# --- #1569: the always-loaded units and the rewrite failure share -----------
+#
+# The FastWan unit on the head (#1559) and the rewrite LLM unit on the worker
+# (#1566) run all the time. make_clip falls back to the raw prompt when the
+# rewrite LLM is down, so a stopped unit or a down fabric link would make
+# every clip raw with nobody told. The heartbeat shows both units and warns.
+
+FASTWAN = "local-llm-videogen-fastwan.service"
+REWRITE = "local-llm-videogen-rewrite.service"
+#: NOW as a unix time, for the probe's InactiveExitTimestamp.
+NOW_S = int(NOW.timestamp())
+
+
+def unit_probe(unit: str, active: str, sub: str = "running", **extra: str) -> str:
+    """What the probe prints for one unit: `systemctl --user show` lines,
+    prefixed. Shape read on both nodes, 2026-11-29 (systemd 255)."""
+    props = {
+        "LoadState": "loaded",
+        "ActiveState": active,
+        "SubState": sub,
+        "InactiveExitTimestamp": f"@{NOW_S - 3600}",
+        "NRestarts": "0",
+    } | extra
+    return "".join(f"unit:{unit}.{k}={v}\n" for k, v in props.items())
+
+
+def with_unit(n: hb.Node, probe: str) -> hb.Node:
+    n.units = hb.parse_probe(probe).units
+    return n
+
+
+def test_the_units_are_defined_once_one_per_node():
+    assert [(u.node, u.unit) for u in hb.ALWAYS_LOADED] == [
+        ("head", FASTWAN),
+        ("worker", REWRITE),
+    ]
+    probe = hb.probe(hb.units_on("worker"))
+    assert REWRITE in probe and FASTWAN not in probe
+    assert probe.startswith(hb.PROBE)  # the shared probe is unchanged
+
+
+def test_parse_probe_reads_a_unit():
+    n = hb.parse_probe(PROBE_IDLE + unit_probe(REWRITE, "active", NRestarts="2"))
+    u = n.units[REWRITE]
+    assert (u.load, u.active, u.sub, u.restarts) == ("loaded", "active", "running", 2)
+    assert u.since == NOW_S - 3600
+    # A unit that never left inactive has an empty timestamp: unknown, not 0.
+    n = hb.parse_probe(
+        unit_probe(REWRITE, "inactive", "dead", InactiveExitTimestamp="")
+    )
+    assert n.units[REWRITE].since is None
+
+
+def test_all_units_active():
+    head = with_unit(node(51), unit_probe(FASTWAN, "active"))
+    worker = with_unit(node(5), unit_probe(REWRITE, "active"))
+    line = hb.units_line(head, worker, NOW)
+    assert line == (
+        "**Units:** head FastWan (#1559) active · worker rewrite LLM (#1566) active."
+    )
+    assert hb.unit_alerts(head, worker, NOW) == []
+    body = hb.render(NOW, head, worker, 0.43, {}, "x", {"issue": 1}, None)
+    assert "- " + line in body
+    assert "Unit down" not in body
+
+
+def test_a_failed_worker_unit_warns():
+    head = with_unit(node(51), unit_probe(FASTWAN, "active"))
+    worker = with_unit(node(5), unit_probe(REWRITE, "failed", "failed"))
+    assert "worker rewrite LLM (#1566) **failed**" in hb.units_line(head, worker, NOW)
+    [alert] = hb.unit_alerts(head, worker, NOW)
+    assert alert.startswith("**Unit down:** worker rewrite LLM (#1566) is failed")
+    assert "raw prompt" in alert
+    body = hb.render(NOW, head, worker, 0.43, {}, "x", {"issue": 1}, None)
+    assert "- ⚠ **Unit down:** worker rewrite LLM (#1566) is failed" in body
+
+
+def test_an_inactive_or_missing_unit_warns():
+    head = with_unit(node(51), unit_probe(FASTWAN, "inactive", "dead"))
+    worker = with_unit(
+        node(5), unit_probe(REWRITE, "inactive", "dead", LoadState="not-found")
+    )
+    line = hb.units_line(head, worker, NOW)
+    assert "head FastWan (#1559) **inactive**" in line
+    assert "worker rewrite LLM (#1566) **not installed**" in line
+    alerts = hb.unit_alerts(head, worker, NOW)
+    assert len(alerts) == 2
+    assert "no clip can be made" in alerts[0]
+
+
+def test_ssh_failure_reads_unknown_and_does_not_warn():
+    """An unreachable worker: its unit is unknown. The node line already says
+    UNREACHABLE; a second warning would say nothing new, and a guess is wrong."""
+    head = with_unit(node(51), unit_probe(FASTWAN, "active"))
+    worker = hb.Node(reachable=False)
+    assert "worker rewrite LLM (#1566) unknown" in hb.units_line(head, worker, NOW)
+    assert hb.unit_alerts(head, worker, NOW) == []
+    # A reachable node whose systemctl --user gave nothing is unknown too.
+    assert "unknown" in hb.units_line(head, node(5), NOW)
+    assert hb.unit_alerts(head, node(5), NOW) == []
+    body = hb.render(NOW, head, worker, None, {}, "x", {"issue": 1}, None)
+    assert "worker rewrite LLM (#1566) unknown" in body
+
+
+def test_read_node_marks_an_ssh_failure_unreachable(monkeypatch):
+    """The ssh boundary: no answer gives an unreachable node, never a crash."""
+    monkeypatch.setattr(hb, "_run", lambda cmd, timeout=60: "")
+    worker = hb.read_node("peer", hb.units_on("worker"))
+    assert worker.reachable is False and worker.units == {}
+
+
+def test_activating_warns_only_past_the_start_timeout():
+    """TimeoutStartSec=900: a healthy start leaves `activating` in seconds."""
+    head = with_unit(node(51), unit_probe(FASTWAN, "active"))
+
+    def worker_activating(minutes: float, restarts: int = 0) -> hb.Node:
+        since = f"@{NOW_S - int(minutes * 60)}"
+        probe = unit_probe(
+            REWRITE,
+            "activating",
+            "start-pre",
+            InactiveExitTimestamp=since,
+            NRestarts=str(restarts),
+        )
+        return with_unit(node(5), probe)
+
+    short = worker_activating(3)
+    assert "worker rewrite LLM (#1566) activating 3 min" in hb.units_line(
+        head, short, NOW
+    )
+    assert hb.unit_alerts(head, short, NOW) == []
+    assert hb.unit_alerts(head, worker_activating(15), NOW) == []
+    [alert] = hb.unit_alerts(head, worker_activating(16), NOW)
+    assert "activating 16 min" in alert
+    # An automatic restart means the server crashed or a start step failed.
+    looping = worker_activating(1, restarts=2)
+    assert "activating 1 min, 2 restarts" in hb.units_line(head, looping, NOW)
+    assert len(hb.unit_alerts(head, looping, NOW)) == 1
+
+
+# The rewrite failure share. Row shape read from clips.jsonl, 2026-11-29: `time`
+# is ISO 8601 with a -0500 offset; rows from before #1566 have no
+# `rewrite_outcome` key.
+
+
+def clip_row(minutes_ago: float, outcome: str | None, reason: str | None = None):
+    t = NOW - dt.timedelta(minutes=minutes_ago)
+    row: dict[str, object] = {"time": t.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    if outcome != "MISSING":
+        row["rewrite_outcome"] = outcome
+        row["rewrite_reason"] = reason
+    return row
+
+
+def write_clips(tmp_path, rows) -> pathlib.Path:
+    import json
+
+    p = tmp_path / "clips.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return p
+
+
+DOWN = "server_down: <urlopen error [Errno 111] Connection refused>"
+
+
+def test_rewrite_share_counts_only_attempted_rewrites(tmp_path):
+    rows = [
+        clip_row(10, "ok"),
+        clip_row(20, "failed", DOWN),
+        clip_row(30, "off", "--no-rewrite"),
+        clip_row(40, None),  # stopped before the rewrite step
+        clip_row(50, "MISSING"),  # a row from before #1566
+        clip_row(60 * 25, "failed", DOWN),  # outside the 24 h window
+    ]
+    share = hb.read_rewrite_share(write_clips(tmp_path, rows), NOW)
+    assert share is not None
+    assert (share.ok, share.failed) == (1, 1)
+    assert share.reasons == {"server_down": 1}
+
+
+def test_a_high_failure_share_warns(tmp_path):
+    rows = [clip_row(i, "failed", DOWN) for i in range(3)] + [clip_row(5, "ok")]
+    share = hb.read_rewrite_share(write_clips(tmp_path, rows), NOW)
+    alert = hb.rewrite_alert(share)
+    assert alert is not None
+    assert alert.startswith(
+        "**Rewrites failing:** 3 of 4 make_clip rewrites in 24 h failed (server_down 3)"
+    )
+    assert "10.0." not in alert  # the reason's detail can carry the address
+
+
+def test_a_share_at_or_below_the_threshold_does_not_warn(tmp_path):
+    # 1 of 4 is 25 %: one over-cap rewrite is not an outage.
+    rows = [clip_row(1, "failed", "over the token cap")] + [
+        clip_row(i, "ok") for i in range(2, 5)
+    ]
+    assert (
+        hb.rewrite_alert(hb.read_rewrite_share(write_clips(tmp_path, rows), NOW))
+        is None
+    )
+
+
+def test_too_few_rows_do_not_warn(tmp_path):
+    rows = [clip_row(i, "failed", DOWN) for i in range(3)]
+    share = hb.read_rewrite_share(write_clips(tmp_path, rows), NOW)
+    assert share is not None and share.failed == 3
+    assert hb.rewrite_alert(share) is None
+
+
+def test_a_missing_or_bad_clips_log_is_no_warning(tmp_path):
+    assert hb.read_rewrite_share(tmp_path / "absent.jsonl", NOW) is None
+    assert hb.rewrite_alert(None) is None
+    bad = tmp_path / "clips.jsonl"
+    bad.write_text('not json\n{"time": "garbage", "rewrite_outcome": "failed"}\n[]\n')
+    share = hb.read_rewrite_share(bad, NOW)
+    assert share is not None and share.ok == share.failed == 0
+    assert hb.rewrite_alert(share) is None
+
+
+def test_render_shows_the_rewrite_count_and_the_warning(tmp_path):
+    rows = [clip_row(i, "failed", DOWN) for i in range(4)]
+    share = hb.read_rewrite_share(write_clips(tmp_path, rows), NOW)
+    head = with_unit(node(51), unit_probe(FASTWAN, "active"))
+    worker = with_unit(node(5), unit_probe(REWRITE, "active"))
+    body = hb.render(
+        NOW, head, worker, 0.43, {}, "x", {"issue": 1}, None, rewrites=share
+    )
+    assert (
+        "- **Units:** head FastWan (#1559) active · worker rewrite LLM (#1566)"
+        " active; rewrites in 24 h: 0 ok, 4 failed." in body
+    )
+    assert "- ⚠ **Rewrites failing:** 4 of 4" in body
+    assert "10.0." not in body
+
+
+# The power reason names what the other node serves (#1569, item 3).
+
+
+def test_single_node_reason_names_what_the_other_node_serves():
+    worker = with_unit(node(5), unit_probe(REWRITE, "active"))
+    head = with_unit(node(59), unit_probe(FASTWAN, "active"))
+    got = hb.power_reason(head, worker, "FastWan pid 1", "head")
+    assert got == (
+        "Single-Spark task on the head: the worker serves the rewrite LLM (#1566)"
+        " and is idle between requests."
+    )
+
+
+def test_single_node_reason_keeps_idle_by_design_for_a_truly_idle_node():
+    for worker in (
+        node(5),  # no unit read
+        with_unit(node(5), unit_probe(REWRITE, "failed", "failed")),
+    ):
+        got = hb.power_reason(node(59), worker, "llama-server pid 1", "head")
+        assert got == "Single-Spark task on the head: the worker is idle by design."
+
+
+def test_an_idle_pair_names_the_resident_rewrite_llm():
+    worker = with_unit(node(5), unit_probe(REWRITE, "active"))
+    got = hb.power_reason(node(4), worker, "idle")
+    assert got == (
+        "Both GPUs read the idle floor; the worker serves the rewrite LLM (#1566)"
+        " and is idle between requests."
+    )

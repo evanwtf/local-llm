@@ -537,6 +537,8 @@ The heartbeat flags, and what each tick does about them:
 | **Stale state** | `task` was not updated for 45 minutes | update it with what is true now |
 | **Idle, no reason** | nothing runs, nothing is asked, and `task` gives no reason | launch the next item, ask a question, or write the reason |
 | **Loop expiring** | the loop job is six days old | arm a new `/loop`, then delete the old job |
+| **Unit down** (the DGX cluster) | an always-loaded unit (`cluster_heartbeat.ALWAYS_LOADED`: FastWan on the head, the rewrite LLM on the worker) is not `active`, is `activating` for over 15 minutes, or restarted itself | read its journal; tell the operator; start it only on the operator's word (`scripts/videogen/README.md`). A unit stopped for a two-node run warns until it starts again |
+| **Rewrites failing** (the DGX cluster) | over 25% of at least 4 make_clip rewrites in the last 24 h failed (`clips.jsonl`), so those clips used the raw prompt | check the rewrite unit, the fabric link, and `rewrite_reason` |
 
 "Idle power" does not use GPU utilization. Utilization reads 96% while a model
 loads and 0% mid-trial; power and temperature tell you whether work is
