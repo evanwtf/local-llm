@@ -1347,3 +1347,80 @@ The first blind directories kept the key inside the tree, as `key.json`,
 with no root and no clip paths. `ingest` still reads that format: pass
 `--key "$BLIND/key.json"`. It then takes the root from `--root` (default
 `$VG`) and finds each clip at `out/<arm>/<clip>-s<seed>/clip.mp4`.
+
+## Clip judge: the best of 3 seeds (#1578)
+
+`clip_judge.py` scores one clip's checklist with a local vision LLM. The
+LLM is the rewrite LLM on the worker node (`http://10.0.0.2:8030`,
+`qwen3.6-35b-a3b-nvfp4`, #1566). It reads the same images as the blind
+judges: the stills `s*.jpg` and `strip.jpg`, checked against `meta.json`.
+It gives one boolean per checklist item, as strict JSON.
+
+- The judge prompt is `benchmarks/videogen/clip-judge-prompt-v1.json`. Its
+  sha256 covers the text and the request settings: temperature 0, seed
+  1578, thinking off, a JSON schema reply. `FROZEN_SHA256` in
+  `clip_judge.py` pins it.
+- A reply that does not parse is `unknown`, with a reason. No connection is
+  `error`. The script does not raise for a bad reply.
+
+`clip_judge_eval.py` runs the judge over a stored set and writes
+`eval.jsonl` (one row per clip) and `eval.md` (the metrics). `--reuse`
+rebuilds `eval.md` from `eval.jsonl` and sends no request. The test set
+runs only with the frozen prompt, and only to its default directory.
+
+```sh
+export VG=~/bench-logs/videogen
+uv run python scripts/videogen/clip_judge.py \
+    --frames $VG/1567/frames-out/rewrite-v1/bear-wheelbarrow-s1 \
+    --prompts benchmarks/videogen/prompts/meme-v2.json --clip bear-wheelbarrow
+uv run python scripts/videogen/clip_judge_eval.py --set test \
+    --reuse $VG/1578/test/eval.jsonl
+```
+
+**The pre-registration** is `benchmarks/videogen/clip-judge-prereg-v1.json`,
+committed before the prompt work started.
+
+- For each prompt-arm, the judge picks the seed with the highest action
+  share. A tie goes to the higher all-items share, then to the lowest seed.
+- G is the gain of the pick over the seed mean, in blind action share,
+  averaged over the 20 prompt-arms and then over the two blind passes.
+- The bar is G >= +0.040. In each pass, the pick must also beat the seed
+  mean in more prompt-arms than it loses.
+
+**How the prompt was made.** Three drafts on the #1562 dev set (36 clips),
+109 requests in total:
+
+| draft | change | dev G | action-item kappa (pass 1 / 2) |
+|---|---|---|---|
+| 1 | checklist and strict JSON only | +0.009 | 0.430 / 0.440 |
+| 2 | a `notes` field first; rules for hidden parts and real actions | +0.009 | 0.511 / 0.530 |
+| 3 | rules for who does the action and for its start and result | +0.131 | 0.688 / 0.707 |
+
+Draft 3 became v1. The dev numbers are in-sample.
+
+**Result on the #1567 test set (60 clips, one run, 2026-11-29): PASS.**
+
+| pass | seed mean | judge pick | G | pick above / below / equal |
+|---|---|---|---|---|
+| 1 | 0.628 | 0.713 | +0.085 | 11 / 3 / 6 |
+| 2 | 0.635 | 0.671 | +0.036 | 9 / 5 / 6 |
+
+- G = +0.060. A bootstrap 95% interval over the prompt-arms is +0.004 to
+  +0.114. This interval is not part of the bar.
+- The oracle ceilings are +0.078 and +0.131: the blind judge picks on one
+  pass, and the pick is scored on the other. The eval recomputed both from
+  the stored scores, and they match #1578. The judge gets +0.060 of their
+  mean, +0.104.
+- Agreement with the blind items: 0.861 and 0.857 (kappa 0.521 and 0.495).
+  On the action items: 0.806 and 0.767 (kappa 0.563 and 0.479). The test
+  kappa is lower than the dev kappa.
+- Unknown: 0 of 60. Seconds per judgment: median 6.5, max 8.1, total 403.
+- Pass 2 alone is +0.036, below the bar. The bar applies to the mean.
+- Best of N cannot fix a failure that every seed shares. In retriever-cape,
+  both arms score 0.000/0.000/0.333 in both passes, and the judge picks a
+  0.000 seed.
+
+The test run used commit 4247cf1e. The report is
+`~/bench-logs/videogen/1578/test/eval.md` (sha256 `f1b1c9f1…`), and the
+rows are in `eval.jsonl` (sha256 `910d12ed…`). The next step in #1578 is
+`make_clip --candidates N` and a blind A/B on a fresh prompt set.
