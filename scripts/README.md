@@ -40,6 +40,7 @@ Each script explains itself in full at the top of its own file -- what it comput
 | `cluster_id.py` | any | Derive the dual-Spark cluster's machine identity, and refuse to guess it. |
 | `coherence_check.py` | mac | Greedy coherence check before trusting any new GGUF (#25, #48). |
 | `cohort_split.py` | any | Split one backend's rows at a moment in time and compare the halves. |
+| `compare_gym_ours.py` | any | Run our harness and NeMo Gym head to head, then summarize both arms (#1599). |
 | `daemons_idle.py` | mac | Wait until macOS's background daemons are idle before a timed run. #499, #214 |
 | `decode_ab.py` | mac | Paired decode-rate A/B for two GGUFs of the same model (#48). #235 stage 4. |
 | `decode_ab_engine.py` | mac | Paired decode-rate A/B for two ENGINE BUILDS of the same GGUF. #118 |

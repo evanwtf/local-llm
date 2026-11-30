@@ -1,0 +1,707 @@
+"""Run our harness and NeMo Gym head to head, then summarize both arms (#1599).
+
+#1599 compares two harnesses on the same model, engine, tasks and client host:
+ours (`benchmarks/agent/run.py`, driven by `scripts/client_container.py`) and
+NeMo Gym's `opencode_agent` on the task folders `scripts/export_gym_tasks.py`
+writes. The two arms report time and tokens each in its own way, so the
+summary takes both from the engine's own log (`llama_log_requests.py`), over
+each trial's window.
+
+`run` drives one trial at a time, both arms, for `--rounds` rounds. Each round
+shuffles the tasks with a recorded seed, and the arm that goes first alternates
+from task to task (and flips each round), so neither arm always runs first.
+Before each trial it waits until the server's slots are idle, so no request
+from the previous trial still runs. Each trial appends one JSONL row. A restart
+reads the rows and skips every trial already recorded.
+
+    uv run python scripts/compare_gym_ours.py run --out $OUT --trials $RUN/trials.jsonl \\
+        --artifacts $RUN --ours-repo $H/git/local-llm --ours-home $H \\
+        --facts $H/facts.json --gym-dir ~/gym-pilot/Gym --seed 1599
+    uv run python scripts/compare_gym_ours.py summarize --trials $RUN/trials.jsonl \\
+        --llama-log $LOG --start-epoch <epoch>
+
+`summarize` scores a Gym row 0 when it timed out, by any of three signs:
+response status `incomplete`, an invocation `error_type` of `timeout`, or agent
+time that reached the agent timeout. run.py already fails a trial that timed
+out (`results.verdict`), and Gym verifies after a timeout and can score it 1
+(`gym-overrides.yaml`). Gym's raw reward is reported beside the scored one.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import logging
+import os
+import pathlib
+import random
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+import urllib.request
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
+
+import llama_log_requests as llr
+
+import logs
+
+logger = logging.getLogger(__name__)
+
+ARMS = ("ours", "gym")
+BACKEND = "qwen38fnq3nothinkdgx"
+MODEL = "qwen3.8-flash-next-q3-nothink"
+OVERRIDES_FILE = "gym-overrides.yaml"
+#: How long to wait for the server's slots to go idle before a trial.
+IDLE_DEADLINE_S = 300.0
+IDLE_POLL_S = 2.0
+
+Row = dict[str, Any]
+Runner = Callable[[list[str], pathlib.Path, dict[str, str], pathlib.Path], int]
+
+
+# --- the plan -----------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class Trial:
+    round: int
+    order: int
+    task: str
+    arm: str
+    first: bool
+
+    @property
+    def key(self) -> tuple[int, str, str]:
+        return (self.round, self.task, self.arm)
+
+
+def plan(tasks: Sequence[str], rounds: int, seed: int) -> list[Trial]:
+    """Every trial in run order: tasks shuffled per round, arms alternated."""
+    out: list[Trial] = []
+    for r in range(1, rounds + 1):
+        order = sorted(tasks)
+        random.Random(f"{seed}-{r}").shuffle(order)
+        for i, task in enumerate(order):
+            first = ARMS[(i + r) % 2]
+            second = ARMS[(i + r + 1) % 2]
+            out.append(Trial(r, i, task, first, True))
+            out.append(Trial(r, i, task, second, False))
+    return out
+
+
+def exported_tasks(out: pathlib.Path) -> list[str]:
+    """The task folders of a Gym export: every child that holds task.toml."""
+    return sorted(p.name for p in out.iterdir() if (p / "task.toml").is_file())
+
+
+def read_rows(path: pathlib.Path) -> list[Row]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def done_keys(rows: Iterable[Row]) -> set[tuple[int, str, str]]:
+    """Trials already recorded; a restart skips them."""
+    return {(int(r["round"]), str(r["task"]), str(r["arm"])) for r in rows}
+
+
+def append_row(path: pathlib.Path, row: Row) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as fh:
+        fh.write(json.dumps(row) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+# --- the server ---------------------------------------------------------------
+
+
+def slots_idle(base: str) -> bool:
+    """True when no llama-server slot is processing a request."""
+    with urllib.request.urlopen(f"{base}/slots", timeout=10) as r:
+        slots = json.load(r)
+    return not any(s.get("is_processing") for s in slots)
+
+
+def wait_idle(
+    base: str,
+    probe: Callable[[str], bool] = slots_idle,
+    deadline_s: float = IDLE_DEADLINE_S,
+    poll_s: float = IDLE_POLL_S,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
+    waited = 0.0
+    while True:
+        if probe(base):
+            return True
+        if waited >= deadline_s:
+            return False
+        sleep(poll_s)
+        waited += poll_s
+
+
+# --- the two arms -------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class Setup:
+    out: pathlib.Path
+    artifacts: pathlib.Path
+    ours_repo: pathlib.Path
+    ours_home: pathlib.Path
+    facts: pathlib.Path
+    server: str
+    gym_dir: pathlib.Path
+    model_url: str
+
+
+def ours_argv(s: Setup, t: Trial) -> list[str]:
+    return [
+        "uv",
+        "run",
+        "python",
+        "scripts/client_container.py",
+        "--home",
+        str(s.ours_home),
+        "--server",
+        s.server,
+        "--facts",
+        str(s.facts),
+        "--name",
+        f"cmp1599-r{t.round}-{t.task}",
+        "--",
+        "--backend",
+        BACKEND,
+        "--client",
+        "opencode",
+        "--trials",
+        "1",
+        "--targets",
+        "sandbox",
+        "--task",
+        t.task,
+    ]
+
+
+def gym_argv(s: Setup, t: Trial, capture: pathlib.Path) -> list[str]:
+    """`gym eval run` as the overrides file's header gives it, plus capture."""
+    return [
+        str(s.gym_dir / ".venv" / "bin" / "gym"),
+        "eval",
+        "run",
+        str(s.out),
+        "--only-tasks",
+        t.task,
+        "--agent",
+        "opencode_agent",
+        "--sandbox",
+        "docker",
+        "--config",
+        str(s.out / OVERRIDES_FILE),
+        "--model-type",
+        "openai_model",
+        "--model",
+        MODEL,
+        "--model-url",
+        s.model_url,
+        "--model-api-key",
+        "dummy_key",
+        "--concurrency",
+        "1",
+        "++observability_enabled=true",
+        f"++model_call_capture_dir={capture}",
+    ]
+
+
+def ours_results(s: Setup) -> pathlib.Path:
+    """The ledger run.py appends to: hardware/<facts directory>/results.jsonl."""
+    directory = str(json.loads(s.facts.read_text())["directory"])
+    return s.ours_repo / "hardware" / directory / "results.jsonl"
+
+
+def new_result_line(ledger: pathlib.Path, before: int, task: str) -> int | None:
+    """The 1-based line of the first row for `task` written after `before` lines."""
+    if not ledger.exists():
+        return None
+    for n, line in enumerate(ledger.read_text().splitlines(), 1):
+        if n <= before or not line.strip():
+            continue
+        row = json.loads(line)
+        if row.get("task") == task and row.get("backend") == BACKEND:
+            return n
+    return None
+
+
+def line_count(path: pathlib.Path) -> int:
+    return len(path.read_text().splitlines()) if path.exists() else 0
+
+
+def run_process(
+    argv: list[str], cwd: pathlib.Path, env: dict[str, str], log: pathlib.Path
+) -> int:
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a") as fh:
+        return subprocess.run(
+            argv,
+            cwd=cwd,
+            env=env,
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        ).returncode
+
+
+def run_trial(s: Setup, t: Trial, seed: int, runner: Runner = run_process) -> Row:
+    """One trial; returns its row (written by the caller)."""
+    tag = f"r{t.round}-{t.order:02d}-{t.task}-{t.arm}"
+    here = s.artifacts / tag
+    here.mkdir(parents=True, exist_ok=True)
+    log = here / "driver.log"
+    env = dict(os.environ)
+    result: Row | None = None
+    if t.arm == "ours":
+        env.update(
+            HOME=str(s.ours_home),
+            GH_CONFIG_DIR=str(pathlib.Path.home() / ".config" / "gh"),
+        )
+        ledger = ours_results(s)
+        before = line_count(ledger)
+        start = time.time()
+        status = runner(ours_argv(s, t), s.ours_repo, env, log)
+        end = time.time()
+        line = new_result_line(ledger, before, t.task)
+        if line is not None:
+            result = {"path": str(ledger), "line": line}
+    else:
+        capture = here / "capture"
+        capture.mkdir(exist_ok=True)
+        start = time.time()
+        status = runner(gym_argv(s, t, capture), s.gym_dir, env, log)
+        end = time.time()
+        produced = s.gym_dir / "results" / "harbor" / s.out.name
+        if produced.is_dir():
+            dest = here / "gym-results"
+            shutil.move(str(produced), dest)
+            rollouts = dest / "rollouts.jsonl"
+            if rollouts.is_file() and rollouts.read_text().strip():
+                result = {"path": str(rollouts), "line": 1, "capture": str(capture)}
+    return {
+        "arm": t.arm,
+        "task": t.task,
+        "round": t.round,
+        "order": t.order,
+        "arm_first": t.first,
+        "seed": seed,
+        "start": start,
+        "end": end,
+        "exit": status,
+        "result": result,
+        "log": str(log),
+    }
+
+
+def run(
+    args: argparse.Namespace,
+    runner: Runner = run_process,
+    probe: Callable[[str], bool] = slots_idle,
+) -> int:
+    s = Setup(
+        out=args.out.resolve(),
+        artifacts=args.artifacts.resolve(),
+        ours_repo=args.ours_repo.resolve(),
+        ours_home=args.ours_home.resolve(),
+        facts=args.facts.resolve(),
+        server=args.server,
+        gym_dir=args.gym_dir.resolve(),
+        model_url=args.model_url,
+    )
+    tasks = args.task or exported_tasks(s.out)
+    if not tasks:
+        logger.error("no task folders in %s", s.out)
+        return 1
+    done = done_keys(read_rows(args.trials))
+    todo = [t for t in plan(tasks, args.rounds, args.seed) if t.key not in done]
+    logger.info(
+        "%d task(s), %d round(s): %d trial(s) left, %d recorded",
+        len(tasks),
+        args.rounds,
+        len(todo),
+        len(done),
+    )
+    base = args.model_url.removesuffix("/v1")
+    for t in todo:
+        if not wait_idle(base, probe=probe, deadline_s=args.idle_deadline):
+            logger.error(
+                "the server's slots stayed busy for %.0f s; stopping before %s",
+                args.idle_deadline,
+                t,
+            )
+            return 1
+        logger.info("trial: round %d #%d %s %s", t.round, t.order, t.task, t.arm)
+        row = run_trial(s, t, args.seed, runner)
+        append_row(args.trials, row)
+        logger.info(
+            "  exit %s in %.1f s; result %s",
+            row["exit"],
+            row["end"] - row["start"],
+            row["result"] or "MISSING",
+        )
+    return 0
+
+
+# --- scoring ------------------------------------------------------------------
+
+
+def load_result(ref: Row | None) -> Row | None:
+    """The harness's own row a trial row points at, or None."""
+    if not ref:
+        return None
+    path = pathlib.Path(ref["path"])
+    if not path.is_file():
+        return None
+    lines = path.read_text().splitlines()
+    n = int(ref.get("line", 1))
+    if n < 1 or n > len(lines):
+        return None
+    row = json.loads(lines[n - 1])
+    return row if isinstance(row, dict) else None
+
+
+def gym_timed_out(row: Row) -> list[str]:
+    """Which of the three timeout signs a Gym rollout row shows."""
+    why: list[str] = []
+    response = row.get("response") or {}
+    if response.get("status") == "incomplete":
+        why.append("status incomplete")
+    invocations = (row.get("ng_trajectory") or {}).get("invocations") or []
+    records = (row.get("ng_agent_observations") or {}).get("records") or []
+    if any((x or {}).get("error_type") == "timeout" for x in [*invocations, *records]):
+        why.append("error_type timeout")
+    # Gym at 5398501 leaves an invocation's duration_ms empty on completed and
+    # timed-out runs alike (pilot, 2026-11-30), so this sign fires only when Gym
+    # records the time. _ng_elapsed_s is no substitute: it adds sandbox setup
+    # and verification, and would fail a run that finished inside its budget.
+    limit = (response.get("metadata") or {}).get("agent_timeout_sec")
+    durations = [
+        x.get("duration_ms")
+        for x in invocations
+        if isinstance(x, dict) and x.get("duration_ms") is not None
+    ]
+    if (
+        limit is not None
+        and durations
+        and max(float(str(d)) for d in durations) / 1000 >= float(str(limit))
+    ):
+        why.append("agent time reached the timeout")
+    return why
+
+
+def score(arm: str, row: Row | None) -> Row:
+    """passed (None when unscorable), raw reward, hidden counts, and why."""
+    if row is None:
+        return {
+            "passed": None,
+            "raw": None,
+            "hidden": None,
+            "note": "result row missing",
+        }
+    if arm == "ours":
+        hidden = (row.get("hidden") or {}).get("counts")
+        share = None
+        if isinstance(hidden, dict):
+            share = (int(hidden.get("passed", 0)), sum(int(v) for v in hidden.values()))
+        return {
+            "passed": bool(row.get("passed")),
+            "raw": row.get("passed"),
+            "hidden": share,
+            "note": None,
+        }
+    raw = row.get("reward")
+    rewards = row.get("verifier_rewards") or {}
+    share = None
+    if "hidden_total" in rewards and rewards.get("hidden_total"):
+        share = (int(rewards.get("hidden_passed", 0)), int(rewards["hidden_total"]))
+    if (row.get("response") or {}).get("status") is None:
+        return {
+            "passed": None,
+            "raw": raw,
+            "hidden": share,
+            "note": "Gym row has no response status",
+        }
+    why = gym_timed_out(row)
+    passed = raw is not None and float(str(raw)) >= 1.0 and not why
+    return {
+        "passed": passed,
+        "raw": raw,
+        "hidden": share,
+        "note": "; ".join(why) or None,
+    }
+
+
+# --- the summary --------------------------------------------------------------
+
+
+def join(
+    rows: Sequence[Row], requests: Sequence[llr.Request], slack: float
+) -> list[Row]:
+    """Each trial row with its engine totals and its harness's score."""
+    out = []
+    for r in rows:
+        window = llr.Window(
+            float(r["start"]), float(r["end"]), f"{r['arm']} {r['task']} r{r['round']}"
+        )
+        engine = llr.summarize(requests, window, slack)
+        model_s = (float(engine["prompt_eval_ms"]) + float(engine["decode_ms"])) / 1000  # type: ignore[arg-type]
+        wall = float(r["end"]) - float(r["start"])
+        if engine["requests"] == 0:
+            logger.warning("%s: no engine request in the window", window.label)
+        out.append(
+            {
+                **r,
+                "wall_s": wall,
+                "model_s": model_s,
+                "overhead_s": wall - model_s,
+                "engine": engine,
+                "score": score(str(r["arm"]), load_result(r.get("result"))),
+            }
+        )
+    return out
+
+
+def _median(xs: Sequence[float]) -> float | None:
+    return statistics.median(xs) if xs else None
+
+
+def _s(x: float | None) -> str:
+    return "-" if x is None else f"{x:.1f}"
+
+
+def cell(trials: Sequence[Row]) -> Row:
+    scored = [t for t in trials if t["score"]["passed"] is not None]
+    hid = [t["score"]["hidden"] for t in trials if t["score"]["hidden"]]
+    walls = [t["wall_s"] for t in trials]
+    return {
+        "trials": len(trials),
+        "scored": len(scored),
+        "passes": sum(1 for t in scored if t["score"]["passed"]),
+        "raw_passes": sum(
+            1 for t in trials if t["score"]["raw"] and float(t["score"]["raw"]) >= 1.0
+        ),
+        "hidden": (sum(h[0] for h in hid), sum(h[1] for h in hid)) if hid else None,
+        "wall_median": _median(walls),
+        "wall_min": min(walls) if walls else None,
+        "wall_max": max(walls) if walls else None,
+        "model_median": _median([t["model_s"] for t in trials]),
+        "overhead_median": _median([t["overhead_s"] for t in trials]),
+        "requests_median": _median([t["engine"]["requests"] for t in trials]),
+        "prompt_tokens_median": _median(
+            [t["engine"]["prompt_tokens_incl_cache"] for t in trials]
+        ),
+        "generated_median": _median([t["engine"]["generated_tokens"] for t in trials]),
+        "wall_total": sum(walls),
+        "model_total": sum(t["model_s"] for t in trials),
+    }
+
+
+def pct(a: float, b: float) -> str:
+    """`a` as a share of `b`, with both absolutes, never the share alone."""
+    if b == 0:
+        return f"{a:.1f} s against {b:.1f} s"
+    return f"{100 * a / b:.0f}% of the time: {a:.1f} s against {b:.1f} s"
+
+
+def report(joined: Sequence[Row]) -> Row:
+    """Log the tables; return the cells for tests and for a JSON copy."""
+    by: dict[tuple[str, str], list[Row]] = {}
+    for t in joined:
+        by.setdefault((str(t["task"]), str(t["arm"])), []).append(t)
+    tasks = sorted({k[0] for k in by})
+    cells = {
+        f"{task}|{arm}": cell(by[(task, arm)])
+        for task in tasks
+        for arm in ARMS
+        if (task, arm) in by
+    }
+    logger.info(
+        "%-36s %-4s %7s %7s %9s %17s %8s %9s %6s %10s %8s",
+        "task", "arm", "pass", "gymraw", "hidden", "wall med [range]", "model", "overhead", "reqs", "prompt tok", "gen tok",
+    )  # fmt: skip
+    for task in tasks:
+        for arm in ARMS:
+            c = cells.get(f"{task}|{arm}")
+            if c is None:
+                continue
+            hidden = f"{c['hidden'][0]}/{c['hidden'][1]}" if c["hidden"] else "-"
+            raw = f"{c['raw_passes']}/{c['trials']}" if arm == "gym" else "-"
+            logger.info(
+                "%-36s %-4s %7s %7s %9s %17s %8s %9s %6s %10s %8s",
+                task, arm, f"{c['passes']}/{c['scored']}", raw, hidden,
+                f"{_s(c['wall_median'])} [{_s(c['wall_min'])}-{_s(c['wall_max'])}]",
+                _s(c["model_median"]), _s(c["overhead_median"]), _s(c["requests_median"]),
+                _s(c["prompt_tokens_median"]), _s(c["generated_median"]),
+            )  # fmt: skip
+    totals: Row = {}
+    for arm in ARMS:
+        arm_trials = [t for t in joined if t["arm"] == arm]
+        if not arm_trials:
+            continue
+        c = cell(arm_trials)
+        totals[arm] = c
+        logger.info(
+            "TOTAL %s: %d/%d pass (%d unscored), wall %.1f s, model %.1f s, overhead %.1f s",
+            arm, c["passes"], c["scored"], c["trials"] - c["scored"], c["wall_total"], c["model_total"],
+            c["wall_total"] - c["model_total"],
+        )  # fmt: skip
+    paired = []
+    for task in tasks:
+        o, g = cells.get(f"{task}|ours"), cells.get(f"{task}|gym")
+        if (
+            not o
+            or not g
+            or o["trials"] != g["trials"]
+            or o["wall_median"] is None
+            or g["wall_median"] is None
+        ):
+            continue
+        paired.append(
+            (task, g["wall_median"], o["wall_median"], g["passes"] - o["passes"])
+        )
+        logger.info(
+            "PAIRED %s: Gym median wall took %s (ours); passes Gym %d, ours %d",
+            task, pct(g["wall_median"], o["wall_median"]), g["passes"], o["passes"],
+        )  # fmt: skip
+    if paired:
+        gsum, osum = sum(p[1] for p in paired), sum(p[2] for p in paired)
+        logger.info(
+            "PAIRED over %d task(s): Gym's summed median wall took %s (ours); pass difference Gym - ours = %+d",
+            len(paired), pct(gsum, osum), sum(p[3] for p in paired),
+        )  # fmt: skip
+    return {"cells": cells, "totals": totals, "paired": paired}
+
+
+def summarize(args: argparse.Namespace) -> int:
+    rows = read_rows(args.trials)
+    if not rows:
+        logger.error("no trial rows in %s", args.trials)
+        return 1
+    t0 = (
+        args.start_epoch
+        if args.start_epoch is not None
+        else llr.process_start_epoch(args.start_pid)
+    )
+    with args.llama_log.open(errors="replace") as fh:
+        requests = llr.parse(fh, t0)
+    joined = join(rows, requests, args.slack)
+    for j in joined:
+        logger.info(
+            "ROW %s",
+            json.dumps(
+                {
+                    k: j[k]
+                    for k in (
+                        "arm",
+                        "task",
+                        "round",
+                        "order",
+                        "arm_first",
+                        "exit",
+                        "wall_s",
+                        "model_s",
+                        "overhead_s",
+                        "engine",
+                        "score",
+                    )
+                }
+            ),
+        )
+    out = report(joined)
+    if args.json is not None:
+        args.json.write_text(
+            json.dumps({"trials": joined, **out}, default=list, indent=1)
+        )
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="drive both arms, one trial at a time")
+    r.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the Gym export (task folders and gym-overrides.yaml)",
+    )
+    r.add_argument(
+        "--trials",
+        type=pathlib.Path,
+        required=True,
+        help="JSONL the trial rows append to",
+    )
+    r.add_argument(
+        "--artifacts",
+        type=pathlib.Path,
+        required=True,
+        help="per-trial logs, Gym results and captures",
+    )
+    r.add_argument(
+        "--ours-repo",
+        type=pathlib.Path,
+        required=True,
+        help="a clone of main: run.py refuses other commits",
+    )
+    r.add_argument(
+        "--ours-home",
+        type=pathlib.Path,
+        required=True,
+        help="the client home client_container.py mounts",
+    )
+    r.add_argument("--facts", type=pathlib.Path, required=True)
+    r.add_argument(
+        "--server", default="10.0.0.1", help="the host our arm's backend URL points at"
+    )
+    r.add_argument(
+        "--model-url",
+        default="http://10.0.0.1:8020/v1",
+        help="Gym's model URL, and the /slots probe",
+    )
+    r.add_argument("--gym-dir", type=pathlib.Path, required=True)
+    r.add_argument("--rounds", type=int, default=3)
+    r.add_argument("--seed", type=int, required=True)
+    r.add_argument(
+        "--task",
+        action="append",
+        default=[],
+        help="run only these tasks; default: every exported folder",
+    )
+    r.add_argument("--idle-deadline", type=float, default=IDLE_DEADLINE_S)
+    s = sub.add_parser(
+        "summarize", help="join trials with the engine log and the result rows"
+    )
+    s.add_argument("--trials", type=pathlib.Path, required=True)
+    s.add_argument("--llama-log", type=pathlib.Path, required=True)
+    start = s.add_mutually_exclusive_group(required=True)
+    start.add_argument("--start-epoch", type=float)
+    start.add_argument("--start-pid", type=int)
+    s.add_argument("--slack", type=float, default=llr.DEFAULT_SLACK_S)
+    s.add_argument(
+        "--json",
+        type=pathlib.Path,
+        default=None,
+        help="also write the joined trials and cells here",
+    )
+    args = p.parse_args(argv)
+    logs.configure(fmt=logs.PLAIN)
+    return run(args) if args.cmd == "run" else summarize(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

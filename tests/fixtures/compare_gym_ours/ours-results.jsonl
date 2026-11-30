@@ -1,0 +1,2 @@
+{"task": "mbox-strip-envelope", "backend": "qwen38fnq3nothinkdgx", "trial": 1, "passed": true, "timeout_reason": null, "wall_seconds": 42.9, "started": "2026-09-19T12:09:08-0400", "excluded": false}
+{"task": "replay-gmail-api-sources-hidden", "backend": "qwen3827bsglangdflash2nothink1021dgx", "trial": 3, "passed": true, "hidden_passed": false, "timeout_reason": null, "wall_seconds": 718.0, "started": "2026-10-24T09:40:49+0000", "excluded": false, "hidden": {"counts": {"passed": 7, "failed": 1, "skipped": 0, "errors": 0}}}
