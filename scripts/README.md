@@ -23,6 +23,7 @@ Each script explains itself in full at the top of its own file -- what it comput
 | `bonsai_quant_report.py` | any | Ternary-Bonsai on the 3080 Ti: is it the quantization, or the engine? #269 |
 | `build_client_image.py` | any | Build the pinned OpenCode client image and verify it from inside. #611 |
 | `calibrate_settle.py` | mac | What slope does an already-settled die actually show? #276 |
+| `check_gym_task_folders.py` | any | Prove exported Harbor task folders (#1599) build, fail at the start and pass with their solution. |
 | `check_metal_equivalence.py` | mac | Run ds4's Metal tensor-route equivalence test and cache the verdict (#149). |
 | `check_release_version.py` | any | Refuse a release whose tag disagrees with the declared version. |
 | `client_container.py` | any | Run the harness inside the pinned client image. #611 |
@@ -61,6 +62,7 @@ Each script explains itself in full at the top of its own file -- what it comput
 | `eval_trace.py` | mac | Read a `ds4-eval` trace: pass rate, and tokens spent reaching each answer. |
 | `evidence.py` | any | Re-run a finding's claims and say whether they still hold. #160 |
 | `exclude_rows.py` | any | Mark rows from an aborted or void run as excluded, so they cannot publish. |
+| `export_gym_tasks.py` | any | Export tasks.toml tasks as Harbor task folders, so NeMo Gym runs the same tasks (#1599). |
 | `fan_ab.py` | mac | Fans auto vs fans max, interleaved, on one build. #276 (parent #116) |
 | `fan_ab_collate.py` | mac | One tidy CSV for a fan A/B run: every datapoint, on every row. #276 |
 | `fan_ab_report.py` | mac | Read a `fan_ab.py` run: does forced cooling change anything? #276 (parent #116) |
