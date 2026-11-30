@@ -3443,6 +3443,8 @@ context_tokens = 131072
 topology = "remote"
 recipe_dir = "~/git/llama.cpp"
 recipe_pin = "d3f3811"
+# engine_runtime (#324): ~/git/llama.cpp/build/bin/llama-server is a CMake Release build of the d3f3811 checkout (build/CMakeCache.txt).
+engine_runtime = "source"
 recipe_pin_reason = "#1599 compares NeMo Gym with this harness on one llama.cpp server at d3f3811 (the #1089 pick and its pilot build), so the engine stays fixed across both arms. A newer build is a new series"
 
 [backend.qwen38fnq3nothinkkv8rcdgx]
