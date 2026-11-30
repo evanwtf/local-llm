@@ -93,21 +93,35 @@ def test_replay_instruction_is_run_py_prompt(cfg: dict[str, Any]) -> None:
     assert argv[-1] == got
 
 
-def test_argv_prompt_is_our_opencode_quoting() -> None:
+def test_argv_prompt_is_the_opencode_1_quoting() -> None:
     assert ex.argv_prompt('add a "?" button') == '"add a \\"?\\" button"'
     assert ex.argv_prompt("one-word") == "one-word"
 
 
-def test_opencode2_instruction_is_the_quoted_user_message(
+def test_opencode2_instruction_is_the_bare_prompt(
     cfg: dict[str, Any], pin: ex.OpenCodePin
 ) -> None:
-    """A real prompt with double quotes: the form req227 recorded (#1168)."""
+    """A real prompt with double quotes, sent bare: what OpenCode 2.4.3 sends
+    (the #1599 smoke's record proxy, 2026-11-30)."""
+    assert ex.OPENCODE2_QUOTES_ARGV is False
     t = task(cfg, "replay-search-operators")
     assert '"?"' in t["prompt"]
     got = ex.instruction_for(t, pin)
-    assert got.startswith('"Search covers only the full-text index')
+    assert got.startswith("Search covers only the full-text index")
+    assert 'Also add a "?" help button' in got
+    assert got.endswith("Do not modify any test.")
+    assert got == t["prompt"]
+    assert ex.instruction_form(pin) == "raw"
+
+
+def test_a_quoting_opencode2_gets_the_quoted_form(
+    cfg: dict[str, Any], pin: ex.OpenCodePin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The 2.2.x behavior (req227, #1168), kept for a pin that quotes again."""
+    monkeypatch.setattr(ex, "OPENCODE2_QUOTES_ARGV", True)
+    t = task(cfg, "replay-search-operators")
+    got = ex.instruction_for(t, pin)
     assert 'Also add a \\"?\\" help button' in got
-    assert got.endswith('Do not modify any test."')
     assert got == '"' + t["prompt"].replace('"', '\\"') + '"'
     assert ex.instruction_form(pin) == "quoted"
 
@@ -455,7 +469,7 @@ def test_overrides_quote_the_prompt_only_for_opencode_1(
     assert "argv_prompt_quoting" not in two
     text = ex.overrides_text("linux/arm64", pin)
     assert "argv_prompt_quoting is off" in text
-    assert "instruction.md holds the quoted prompt" in text
+    assert 'instruction.md is task["prompt"] as it is' in text
 
 
 def test_overrides_carry_the_command_line_and_the_timeout_rule(
@@ -554,13 +568,13 @@ def test_excised_file_equals_run_py_excision(
     repo = folder / "environment" / "repo"
     assert git(repo, "log", "--format=%s") == "benchmark: f removed"
     assert (folder / "solution" / "files" / "src" / "m.py").read_text() == MOD_C
-    # An OpenCode 2 pin: the file is the quoted user message.
-    assert (folder / "instruction.md").read_bytes() == b'"Implement f."'
+    # An OpenCode 2 pin: the file is the bare prompt, the message 2.4.3 sends.
+    assert (folder / "instruction.md").read_bytes() == b"Implement f."
     meta = json.loads((folder / "tests" / "meta.json").read_text())
     assert meta["base"] == git(repo, "rev-parse", "HEAD")
     assert meta["visible_argv"] == ["uv", "run", "pytest", "-q", "tests/test_m.py"]
     assert meta["allow_branch"] is False
-    assert meta["instruction_form"] == "quoted"
+    assert meta["instruction_form"] == "raw"
     assert (
         "#   uv run pytest -q tests/test_m.py\n"
         in (folder / "tests" / "test.sh").read_text()
@@ -571,7 +585,7 @@ def test_excised_file_equals_run_py_excision(
     assert toml["environment"]["memory_mb"] == 12288
     assert toml["metadata"]["build_platform"] == "linux/arm64"
     assert toml["metadata"]["opencode_version"] == FAKE_V2
-    assert toml["metadata"]["instruction_form"] == "quoted"
+    assert toml["metadata"]["instruction_form"] == "raw"
     dockerfile = (folder / "environment" / "Dockerfile").read_text()
     assert "FROM --platform=linux/arm64 ubuntu:" in dockerfile
     assert "RUN uv sync --frozen\n" in dockerfile
