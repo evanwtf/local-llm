@@ -3441,6 +3441,11 @@ aider_model = "openai/qwen3.8-flash-next-q3-nothink"
 opencode_model = "llamacpp/qwen3.8-flash-next-q3-nothink"
 context_tokens = 131072
 topology = "remote"
+recipe_dir = "~/git/llama.cpp"
+recipe_pin = "d3f3811"
+# engine_runtime (#324): ~/git/llama.cpp/build/bin/llama-server is a CMake Release build of the d3f3811 checkout (build/CMakeCache.txt).
+engine_runtime = "source"
+recipe_pin_reason = "#1599 compares NeMo Gym with this harness on one llama.cpp server at d3f3811 (the #1089 pick and its pilot build), so the engine stays fixed across both arms. A newer build is a new series"
 
 [backend.qwen38fnq3nothinkkv8rcdgx]
 description = "Qwen3.8-Flash-Next UD-Q3_K_XL, llama.cpp CUDA sm_121, thinking OFF, q8_0 KV cache; REMOTE CLIENT (#562): OpenCode and the harness run on another machine and reach this server over the LAN"
