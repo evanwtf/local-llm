@@ -12,7 +12,12 @@ shuffles the tasks with a recorded seed, and the arm that goes first alternates
 from task to task (and flips each round), so neither arm always runs first.
 Before each trial it waits until the server's slots are idle, so no request
 from the previous trial still runs. Each trial appends one JSONL row. A restart
-reads the rows and skips every trial already recorded.
+reads the rows and skips every trial already recorded. `--stop-at` (ISO 8601
+with an offset) starts no trial at or after that time: the trial in flight
+finishes, and the driver logs that it stopped on time. `--proxy-check DIR`
+refuses to start unless `ours-first-user.txt` and `gym-first-user.txt` in DIR,
+each arm's first user message to the model, are the same bytes apart from one
+trailing newline: a pin that changes the prompt on one side stops the run.
 
     uv run python scripts/compare_gym_ours.py run --out $OUT --trials $RUN/trials.jsonl \\
         --artifacts $RUN --ours-repo $H/git/local-llm --ours-home $H \\
@@ -31,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import datetime
 import json
 import logging
 import os
@@ -308,11 +314,75 @@ def run_trial(s: Setup, t: Trial, seed: int, runner: Runner = run_process) -> Ro
     }
 
 
+def stop_at(text: str) -> datetime.datetime:
+    """Parse `--stop-at`: ISO 8601 with an explicit offset, never a local time."""
+    try:
+        when = datetime.datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not ISO 8601: {text!r}") from exc
+    if when.tzinfo is None or when.utcoffset() is None:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} has no UTC offset; write e.g. 2026-12-01T07:00:00-05:00"
+        )
+    return when
+
+
+FIRST_USER_FILES = ("ours-first-user.txt", "gym-first-user.txt")
+
+
+def first_messages_differ(d: pathlib.Path) -> str | None:
+    """Why the two arms' first user messages in `d` differ, or None if they match.
+
+    The match is byte for byte, apart from one trailing newline on each file.
+    """
+    texts: list[bytes] = []
+    for name in FIRST_USER_FILES:
+        f = d / name
+        if not f.is_file():
+            return f"{f} is missing"
+        texts.append(f.read_bytes().removesuffix(b"\n"))
+    ours, gym = texts
+    if ours == gym:
+        return None
+    at = next(
+        (i for i, (a, b) in enumerate(zip(ours, gym, strict=False)) if a != b),
+        min(len(ours), len(gym)),
+    )
+    return (
+        f"ours is {len(ours)} bytes, gym is {len(gym)} bytes; first difference at "
+        f"byte {at}: ours {ours[at : at + 20]!r}, gym {gym[at : at + 20]!r}"
+    )
+
+
+def past(deadline: datetime.datetime | None, clock: Callable[[], float]) -> bool:
+    return deadline is not None and clock() >= deadline.timestamp()
+
+
+def stopped_on_time(deadline: datetime.datetime | None, left: int) -> int:
+    logger.info(
+        "stopped on time: --stop-at %s passed; %d trial(s) not started",
+        deadline.isoformat() if deadline else "?",
+        left,
+    )
+    return 0
+
+
 def run(
     args: argparse.Namespace,
     runner: Runner = run_process,
     probe: Callable[[str], bool] = slots_idle,
+    clock: Callable[[], float] = time.time,
 ) -> int:
+    if args.proxy_check is not None:
+        why = first_messages_differ(args.proxy_check)
+        if why is not None:
+            logger.error(
+                "REFUSED: the first user messages in %s differ: %s",
+                args.proxy_check,
+                why,
+            )
+            return 1
+        logger.info("the first user messages in %s match", args.proxy_check)
     s = Setup(
         out=args.out.resolve(),
         artifacts=args.artifacts.resolve(),
@@ -337,8 +407,15 @@ def run(
         len(done),
     )
     base = args.model_url.removesuffix("/v1")
-    for t in todo:
-        if not wait_idle(base, probe=probe, deadline_s=args.idle_deadline):
+    deadline: datetime.datetime | None = args.stop_at
+    for i, t in enumerate(todo):
+        if past(deadline, clock):
+            return stopped_on_time(deadline, len(todo) - i)
+        idle = wait_idle(base, probe=probe, deadline_s=args.idle_deadline)
+        # The idle wait can take minutes: look at the clock again.
+        if past(deadline, clock):
+            return stopped_on_time(deadline, len(todo) - i)
+        if not idle:
             logger.error(
                 "the server's slots stayed busy for %.0f s; stopping before %s",
                 args.idle_deadline,
@@ -725,6 +802,18 @@ def main(argv: list[str] | None = None) -> int:
         help="run only these tasks; default: every exported folder",
     )
     r.add_argument("--idle-deadline", type=float, default=IDLE_DEADLINE_S)
+    r.add_argument(
+        "--stop-at",
+        type=stop_at,
+        default=None,
+        help="start no trial at or after this time (ISO 8601 with an offset)",
+    )
+    r.add_argument(
+        "--proxy-check",
+        type=pathlib.Path,
+        default=None,
+        help=f"refuse to start unless {' and '.join(FIRST_USER_FILES)} here match",
+    )
     s = sub.add_parser(
         "summarize", help="join trials with the engine log and the result rows"
     )

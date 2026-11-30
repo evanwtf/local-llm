@@ -6,6 +6,7 @@ the engine log is the real llama-server excerpt the log parser is tested on.
 
 from __future__ import annotations
 
+import argparse
 import itertools
 import json
 import logging
@@ -284,7 +285,7 @@ def args_for(s: cmp.Setup, trials: pathlib.Path) -> Any:
     return argparse.Namespace(
         out=s.out, artifacts=s.artifacts, ours_repo=s.ours_repo, ours_home=s.ours_home, facts=s.facts,
         server=s.server, model_url=s.model_url, gym_dir=s.gym_dir, rounds=1, seed=3, task=[],
-        idle_deadline=0.0, trials=trials,
+        idle_deadline=0.0, trials=trials, stop_at=None, proxy_check=None,
     )  # fmt: skip
 
 
@@ -319,6 +320,134 @@ def test_run_stops_when_the_server_stays_busy(tmp_path: pathlib.Path) -> None:
     assert cmp.run(args_for(s, trials), runner=runner, probe=lambda _b: False) == 1
     assert calls == []
     assert cmp.read_rows(trials) == []
+
+
+# --- the driver: --stop-at and --proxy-check -----------------------------------
+
+STOP = "2026-12-01T07:00:00-05:00"
+
+
+def test_stop_at_parses_a_time_with_an_offset() -> None:
+    when = cmp.stop_at(STOP)
+    assert when.timestamp() == 1796126400.0  # 12:00 UTC
+
+
+@pytest.mark.parametrize("text", ["2026-12-01T07:00:00", "2026-12-01", "7am"])
+def test_stop_at_refuses_a_time_without_an_offset(text: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError):
+        cmp.stop_at(text)
+
+
+def test_the_cli_refuses_a_stop_at_without_an_offset(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        cmp.main(["run", "--out", "o", "--trials", "t", "--artifacts", "a",
+                  "--ours-repo", "r", "--ours-home", "h", "--facts", "f",
+                  "--gym-dir", "g", "--seed", "1", "--stop-at", "2026-12-01T07:00:00"])  # fmt: skip
+    assert exc.value.code == 2
+    assert "no UTC offset" in capsys.readouterr().err
+
+
+def test_run_starts_no_trial_after_stop_at_and_lets_the_one_in_flight_finish(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    s, trials = setup(tmp_path)
+    calls, inner = fake_runner(s)
+    deadline = cmp.stop_at(STOP)
+    now = [deadline.timestamp() - 60]
+
+    def runner(
+        argv: list[str], cwd: pathlib.Path, env: dict[str, str], log: pathlib.Path
+    ) -> int:
+        rc = inner(argv, cwd, env, log)
+        now[0] = deadline.timestamp() + 600  # the first trial ends past the time
+        return rc
+
+    args = args_for(s, trials)
+    args.stop_at = deadline
+    with caplog.at_level(logging.INFO):
+        assert (
+            cmp.run(args, runner=runner, probe=lambda _b: True, clock=lambda: now[0])
+            == 0
+        )
+    assert len(calls) == 1 == len(cmp.read_rows(trials))
+    assert "stopped on time" in caplog.text
+    assert "3 trial(s) not started" in caplog.text
+
+
+def test_run_checks_the_clock_again_after_the_idle_wait(
+    tmp_path: pathlib.Path,
+) -> None:
+    s, trials = setup(tmp_path)
+    calls, runner = fake_runner(s)
+    deadline = cmp.stop_at(STOP)
+    now = [deadline.timestamp() - 1]
+
+    def probe(_b: str) -> bool:
+        now[0] = deadline.timestamp()  # exactly at the time: no new trial
+        return True
+
+    args = args_for(s, trials)
+    args.stop_at = deadline
+    assert cmp.run(args, runner=runner, probe=probe, clock=lambda: now[0]) == 0
+    assert calls == []
+
+
+def write_first(d: pathlib.Path, ours: bytes, gym: bytes) -> pathlib.Path:
+    d.mkdir(exist_ok=True)
+    (d / "ours-first-user.txt").write_bytes(ours)
+    (d / "gym-first-user.txt").write_bytes(gym)
+    return d
+
+
+def test_proxy_check_passes_same_bytes_apart_from_a_trailing_newline(
+    tmp_path: pathlib.Path,
+) -> None:
+    d = write_first(tmp_path / "chk", b"Implement it.", b"Implement it.\n")
+    assert cmp.first_messages_differ(d) is None
+    s, trials = setup(tmp_path)
+    calls, runner = fake_runner(s)
+    args = args_for(s, trials)
+    args.proxy_check = d
+    assert cmp.run(args, runner=runner, probe=lambda _b: True) == 0
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize(
+    ("ours", "gym"),
+    [
+        # The real #1599 case: Gym's instruction.md wrapped the prompt in quotes.
+        (b"Implement it.", b'"Implement it."'),
+        (b"Implement it.", b"Implement it. "),
+        (b"Implement it.\n", b"Implement it.\n\n"),
+        (b"Implement it.", b""),
+    ],
+)
+def test_proxy_check_refuses_any_other_difference(
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    ours: bytes,
+    gym: bytes,
+) -> None:
+    d = write_first(tmp_path / "chk", ours, gym)
+    s, trials = setup(tmp_path)
+    calls, runner = fake_runner(s)
+    args = args_for(s, trials)
+    args.proxy_check = d
+    assert cmp.run(args, runner=runner, probe=lambda _b: True) == 1
+    assert calls == []
+    assert not trials.exists()
+    assert "REFUSED" in caplog.text
+
+
+def test_proxy_check_refuses_a_missing_file(tmp_path: pathlib.Path) -> None:
+    d = tmp_path / "chk"
+    d.mkdir()
+    (d / "gym-first-user.txt").write_text("x")
+    why = cmp.first_messages_differ(d)
+    assert why is not None
+    assert "ours-first-user.txt is missing" in why
 
 
 def test_a_trial_that_writes_no_result_is_recorded_as_missing(
