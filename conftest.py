@@ -212,6 +212,9 @@ EXPECTED_SKIPS = (
     # parser. A runner without systemd keeps the Python split check, which
     # always runs.
     r"needs systemd-analyze to parse the unit with systemd's own parser",
+    # #1599: the Gym export test builds a real starting tree from the synced
+    # sandbox clone; CI does not run scripts/sync_sandbox_targets.py.
+    r".+/sandbox/gmail-archive not synced \(scripts/sync_sandbox_targets\.py\)",
 )
 
 
