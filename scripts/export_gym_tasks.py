@@ -5,12 +5,12 @@ two harnesses: ours (`benchmarks/agent/run.py`) and NeMo Gym's. Gym runs a task
 as a Harbor task folder. This script writes one folder per task, and every part
 of the folder comes from run.py's own functions, not from a copy of them:
 
-* `instruction.md` equals the user message our OpenCode sends for the task.
-  That message is the last argument of `run.opencode_argv`, wrapped in double
-  quotes by OpenCode itself (`argv_prompt`). Gym's OpenCode 2 path sends
-  `instruction.md` as it is, so for a 2.x pin the file holds the quoted form
-  (`instruction_form = "quoted"`). For a 1.x pin it holds `task["prompt"]`
-  and the overrides turn on Gym's own `argv_prompt_quoting`.
+* `instruction.md` is `task["prompt"]` as it is (`instruction_form =
+  "raw"`): the last argument of `run.opencode_argv`. With the pinned
+  OpenCode 2.x that argument is the user message our OpenCode sends, and
+  Gym's OpenCode 2 path sends `instruction.md` the same way, unchanged. A
+  1.x OpenCode quotes the argument, so for a 1.x pin the overrides turn on
+  Gym's own `argv_prompt_quoting`. See `instruction_form` for the evidence.
 * `environment/` holds the starting tree, built the way `run.one_trial` builds
   it: `build_checkout`, then `replay.revert` and `replay.hide` for a replay
   task, or the task's exciser for an excision task, then one git commit. The
@@ -662,25 +662,42 @@ def opencode_major(version: str) -> int:
 
 
 def argv_prompt(text: str) -> str:
-    """The user message OpenCode builds from a prompt passed as one argv word.
+    """The user message an OpenCode that quotes argv builds from one argv word.
 
     The same formula as Gym's `argv_prompt` (opencode_agent/app.py:326-331 at
-    GYM_SHA), and what our OpenCode 2 sent in the #1168 record
+    GYM_SHA), and what OpenCode 2.2.x sent in the #1168 record
     (~/bench-logs/1168-record/req227.json): the text in double quotes, inner
-    double quotes escaped with a backslash.
+    double quotes escaped with a backslash. Used only when `OPENCODE2_QUOTES_ARGV`
+    says the pinned OpenCode 2 does this.
     """
     return '"' + text.replace('"', '\\"') + '"' if " " in text else text
 
 
+#: Whether the pinned OpenCode 2 wraps the argv prompt in double quotes before
+#: it sends the user message. The evidence, both on our own requests:
+#:   * OpenCode 2.2.x quoted it: ~/bench-logs/1168-record/req227.json
+#:     (2026-10-29), the user message is the prompt in `argv_prompt` form.
+#:   * OpenCode 2.4.3 does not: the #1599 smoke (2026-11-30), our arm behind
+#:     scripts/record_proxy.py, first call with tools carries the bare prompt
+#:     (175 chars); Gym's with the quoted instruction.md carried 177.
+#: A change of the OpenCode pin needs the smoke's first-message check again:
+#: compare our arm's first user message with `instruction.md`, byte for byte.
+OPENCODE2_QUOTES_ARGV = False
+
+
 def instruction_form(pin: OpenCodePin) -> str:
-    """ "quoted" when Gym cannot quote the prompt itself (an OpenCode 2 pin).
+    """How `instruction.md` relates to `task["prompt"]`: "raw" or "quoted".
 
     Gym's OpenCode 2 path refuses `argv_prompt_quoting` (app.py:1949-1961) and
     feeds the user message to `opencode run` on stdin as it is (app.py:3347
     `"prompt": prompt`; opencode2/config.py:157 "the prompt arrives on
-    stdin"). So the file carries the quotes our OpenCode adds.
+    stdin"). So for a 2.x pin the file must already be the message our
+    OpenCode sends: quoted only if that OpenCode quotes (OPENCODE2_QUOTES_ARGV).
+    For a 1.x pin the file is raw and Gym's `argv_prompt_quoting` quotes it.
     """
-    return "raw" if opencode_major(pin.version) < 2 else "quoted"
+    if opencode_major(pin.version) >= 2 and OPENCODE2_QUOTES_ARGV:
+        return "quoted"
+    return "raw"
 
 
 def instruction_for(task: dict[str, Any], pin: OpenCodePin) -> str:
@@ -698,10 +715,10 @@ def gym_overrides(platform: str, pin: OpenCodePin) -> dict[str, Any]:
     * `session_project_config`: our OpenCode reads the target repository's
       AGENTS.md; Gym sets OPENCODE_DISABLE_PROJECT_CONFIG=true unless this is
       on (app.py:437-441, deleted at :3280 and :3356 when it is).
-    * `argv_prompt_quoting`: our OpenCode sends the prompt argument wrapped in
-      double quotes (app.py:326-331 `argv_prompt`). Gym refuses the setting
-      for OpenCode 2 (app.py:1949-1961), so it is set only for a 1.x pin; for
-      2.x, `instruction.md` carries the quotes instead (`instruction_for`).
+    * `argv_prompt_quoting`: an OpenCode 1 sends the prompt argument wrapped
+      in double quotes (app.py:326-331 `argv_prompt`), so it is set for a 1.x
+      pin. Gym refuses it for OpenCode 2 (app.py:1949-1961), and the pinned
+      2.x sends the bare prompt anyway (OPENCODE2_QUOTES_ARGV).
     * `timeout`: the agent's budget is min(this, the task's
       [agent].timeout_sec) (nemo_gym/agents/utils/task_timeout.py:21-32,
       called at app.py:2801). The task's 1,800 s already wins over the
@@ -732,9 +749,10 @@ def overrides_text(platform: str, pin: OpenCodePin) -> str:
         if opencode_major(pin.version) < 2
         else (
             f"argv_prompt_quoting is off: Gym refuses it for OpenCode {pin.version}\n"
-            "# (app.py:1949-1961). instruction.md holds the quoted prompt instead\n"
-            "# (instruction_form = quoted), and Gym sends it as it is on stdin, so\n"
-            "# the user message equals the one our OpenCode sends."
+            '# (app.py:1949-1961). instruction.md is task["prompt"] as it is\n'
+            f"# (instruction_form = {instruction_form(pin)}), and Gym sends it unchanged on\n"
+            "# stdin. Our OpenCode 2.4.3 sends the bare prompt too (#1599 smoke,\n"
+            "# 2026-11-30), so the user messages match. Re-check on a pin change."
         )
     )
     flat = []
@@ -1107,8 +1125,7 @@ run.py passes `task["prompt"]` as the last argument of this OpenCode call
 
     opencode run --standalone --model <backend opencode_model> --format json --auto <prompt>
 
-run.py adds no other text. OpenCode wraps the argument in double quotes, with
-inner double quotes escaped, and sends that as the user message. {quoting}
+run.py adds no other text. {quoting}
 
 ## Timeouts: the comparison rule
 
@@ -1269,20 +1286,29 @@ def write_folder(
         if hidden
         else ""
     )
-    quoting = (
-        f"Here the pin is OpenCode {opts.opencode.version}: `instruction.md` is "
-        '`task["prompt"]` (`instruction_form = "raw"`), and `argv_prompt_quoting` '
-        "in the overrides makes Gym quote it the same way."
-        if instruction_form(opts.opencode) == "raw"
-        else (
-            f"Here the pin is OpenCode {opts.opencode.version}. Gym refuses "
-            "`argv_prompt_quoting` for OpenCode 2 (opencode_agent/app.py:1949-1961 "
-            "at Gym `5398501`) and sends `instruction.md` to `opencode run` on "
-            "stdin as it is (app.py:3347, opencode2/config.py:157). So "
-            "`instruction.md` holds the quoted message itself "
-            '(`instruction_form = "quoted"`).'
+    v = opts.opencode.version
+    if opencode_major(v) < 2:
+        quoting = (
+            f"OpenCode {v} wraps the argument in double quotes. `instruction.md` "
+            'is `task["prompt"]` (`instruction_form = "raw"`), and '
+            "`argv_prompt_quoting` in the overrides makes Gym quote it the same way."
         )
-    )
+    elif instruction_form(opts.opencode) == "raw":
+        quoting = (
+            f"OpenCode {v} sends the argument as it is: OpenCode 2.2.x quoted it "
+            "(req227, 2026-10-29), 2.4.3 does not (record proxy, 2026-11-30, the "
+            '#1599 smoke). `instruction.md` is `task["prompt"]` '
+            '(`instruction_form = "raw"`), and Gym sends it to `opencode run` on '
+            "stdin unchanged (opencode_agent/app.py:3347, opencode2/config.py:157 "
+            "at Gym `5398501`). A change of the OpenCode pin needs the smoke's "
+            "first-message check again."
+        )
+    else:
+        quoting = (
+            f"OpenCode {v} wraps the argument in double quotes. Gym refuses "
+            "`argv_prompt_quoting` for OpenCode 2 (app.py:1949-1961), so "
+            '`instruction.md` holds the quoted message (`instruction_form = "quoted"`).'
+        )
     (folder / "NOTES.md").write_text(
         NOTES.format(
             name=name,
