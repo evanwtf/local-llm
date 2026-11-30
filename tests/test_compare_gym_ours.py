@@ -401,3 +401,23 @@ def test_summarize_refuses_a_two_lifetime_log(tmp_path: pathlib.Path) -> None:
     ]
     assert cmp.main(argv) == 1
     assert cmp.main([*argv, "--segment", "0"]) == 0
+
+
+def test_a_trial_with_no_result_is_left_out_of_times_and_pairs(
+    tmp_path: pathlib.Path,
+) -> None:
+    rollouts = tmp_path / "rollouts.jsonl"
+    rollouts.write_text(json.dumps(gym_pass()) + "\n")
+    log = llr.parse(LOG.read_text().splitlines(), START)
+    joined = cmp.join(
+        [
+            trial("gym", *WINDOW, {"path": str(rollouts), "line": 1}),
+            trial("ours", WINDOW[1] + 30, WINDOW[1] + 36, None),  # refused in 6 s
+        ],
+        log,
+        1.0,
+    )
+    out = cmp.report(joined)
+    o = out["cells"]["t|ours"]
+    assert (o["trials"], o["scored"], o["wall_median"]) == (1, 0, None)
+    assert out["paired"] == []

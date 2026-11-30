@@ -55,7 +55,7 @@ import logs
 logger = logging.getLogger(__name__)
 
 ARMS = ("ours", "gym")
-BACKEND = "qwen38fnq3nothinkdgx"
+BACKEND = "qwen38fnq3nothinkrcdgx"
 MODEL = "qwen3.8-flash-next-q3-nothink"
 OVERRIDES_FILE = "gym-overrides.yaml"
 #: How long to wait for the server's slots to go idle before a trial.
@@ -483,31 +483,35 @@ def _s(x: float | None) -> str:
 
 
 def cell(trials: Sequence[Row]) -> Row:
+    """One task and arm. Times and tokens come from scored trials only: a
+    trial with no result row (a refused start, a crash) has a window, but it
+    measures no attempt at the task, and would drag the medians to seconds."""
     scored = [t for t in trials if t["score"]["passed"] is not None]
-    hid = [t["score"]["hidden"] for t in trials if t["score"]["hidden"]]
-    walls = [t["wall_s"] for t in trials]
+    hid = [t["score"]["hidden"] for t in scored if t["score"]["hidden"]]
+    walls = [t["wall_s"] for t in scored]
     return {
         "trials": len(trials),
         "scored": len(scored),
         "passes": sum(1 for t in scored if t["score"]["passed"]),
         "raw_passes": sum(
-            1 for t in trials if t["score"]["raw"] and float(t["score"]["raw"]) >= 1.0
+            1 for t in scored if t["score"]["raw"] and float(t["score"]["raw"]) >= 1.0
         ),
         "hidden": (sum(h[0] for h in hid), sum(h[1] for h in hid)) if hid else None,
         "wall_median": _median(walls),
         "wall_min": min(walls) if walls else None,
         "wall_max": max(walls) if walls else None,
-        "model_median": _median([t["model_s"] for t in trials]),
-        "overhead_median": _median([t["overhead_s"] for t in trials]),
-        "requests_median": _median([t["engine"]["requests"] for t in trials]),
+        "model_median": _median([t["model_s"] for t in scored]),
+        "overhead_median": _median([t["overhead_s"] for t in scored]),
+        "requests_median": _median([t["engine"]["requests"] for t in scored]),
         "prompt_tokens_median": _median(
-            [t["engine"]["prompt_tokens_incl_cache"] for t in trials]
+            [t["engine"]["prompt_tokens_incl_cache"] for t in scored]
         ),
-        "generated_median": _median([t["engine"]["generated_tokens"] for t in trials]),
+        "generated_median": _median([t["engine"]["generated_tokens"] for t in scored]),
         "wall_total": sum(walls),
-        "model_total": sum(t["model_s"] for t in trials),
+        "model_total": sum(t["model_s"] for t in scored),
         # Calls the client cancelled (a timeout, mostly) or the log cut off:
         # outside the model time above, and part of the harness under test.
+        # Counted over every trial: a crash can leave one too.
         "unfinished": sum(int(t["engine"]["unfinished"]) for t in trials),
         "unfinished_wall_total": sum(
             float(t["engine"]["unfinished_wall_ms"]) for t in trials
@@ -572,7 +576,8 @@ def report(joined: Sequence[Row]) -> Row:
         if (
             not o
             or not g
-            or o["trials"] != g["trials"]
+            or o["scored"] != g["scored"]
+            or not o["scored"]
             or o["wall_median"] is None
             or g["wall_median"] is None
         ):
