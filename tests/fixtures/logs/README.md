@@ -30,9 +30,10 @@ constant loses its real example.
 | `ds4-test-metal-tensor-equivalence.log` | `~/bench-logs/149-route-ab/gate-validate.log` | whole file, 106 lines |
 | `shim-strip-on.log` | `~/bench-logs/greedy-mtp-ab-20260909-054041/shim-8102.log` | head 6 |
 | `shim-strip-off.log` | `SHIM_NO_STRIP=1 uv run python ds4_qwen_tool_shim.py --port 18101` on 2026-09-09, captured on a free port and stopped at once | whole output, 2 lines |
-| `llama-server-five-requests.log` | the DGX Spark head's `~/bench-logs/gym-pilot/llama-server.log` (llama.cpp d3f3811, #1599), 2026-11-30 | lines 1063-1098: the five requests of one NeMo Gym rollout |
+| `llama-server-cancel-and-five.log` | the DGX Spark head's `~/bench-logs/gym-pilot/llama-server.log` (llama.cpp d3f3811, #1599), 2026-11-30 | lines 1058-1098: task 19024, cancelled when a Gym rollout hit its timeout, then the five requests of the next rollout |
 
-Trimmed with `head`, never edited. If a line here looks wrong, the engine wrote
+Cut from the source in the table (its `head`, or the line range it names),
+never edited. If a line here looks wrong, the engine wrote
 it that way, and the parser is what needs to change.
 
 ## Adding one

@@ -449,16 +449,14 @@ def score(arm: str, row: Row | None) -> Row:
 # --- the summary --------------------------------------------------------------
 
 
-def join(
-    rows: Sequence[Row], requests: Sequence[llr.Request], slack: float
-) -> list[Row]:
+def join(rows: Sequence[Row], log: llr.Log, slack: float) -> list[Row]:
     """Each trial row with its engine totals and its harness's score."""
     out = []
     for r in rows:
         window = llr.Window(
             float(r["start"]), float(r["end"]), f"{r['arm']} {r['task']} r{r['round']}"
         )
-        engine = llr.summarize(requests, window, slack)
+        engine = llr.summarize(log, window, slack)
         model_s = (float(engine["prompt_eval_ms"]) + float(engine["decode_ms"])) / 1000  # type: ignore[arg-type]
         wall = float(r["end"]) - float(r["start"])
         if engine["requests"] == 0:
@@ -508,6 +506,13 @@ def cell(trials: Sequence[Row]) -> Row:
         "generated_median": _median([t["engine"]["generated_tokens"] for t in trials]),
         "wall_total": sum(walls),
         "model_total": sum(t["model_s"] for t in trials),
+        # Calls the client cancelled (a timeout, mostly) or the log cut off:
+        # outside the model time above, and part of the harness under test.
+        "unfinished": sum(int(t["engine"]["unfinished"]) for t in trials),
+        "unfinished_wall_total": sum(
+            float(t["engine"]["unfinished_wall_ms"]) for t in trials
+        )
+        / 1000,
     }
 
 
@@ -556,9 +561,10 @@ def report(joined: Sequence[Row]) -> Row:
         c = cell(arm_trials)
         totals[arm] = c
         logger.info(
-            "TOTAL %s: %d/%d pass (%d unscored), wall %.1f s, model %.1f s, overhead %.1f s",
+            "TOTAL %s: %d/%d pass (%d unscored), wall %.1f s, model %.1f s, overhead %.1f s, "
+            "%d unfinished call(s) holding the server %.1f s",
             arm, c["passes"], c["scored"], c["trials"] - c["scored"], c["wall_total"], c["model_total"],
-            c["wall_total"] - c["model_total"],
+            c["wall_total"] - c["model_total"], c["unfinished"], c["unfinished_wall_total"],
         )  # fmt: skip
     paired = []
     for task in tasks:
@@ -597,9 +603,16 @@ def summarize(args: argparse.Namespace) -> int:
         if args.start_epoch is not None
         else llr.process_start_epoch(args.start_pid)
     )
-    with args.llama_log.open(errors="replace") as fh:
-        requests = llr.parse(fh, t0)
-    joined = join(rows, requests, args.slack)
+    try:
+        with args.llama_log.open(errors="replace") as fh:
+            log = llr.parse(fh, t0, args.segment)
+    except llr.LogError as exc:
+        logger.error("ERROR %s: %s", args.llama_log, exc)
+        return 1
+    if not log.requests:
+        logger.error("ERROR %s: no slot launch found", args.llama_log)
+        return 1
+    joined = join(rows, log, args.slack)
     for j in joined:
         logger.info(
             "ROW %s",
@@ -692,6 +705,12 @@ def main(argv: list[str] | None = None) -> int:
     start.add_argument("--start-epoch", type=float)
     start.add_argument("--start-pid", type=int)
     s.add_argument("--slack", type=float, default=llr.DEFAULT_SLACK_S)
+    s.add_argument(
+        "--segment",
+        type=int,
+        default=None,
+        help="the server lifetime in the log, 0-based (llama_log_requests.py)",
+    )
     s.add_argument(
         "--json",
         type=pathlib.Path,

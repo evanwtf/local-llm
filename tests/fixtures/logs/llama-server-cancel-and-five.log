@@ -1,3 +1,8 @@
+40.22.469.989 I slot get_availabl: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.998 (> 0.100 thold), f_keep = 1.000
+40.22.470.667 I slot launch_slot_: id  0 | task 19024 | processing task, is_child = 0
+40.27.949.682 I slot print_timing: id  0 | task 19024 | n_gen =    100, tg =  19.86 t/s, tg_3s =  20.06 t/s
+40.28.472.747 W srv          stop: cancel task, id_task = 19024
+40.28.502.104 I slot      release: id  0 | task 19024 | stop processing: n_tokens = 41587, truncated = 0
 40.58.465.927 I slot get_availabl: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.973 (> 0.100 thold), f_keep = 0.160
 40.59.344.309 I slot launch_slot_: id  0 | task 19138 | processing task, is_child = 0
 41.02.545.285 I slot print_timing: id  0 | task 19138 | prompt eval time =    1895.93 ms /   628 tokens (    3.02 ms per token,   331.24 tokens per second)

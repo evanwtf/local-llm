@@ -22,8 +22,8 @@ import compare_gym_ours as cmp
 import llama_log_requests as llr
 
 FX = ROOT / "tests" / "fixtures" / "compare_gym_ours"
-LOG = ROOT / "tests" / "fixtures" / "logs" / "llama-server-five-requests.log"
-START = 1796066529.81
+LOG = ROOT / "tests" / "fixtures" / "logs" / "llama-server-cancel-and-five.log"
+START = 1796066530.06
 #: The window of the Gym rollout whose five requests the log excerpt holds.
 WINDOW = (1796068988.5388718, 1796069004.2443838)
 
@@ -370,3 +370,34 @@ def test_new_result_line_ignores_rows_written_before(tmp_path: pathlib.Path) -> 
     assert cmp.new_result_line(ledger, 1, "a") == 3
     assert cmp.new_result_line(ledger, 3, "a") is None
     assert cmp.new_result_line(tmp_path / "none.jsonl", 0, "a") is None
+
+
+def test_a_cancelled_call_is_reported_apart_from_model_time() -> None:
+    # Task 19024: launched 40.22.470667 after the origin, cancelled when the
+    # Gym rollout before prove-plus-comm hit its timeout, released 6.031 s on.
+    log = llr.parse(LOG.read_text().splitlines(), START)
+    start = START + 40 * 60 + 20
+    (j,) = cmp.join([trial("gym", start, start + 10, None)], log, 0.5)
+    assert j["model_s"] == 0
+    assert j["engine"]["unfinished_tasks"] == [19024]
+    c = cmp.cell([j])
+    assert c["unfinished"] == 1
+    assert c["unfinished_wall_total"] == pytest.approx(6.03144, abs=1e-4)
+
+
+def test_summarize_refuses_a_two_lifetime_log(tmp_path: pathlib.Path) -> None:
+    trials = tmp_path / "t.jsonl"
+    trials.write_text(json.dumps(trial("ours", *WINDOW, None)) + "\n")
+    two = tmp_path / "two.log"
+    two.write_text(LOG.read_text() * 2)
+    argv = [
+        "summarize",
+        "--trials",
+        str(trials),
+        "--llama-log",
+        str(two),
+        "--start-epoch",
+        str(START),
+    ]
+    assert cmp.main(argv) == 1
+    assert cmp.main([*argv, "--segment", "0"]) == 0
