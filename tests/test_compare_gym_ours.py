@@ -11,6 +11,7 @@ import itertools
 import json
 import logging
 import pathlib
+import shutil
 import sys
 from typing import Any
 
@@ -217,6 +218,150 @@ def test_report_cells_totals_and_pairs(
     assert len(out["paired"]) == 1
     assert "% of the time:" in caplog.text and " s against " in caplog.text
     assert caplog.text.count("PARITY ") == len(cmp.PARITY)
+
+
+# --- timeouts that leave no ordinary result row ------------------------------
+
+FAIL_FX = FX / "gym-failure-timeout"
+
+
+def failure_trial(tmp_path: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The real r1-05 Gym trial, copied under tmp_path, and its failure row."""
+    art = tmp_path / "art"
+    shutil.copytree(FAIL_FX, art)
+    t = json.loads((art / "trial.json").read_text())
+    t["log"] = str(art / "driver.log")
+    failure = cmp.gym_failure(t)
+    assert failure is not None
+    return t, failure
+
+
+def test_our_real_timeout_row_scores_0_as_a_timeout() -> None:
+    (row,) = rows("ours-timeout.jsonl")
+    assert "passed" not in row
+    sc = cmp.score("ours", row)
+    assert sc["passed"] is False
+    assert sc["note"] == "timeout (wall-clock)"
+
+
+def test_the_real_gym_timeout_failure_scores_0_by_its_abort_signature(
+    tmp_path: pathlib.Path,
+) -> None:
+    t, failure = failure_trial(tmp_path)
+    assert t["result"] is None and t["exit"] == 75
+    limit = cmp.gym_agent_timeout(t)
+    assert limit == 1800.0
+    sc = cmp.score_gym_failure(t, failure, startup_s=15.8, limit=limit)
+    assert sc["passed"] is False
+    info = sc["gym_failure"]
+    assert info["class"] == "environment_server_failed"
+    # The failure's own calls span 1688.5 s: the call Gym aborted is not in
+    # them, so only the abort signature fires.
+    assert info["agent_s"] == pytest.approx(1688.48, abs=0.01)
+    assert info["agent_s_source"] == "failure timestamps"
+    assert info["triggers"] == ["abort signature (MessageAbortedError)"]
+
+
+def test_agent_time_at_the_limit_alone_scores_a_failure_0(
+    tmp_path: pathlib.Path,
+) -> None:
+    t, failure = failure_trial(tmp_path)
+    plain = {**failure, "_ng_failure_message": "502 Bad Gateway", "error": None,
+             "_ng_failure_events": {}}  # fmt: skip
+    sc = cmp.score_gym_failure(t, plain, startup_s=None, limit=1600.0)
+    assert sc["passed"] is False
+    assert sc["gym_failure"]["triggers"] == ["agent time 1688.5 s reached 1600 s"]
+
+
+def test_with_no_timestamps_agent_time_is_the_window_less_start_up(
+    tmp_path: pathlib.Path,
+) -> None:
+    t, _failure = failure_trial(tmp_path)
+    bare = {"_ng_failure_class": "environment_server_failed",
+            "_ng_failure_message": "502 Bad Gateway"}  # fmt: skip
+    window = t["end"] - t["start"]  # 1817.8 s
+    sc = cmp.score_gym_failure(t, bare, startup_s=15.0, limit=1800.0)
+    assert sc["gym_failure"]["agent_s"] == pytest.approx(window - 15.0)
+    assert sc["gym_failure"]["agent_s_source"].startswith("trial window less 15.0 s")
+    assert sc["passed"] is False
+    # More start-up puts the agent under the limit: unscored, not a fail.
+    assert cmp.score_gym_failure(t, bare, 30.0, 1800.0)["passed"] is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "MessageAbortedError",
+        "Step interrupted",
+        '{"type": "aborted"}',
+        '{\\"type\\": \\"aborted\\"}',
+    ],
+)
+def test_each_part_of_the_abort_signature_fires(text: str) -> None:
+    assert cmp.ABORT_SIGNATURE.search(text)
+
+
+@pytest.mark.parametrize(
+    "text", ["docker build aborted", "sandbox failed to start", "aborted"]
+)
+def test_a_bare_aborted_is_not_the_signature(text: str) -> None:
+    assert not cmp.ABORT_SIGNATURE.search(text)
+
+
+def test_a_non_timeout_gym_failure_stays_unscored_and_is_listed(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    t, failure = failure_trial(tmp_path)
+    other = {**failure, "_ng_failure_class": "environment_sandbox_failed",
+             "_ng_failure_message": "sandbox failed to start: image not found",
+             "error": None, "_ng_failure_events": {}, "ng_trajectory": {}}  # fmt: skip
+    art = pathlib.Path(t["log"]).parent / "gym-results" / "rollouts_failures.jsonl"
+    art.write_text(json.dumps(other) + "\n")
+    t["end"] = t["start"] + 40.0  # failed early: far from the limit
+    reqs = llr.parse(LOG.read_text().splitlines(), START)
+    (j,) = cmp.join([t], reqs, 1.0)
+    assert j["score"]["passed"] is None
+    assert j["score"]["note"].startswith(
+        "Gym failure, unscored: environment_sandbox_failed: sandbox failed"
+    )
+    with caplog.at_level(logging.INFO):
+        out = cmp.report([j])
+    assert (
+        "GYM UNSCORED replay-gmail-api-sources-hidden r1: environment_sandbox_failed"
+        in caplog.text
+    )
+    assert out["totals"]["gym"]["scored"] == 0
+
+
+def test_join_scores_the_real_failure_0_and_gym_own_drops_it(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    t, _failure = failure_trial(tmp_path)
+    rollouts = tmp_path / "rollouts.jsonl"
+    rollouts.write_text(json.dumps(gym_pass()) + "\n")
+    passed = {**trial("gym", *WINDOW, {"path": str(rollouts), "line": 1}),
+              "task": "replay-gmail-api-sources-hidden", "round": 2}  # fmt: skip
+    ledger = tmp_path / "results.jsonl"
+    ledger.write_text((FX / "ours-timeout.jsonl").read_text())
+    ours = {**trial("ours", t["start"] - 1900, t["start"] - 50, {"path": str(ledger), "line": 1}),
+            "task": "mbox-quoting-both-halves"}  # fmt: skip
+    reqs = llr.parse(LOG.read_text().splitlines(), START)
+    joined = cmp.join([ours, t, passed], reqs, 1.0)
+    by = {(j["arm"], j["round"]): j for j in joined}
+    assert by[("ours", 1)]["score"]["passed"] is False
+    assert by[("gym", 1)]["score"]["passed"] is False
+    assert by[("gym", 1)]["gym_own"] is None
+    assert by[("gym", 2)]["gym_own"] == 1.0
+    with caplog.at_level(logging.INFO):
+        out = cmp.report(joined)
+    assert out["totals"]["gym_own"] == {"passes": 1, "scored": 1, "dropped": 1}
+    assert (out["totals"]["gym"]["passes"], out["totals"]["gym"]["scored"]) == (1, 2)
+    assert (out["totals"]["ours"]["passes"], out["totals"]["ours"]["scored"]) == (0, 1)
+    assert "GYM OWN: 1/1 pass" in caplog.text
+    assert "here Gym scores 1/2" in caplog.text
+    assert (
+        "GYM TIMEOUT replay-gmail-api-sources-hidden r1: abort signature" in caplog.text
+    )
 
 
 def test_pct_never_gives_a_share_alone() -> None:

@@ -42,6 +42,7 @@ import logging
 import os
 import pathlib
 import random
+import re
 import shutil
 import statistics
 import sys
@@ -486,11 +487,18 @@ def score(arm: str, row: Row | None) -> Row:
         share = None
         if isinstance(hidden, dict):
             share = (int(hidden.get("passed", 0)), sum(int(v) for v in hidden.values()))
+        # run.py writes `error: timeout` and no `passed` when the client ran
+        # out of time: a fail, by the same rule as a Gym timeout.
+        timed_out = row.get("error") == "timeout"
         return {
-            "passed": bool(row.get("passed")),
+            "passed": False if timed_out else bool(row.get("passed")),
             "raw": row.get("passed"),
             "hidden": share,
-            "note": None,
+            "note": (
+                f"timeout ({row.get('timeout_reason') or 'no reason given'})"
+                if timed_out
+                else None
+            ),
         }
     raw = row.get("reward")
     rewards = row.get("verifier_rewards") or {}
@@ -514,12 +522,156 @@ def score(arm: str, row: Row | None) -> Row:
     }
 
 
+#: What OpenCode 2 reports when Gym stops the agent at its time limit. Gym
+#: 5398501 with OpenCode 2.4.3 then files the trial as an environment failure
+#: (`environment_server_failed`, a 502 that carries this error) and drops it
+#: from its score (#1599, full run, 2026-11-30). A bare "aborted" is not
+#: enough: the signature needs the error name, its message, or its type field.
+ABORT_SIGNATURE = re.compile(
+    r'MessageAbortedError|Step interrupted|\\?"type\\?":\s*\\?"aborted\\?"'
+)
+FAILURES_FILE = "rollouts_failures.jsonl"
+TASK_ROWS_FILE = "tasks_opencode_agent.jsonl"
+
+
+def gym_results_dir(trial: Row) -> pathlib.Path | None:
+    """The trial's `gym-results` dir, beside the driver log the row names."""
+    log = trial.get("log")
+    return pathlib.Path(str(log)).parent / "gym-results" if log else None
+
+
+def gym_failure(trial: Row) -> Row | None:
+    """Gym's failure row for this trial's task, or None."""
+    d = gym_results_dir(trial)
+    if d is None or not (d / FAILURES_FILE).is_file():
+        return None
+    for line in (d / FAILURES_FILE).read_text().splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        task = ((row.get("_ng_task_id") or {}).get("task_id")) or trial.get("task")
+        if isinstance(row, dict) and task == trial.get("task"):
+            return row
+    return None
+
+
+def gym_agent_timeout(trial: Row) -> float | None:
+    """The agent time limit Gym ran this trial under (`agent_timeout_sec`)."""
+    d = gym_results_dir(trial)
+    if d is None or not (d / TASK_ROWS_FILE).is_file():
+        return None
+    for line in (d / TASK_ROWS_FILE).read_text().splitlines():
+        if not line.strip():
+            continue
+        meta = (
+            ((json.loads(line).get("task_input") or {}).get("responses_create_params"))
+            or {}
+        ).get("metadata") or {}
+        if meta.get("agent_timeout_sec") is not None:
+            return float(str(meta["agent_timeout_sec"]))
+    return None
+
+
+def failure_agent_s(failure: Row) -> float | None:
+    """Agent time from the failure's own call timestamps, or None if it has none.
+
+    It runs from the first model call's start to the last call's end. A call
+    that was in flight when Gym stopped the agent is not recorded, so this
+    undercounts a timeout: the real r1-05 row gives 1688.5 s of an 1800 s limit.
+    """
+    tr = failure.get("ng_trajectory") or {}
+    calls = [*(tr.get("model_calls") or []), *(tr.get("tool_calls") or [])]
+    starts = [float(c["started_at"]) for c in calls if c.get("started_at")]
+    ends = [float(c["completed_at"]) for c in calls if c.get("completed_at")]
+    if not starts or not ends:
+        return None
+    return max(ends) - min(starts)
+
+
+def failure_text(failure: Row) -> str:
+    events = (failure.get("_ng_failure_events") or {}).values()
+    parts = [
+        str(failure.get("_ng_failure_message") or ""),
+        str(failure.get("error") or ""),
+        *(str((e or {}).get("failure_reason") or "") for e in events),
+    ]
+    return "\n".join(p for p in parts if p)
+
+
+def score_gym_failure(
+    trial: Row, failure: Row, startup_s: float | None, limit: float | None
+) -> Row:
+    """Score a Gym trial that left a failure row and no rollout row.
+
+    It is 0, as a timeout, when the agent time reached `agent_timeout_sec` or
+    the failure carries the abort signature. Any other failure stays unscored.
+    """
+    agent_s = failure_agent_s(failure)
+    source = "failure timestamps"
+    if agent_s is None and startup_s is not None:
+        agent_s = float(trial["end"]) - float(trial["start"]) - startup_s
+        source = f"trial window less {startup_s:.1f} s of Gym start-up"
+    if agent_s is None:
+        source = "none"
+    triggers = []
+    if limit is not None and agent_s is not None and agent_s >= limit:
+        triggers.append(f"agent time {agent_s:.1f} s reached {limit:.0f} s")
+    sig = ABORT_SIGNATURE.search(failure_text(failure))
+    if sig:
+        triggers.append(f"abort signature ({sig.group(0)})")
+    info = {
+        "class": failure.get("_ng_failure_class"),
+        "stage": failure.get("_ng_failure_stage"),
+        "message": str(failure.get("_ng_failure_message") or failure.get("error"))[
+            :300
+        ],
+        "agent_s": agent_s,
+        "agent_s_source": source,
+        "limit_s": limit,
+        "triggers": triggers,
+    }
+    if triggers:
+        return {
+            "passed": False,
+            "raw": None,
+            "hidden": None,
+            "note": "Gym failure scored 0 as a timeout: " + "; ".join(triggers),
+            "gym_failure": info,
+        }
+    return {
+        "passed": None,
+        "raw": None,
+        "hidden": None,
+        "note": f"Gym failure, unscored: {info['class']}: {info['message']}",
+        "gym_failure": info,
+    }
+
+
+def gym_startup_s(rows: Sequence[Row]) -> float | None:
+    """Median time from a Gym trial's start to its first model call.
+
+    From the trials that wrote a rollout row; it stands in for start-up when a
+    failure row has no timestamps of its own.
+    """
+    out = []
+    for r in rows:
+        if r.get("arm") != "gym":
+            continue
+        res = load_result(r.get("result"))
+        calls = ((res or {}).get("ng_trajectory") or {}).get("model_calls") or []
+        starts = [float(c["started_at"]) for c in calls if c.get("started_at")]
+        if starts:
+            out.append(min(starts) - float(r["start"]))
+    return _median(out)
+
+
 # --- the summary --------------------------------------------------------------
 
 
 def join(rows: Sequence[Row], log: llr.Log, slack: float) -> list[Row]:
     """Each trial row with its engine totals and its harness's score."""
     out = []
+    startup = gym_startup_s(rows)
     for r in rows:
         window = llr.Window(
             float(r["start"]), float(r["end"]), f"{r['arm']} {r['task']} r{r['round']}"
@@ -529,6 +681,8 @@ def join(rows: Sequence[Row], log: llr.Log, slack: float) -> list[Row]:
         wall = float(r["end"]) - float(r["start"])
         if engine["requests"] == 0:
             logger.warning("%s: no engine request in the window", window.label)
+        result = load_result(r.get("result"))
+        failure = gym_failure(r) if r["arm"] == "gym" and result is None else None
         out.append(
             {
                 **r,
@@ -536,7 +690,18 @@ def join(rows: Sequence[Row], log: llr.Log, slack: float) -> list[Row]:
                 "model_s": model_s,
                 "overhead_s": wall - model_s,
                 "engine": engine,
-                "score": score(str(r["arm"]), load_result(r.get("result"))),
+                "score": (
+                    score_gym_failure(r, failure, startup, gym_agent_timeout(r))
+                    if failure is not None
+                    else score(str(r["arm"]), result)
+                ),
+                # Gym's own count keeps only trials with a rollout row: it drops
+                # a failure ("not scored as zero"), whatever caused it.
+                "gym_own": (
+                    None
+                    if r["arm"] != "gym" or result is None
+                    else result.get("reward")
+                ),
             }
         )
     return out
@@ -614,6 +779,11 @@ PARITY = (
         "Times and tokens come from llama-server's own log over each trial's "
         "window; a trial with no result row counts in neither medians nor pairs."
     ),
+    (
+        "Gym 5398501 with OpenCode 2.4.3 files an agent timeout as "
+        "environment_server_failed and drops it from its own score; this summary "
+        "scores it 0 as a timeout (GYM OWN shows Gym's number)."
+    ),
 )
 
 
@@ -662,6 +832,30 @@ def report(joined: Sequence[Row]) -> Row:
             arm, c["passes"], c["scored"], c["trials"] - c["scored"], c["wall_total"], c["model_total"],
             c["wall_total"] - c["model_total"], c["unfinished"], c["unfinished_wall_total"],
         )  # fmt: skip
+    gym_trials = [t for t in joined if t["arm"] == "gym"]
+    if gym_trials:
+        own = [t["gym_own"] for t in gym_trials if t.get("gym_own") is not None]
+        own_pass = sum(1 for r in own if float(str(r)) >= 1.0)
+        dropped = len(gym_trials) - len(own)
+        totals["gym_own"] = {"passes": own_pass, "scored": len(own), "dropped": dropped}
+        logger.info(
+            "GYM OWN: %d/%d pass, Gym's own count: it drops %d trial(s) with no rollout row; "
+            "here Gym scores %d/%d",
+            own_pass, len(own), dropped, totals["gym"]["passes"], totals["gym"]["scored"],
+        )  # fmt: skip
+    for t in joined:
+        sc = t["score"]
+        if sc.get("gym_failure") and sc["passed"] is False:
+            logger.info(
+                "GYM TIMEOUT %s r%s: %s (agent time %s s from %s)",
+                t["task"], t["round"], "; ".join(sc["gym_failure"]["triggers"]),
+                _s(sc["gym_failure"]["agent_s"]), sc["gym_failure"]["agent_s_source"],
+            )  # fmt: skip
+        elif sc.get("gym_failure"):
+            logger.info(
+                "GYM UNSCORED %s r%s: %s: %s",
+                t["task"], t["round"], sc["gym_failure"]["class"], sc["gym_failure"]["message"],
+            )  # fmt: skip
     paired = []
     for task in tasks:
         o, g = cells.get(f"{task}|ours"), cells.get(f"{task}|gym")
