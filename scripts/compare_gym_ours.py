@@ -527,8 +527,32 @@ def pct(a: float, b: float) -> str:
     return f"{100 * a / b:.0f}% of the time: {a:.1f} s against {b:.1f} s"
 
 
+#: What differs between the arms by construction, printed above every summary
+#: so no table is read without it (#1599, the smoke of 2026-11-30).
+PARITY = (
+    (
+        "Our client caps output at 32,768 tokens (opencode.json limit.output, "
+        "preflight #1066); Gym sends no max_tokens."
+    ),
+    (
+        "Gym's agent runs as root in its Docker sandbox, without bwrap; ours runs "
+        "under bwrap in the client container."
+    ),
+    (
+        "Gym 5398501 leaves an invocation's duration_ms empty, so the agent-time "
+        "timeout sign cannot fire; response status and error_type carry the rule."
+    ),
+    (
+        "Times and tokens come from llama-server's own log over each trial's "
+        "window; a trial with no result row counts in neither medians nor pairs."
+    ),
+)
+
+
 def report(joined: Sequence[Row]) -> Row:
     """Log the tables; return the cells for tests and for a JSON copy."""
+    for note in PARITY:
+        logger.info("PARITY %s", note)
     by: dict[tuple[str, str], list[Row]] = {}
     for t in joined:
         by.setdefault((str(t["task"]), str(t["arm"])), []).append(t)

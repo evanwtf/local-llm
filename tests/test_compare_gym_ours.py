@@ -215,6 +215,7 @@ def test_report_cells_totals_and_pairs(
     assert (g["passes"], g["raw_passes"], o["passes"]) == (0, 1, 1)
     assert len(out["paired"]) == 1
     assert "% of the time:" in caplog.text and " s against " in caplog.text
+    assert caplog.text.count("PARITY ") == len(cmp.PARITY)
 
 
 def test_pct_never_gives_a_share_alone() -> None:
