@@ -5,10 +5,12 @@ two harnesses: ours (`benchmarks/agent/run.py`) and NeMo Gym's. Gym runs a task
 as a Harbor task folder. This script writes one folder per task, and every part
 of the folder comes from run.py's own functions, not from a copy of them:
 
-* `instruction.md` is `task["prompt"]` byte for byte: the last argument of
-  `run.opencode_argv`. Our OpenCode wraps that argument in double quotes before
-  it sends it (`argv_prompt` in Gym's opencode_agent/app.py); Gym does the same
-  only with `argv_prompt_quoting`, which Gym allows for OpenCode 1 alone.
+* `instruction.md` equals the user message our OpenCode sends for the task.
+  That message is the last argument of `run.opencode_argv`, wrapped in double
+  quotes by OpenCode itself (`argv_prompt`). Gym's OpenCode 2 path sends
+  `instruction.md` as it is, so for a 2.x pin the file holds the quoted form
+  (`instruction_form = "quoted"`). For a 1.x pin it holds `task["prompt"]`
+  and the overrides turn on Gym's own `argv_prompt_quoting`.
 * `environment/` holds the starting tree, built the way `run.one_trial` builds
   it: `build_checkout`, then `replay.revert` and `replay.hide` for a replay
   task, or the task's exciser for an excision task, then one git commit. The
@@ -156,6 +158,7 @@ GYM_AGENT_BLOCK = ("opencode_agent", "responses_api_agents", "opencode_agent")
 
 #: The OpenCodeAgentConfig fields (responses_api_agents/opencode_agent/app.py
 #: at GYM_SHA) the overrides set:
+#:   809  timeout: int = 900
 #:   814  opencode_version: str = OPENCODE_VERSION
 #:   818  sandbox_executable_path: str | None = None
 #:   819  sandbox_executable_sha256: str | None = Field(pattern=r"^[a-fA-F0-9]{64}$")
@@ -163,6 +166,7 @@ GYM_AGENT_BLOCK = ("opencode_agent", "responses_api_agents", "opencode_agent")
 #:   915  argv_prompt_quoting: bool = False
 GYM_AGENT_KEYS = frozenset(
     {
+        "timeout",
         "opencode_version",
         "sandbox_executable_path",
         "sandbox_executable_sha256",
@@ -657,6 +661,34 @@ def opencode_major(version: str) -> int:
     return int(version.split(".", 1)[0])
 
 
+def argv_prompt(text: str) -> str:
+    """The user message OpenCode builds from a prompt passed as one argv word.
+
+    The same formula as Gym's `argv_prompt` (opencode_agent/app.py:326-331 at
+    GYM_SHA), and what our OpenCode 2 sent in the #1168 record
+    (~/bench-logs/1168-record/req227.json): the text in double quotes, inner
+    double quotes escaped with a backslash.
+    """
+    return '"' + text.replace('"', '\\"') + '"' if " " in text else text
+
+
+def instruction_form(pin: OpenCodePin) -> str:
+    """ "quoted" when Gym cannot quote the prompt itself (an OpenCode 2 pin).
+
+    Gym's OpenCode 2 path refuses `argv_prompt_quoting` (app.py:1949-1961) and
+    feeds the user message to `opencode run` on stdin as it is (app.py:3347
+    `"prompt": prompt`; opencode2/config.py:157 "the prompt arrives on
+    stdin"). So the file carries the quotes our OpenCode adds.
+    """
+    return "raw" if opencode_major(pin.version) < 2 else "quoted"
+
+
+def instruction_for(task: dict[str, Any], pin: OpenCodePin) -> str:
+    """`instruction.md`: the user message our OpenCode sends for `task`."""
+    prompt = prompt_for(task)
+    return argv_prompt(prompt) if instruction_form(pin) == "quoted" else prompt
+
+
 def gym_overrides(platform: str, pin: OpenCodePin) -> dict[str, Any]:
     """The Gym config that makes a Gym run comparable with ours.
 
@@ -668,9 +700,16 @@ def gym_overrides(platform: str, pin: OpenCodePin) -> dict[str, Any]:
       on (app.py:437-441, deleted at :3280 and :3356 when it is).
     * `argv_prompt_quoting`: our OpenCode sends the prompt argument wrapped in
       double quotes (app.py:326-331 `argv_prompt`). Gym refuses the setting
-      for OpenCode 2 (app.py:1949-1961), so it is set only for a 1.x pin.
+      for OpenCode 2 (app.py:1949-1961), so it is set only for a 1.x pin; for
+      2.x, `instruction.md` carries the quotes instead (`instruction_for`).
+    * `timeout`: the agent's budget is min(this, the task's
+      [agent].timeout_sec) (nemo_gym/agents/utils/task_timeout.py:21-32,
+      called at app.py:2801). The task's 1,800 s already wins over the
+      shipped 10,800 s; this pins it to run.py's step timeout as well, so a
+      row without the task metadata cannot run 10,800 s.
     """
     agent: dict[str, Any] = {
+        "timeout": step_timeout(),
         "opencode_version": pin.version,
         "sandbox_executable_path": OPENCODE_PATH,
         "sandbox_executable_sha256": pin.sha256,
@@ -688,13 +727,14 @@ def gym_overrides(platform: str, pin: OpenCodePin) -> dict[str, Any]:
 
 def overrides_text(platform: str, pin: OpenCodePin) -> str:
     quoting = (
-        "argv_prompt_quoting is on: the user message matches ours."
+        'argv_prompt_quoting is on and instruction.md is task["prompt"]: Gym\n'
+        "# quotes it, so the user message equals the one our OpenCode sends."
         if opencode_major(pin.version) < 2
         else (
-            f"argv_prompt_quoting is OFF: Gym refuses it for OpenCode {pin.version}\n"
-            "# (app.py:1949-1961). Our OpenCode sends the prompt wrapped in double\n"
-            '# quotes ("..."); Gym sends instruction.md as it is. That is a known\n'
-            "# difference in the first user message of every Gym trial."
+            f"argv_prompt_quoting is off: Gym refuses it for OpenCode {pin.version}\n"
+            "# (app.py:1949-1961). instruction.md holds the quoted prompt instead\n"
+            "# (instruction_form = quoted), and Gym sends it as it is on stdin, so\n"
+            "# the user message equals the one our OpenCode sends."
         )
     )
     flat = []
@@ -722,6 +762,11 @@ def overrides_text(platform: str, pin: OpenCodePin) -> str:
         *(f"#   {line}" for line in flat),
         "#",
         f"# {quoting}",
+        "#",
+        "# timeout: the agent's budget is min(timeout, [agent].timeout_sec)",
+        "# (nemo_gym/agents/utils/task_timeout.py). The task's [agent].timeout_sec",
+        "# already beats the shipped 10800; timeout pins the same run.py step",
+        "# timeout here too, so neither key can let a trial run longer than ours.",
         "#",
         "# Comparison rule: run.py fails a trial that timed out (results.verdict).",
         "# Gym verifies after a timed-out OpenCode run too and can score it 1. Score",
@@ -781,6 +826,7 @@ def task_toml(
         "gym_commit": GYM_SHA,
         "build_platform": opts.platform,
         "opencode_version": opts.opencode.version,
+        "instruction_form": instruction_form(opts.opencode),
         "gym_overrides": OVERRIDES_FILE,
     }
     if kind != "script":
@@ -1055,14 +1101,14 @@ OpenCode, and hide the target repository's AGENTS.md from the agent.
 
 ## The prompt
 
-`instruction.md` is `task["prompt"]` byte for byte: the last argument of this
-OpenCode call (`run.opencode_argv`, OpenCode 2.x), run from the trial's
-directory:
+`instruction.md` equals the user message our OpenCode sends for this task.
+run.py passes `task["prompt"]` as the last argument of this OpenCode call
+(`run.opencode_argv`, OpenCode 2.x), run from the trial's directory:
 
     opencode run --standalone --model <backend opencode_model> --format json --auto <prompt>
 
-run.py adds no other text to the prompt. Our OpenCode wraps the argument in
-double quotes before it sends it as the user message. {quoting}
+run.py adds no other text. OpenCode wraps the argument in double quotes, with
+inner double quotes escaped, and sends that as the user message. {quoting}
 
 ## Timeouts: the comparison rule
 
@@ -1135,7 +1181,6 @@ def write_folder(
         raise ExportError(f"{folder} exists; export into an empty --out")
     kind = kind_of(task)
     target = harness.task_target(cfg, task)
-    prompt = prompt_for(task)
     workdir = workdir_for(task)
     tree = Tree()
     if kind != "script":
@@ -1145,7 +1190,9 @@ def write_folder(
         (folder / "environment").mkdir(parents=True)
     _place(opts.opencode.binary, folder / "environment" / "opencode")
     (folder / "environment" / "Dockerfile").write_text(dockerfile(cfg, task, opts))
-    (folder / "instruction.md").write_bytes(prompt.encode())
+    (folder / "instruction.md").write_bytes(
+        instruction_for(task, opts.opencode).encode()
+    )
     (folder / "task.toml").write_text(task_toml(task, target, tree.base or None, opts))
 
     tests_dir = folder / "tests"
@@ -1167,6 +1214,7 @@ def write_folder(
         "verifier_bin": VERIFIER_BIN,
         "harness_commit": opts.harness_sha,
         "allow_branch": opts.allow_branch,
+        "instruction_form": instruction_form(opts.opencode),
     }
     (tests_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
     for rel, content in tree.hidden.items():
@@ -1222,14 +1270,17 @@ def write_folder(
         else ""
     )
     quoting = (
-        f"With OpenCode {opts.opencode.version}, `argv_prompt_quoting` in the "
-        "overrides makes Gym send the same quoted message."
-        if opencode_major(opts.opencode.version) < 2
+        f"Here the pin is OpenCode {opts.opencode.version}: `instruction.md` is "
+        '`task["prompt"]` (`instruction_form = "raw"`), and `argv_prompt_quoting` '
+        "in the overrides makes Gym quote it the same way."
+        if instruction_form(opts.opencode) == "raw"
         else (
-            "Gym can do the same only with `argv_prompt_quoting`, which it "
-            f"refuses for OpenCode {opts.opencode.version} (opencode_agent/app.py"
-            ":1949-1961 at Gym `5398501`). So Gym's first user message is "
-            "`instruction.md` without the quotes: a known difference from ours."
+            f"Here the pin is OpenCode {opts.opencode.version}. Gym refuses "
+            "`argv_prompt_quoting` for OpenCode 2 (opencode_agent/app.py:1949-1961 "
+            "at Gym `5398501`) and sends `instruction.md` to `opencode run` on "
+            "stdin as it is (app.py:3347, opencode2/config.py:157). So "
+            "`instruction.md` holds the quoted message itself "
+            '(`instruction_form = "quoted"`).'
         )
     )
     (folder / "NOTES.md").write_text(

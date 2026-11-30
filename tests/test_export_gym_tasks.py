@@ -46,12 +46,17 @@ def task(cfg: dict[str, Any], name: str) -> dict[str, Any]:
     return next(t for t in cfg["task"] if t["name"] == name)
 
 
+#: A stand-in OpenCode 2 version. Not the client image's pin, which the
+#: exporter reads from its Dockerfile and which moves (#1599).
+FAKE_V2 = "2.0.0"
+
+
 @pytest.fixture
 def pin(tmp_path: pathlib.Path) -> ex.OpenCodePin:
     """A stand-in OpenCode binary: the tests build no image."""
     binary = tmp_path / "opencode-bin"
-    binary.write_bytes(b"#!/bin/sh\necho 2.4.2\n")
-    return ex.OpenCodePin("2.4.2", binary, ex.sha256_of(binary))
+    binary.write_bytes(b"#!/bin/sh\necho fake\n")
+    return ex.OpenCodePin(FAKE_V2, binary, ex.sha256_of(binary))
 
 
 def options(
@@ -86,6 +91,39 @@ def test_replay_instruction_is_run_py_prompt(cfg: dict[str, Any]) -> None:
     assert got == t["prompt"]
     argv = harness.opencode_argv(t, {"opencode_model": "a/b"}, "/w", major=2)
     assert argv[-1] == got
+
+
+def test_argv_prompt_is_our_opencode_quoting() -> None:
+    assert ex.argv_prompt('add a "?" button') == '"add a \\"?\\" button"'
+    assert ex.argv_prompt("one-word") == "one-word"
+
+
+def test_opencode2_instruction_is_the_quoted_user_message(
+    cfg: dict[str, Any], pin: ex.OpenCodePin
+) -> None:
+    """A real prompt with double quotes: the form req227 recorded (#1168)."""
+    t = task(cfg, "replay-search-operators")
+    assert '"?"' in t["prompt"]
+    got = ex.instruction_for(t, pin)
+    assert got.startswith('"Search covers only the full-text index')
+    assert 'Also add a \\"?\\" help button' in got
+    assert got.endswith('Do not modify any test."')
+    assert got == '"' + t["prompt"].replace('"', '\\"') + '"'
+    assert ex.instruction_form(pin) == "quoted"
+
+
+def test_opencode1_instruction_is_the_raw_prompt(
+    cfg: dict[str, Any], pin: ex.OpenCodePin
+) -> None:
+    one = ex.OpenCodePin("1.19.6", pin.binary, pin.sha256)
+    t = task(cfg, "replay-search-operators")
+    assert ex.instruction_for(t, one) == t["prompt"]
+    assert ex.instruction_form(one) == "raw"
+
+
+def test_overrides_pin_the_agent_timeout_to_run_py(pin: ex.OpenCodePin) -> None:
+    agent = agent_block(ex.gym_overrides("linux/arm64", pin))
+    assert agent["timeout"] == ex.step_timeout() == 1800
 
 
 def test_hidden_task_prompt_keeps_the_notice(cfg: dict[str, Any]) -> None:
@@ -366,19 +404,19 @@ def npm_fake(
 
 def test_fetch_opencode_checks_the_registry_digest(tmp_path: pathlib.Path) -> None:
     binary = b"\x7fELF fake opencode"
-    got = ex.fetch_opencode("2.4.2", "linux/arm64", tmp_path, npm_fake(binary, "2.4.2"))
+    got = ex.fetch_opencode(FAKE_V2, "linux/arm64", tmp_path, npm_fake(binary, FAKE_V2))
     assert got.binary.read_bytes() == binary
     assert got.sha256 == hashlib.sha256(binary).hexdigest()
     assert got.binary.stat().st_mode & 0o111
     # Cached: a second export does not download again.
-    again = ex.fetch_opencode("2.4.2", "linux/arm64", tmp_path, lambda url: b"")
+    again = ex.fetch_opencode(FAKE_V2, "linux/arm64", tmp_path, lambda url: b"")
     assert again == got
 
 
 def test_fetch_opencode_refuses_a_bad_digest(tmp_path: pathlib.Path) -> None:
     with pytest.raises(SystemExit, match="download refused"):
         ex.fetch_opencode(
-            "2.4.2", "linux/arm64", tmp_path, npm_fake(b"x", "2.4.2", corrupt=True)
+            FAKE_V2, "linux/arm64", tmp_path, npm_fake(b"x", FAKE_V2, corrupt=True)
         )
     assert not list(tmp_path.glob("opencode-*-linux-arm64"))
 
@@ -398,7 +436,8 @@ def test_overrides_parse_into_gym_keys(pin: ex.OpenCodePin) -> None:
     agent = agent_block(data)
     assert set(agent) <= ex.GYM_AGENT_KEYS
     assert agent == {
-        "opencode_version": "2.4.2",
+        "timeout": 1800,
+        "opencode_version": FAKE_V2,
         "sandbox_executable_path": "/opt/opencode/opencode",
         "sandbox_executable_sha256": pin.sha256,
         "session_project_config": True,
@@ -414,7 +453,9 @@ def test_overrides_quote_the_prompt_only_for_opencode_1(
     assert agent_block(ex.gym_overrides("linux/arm64", one))["argv_prompt_quoting"]
     two = agent_block(ex.gym_overrides("linux/arm64", pin))
     assert "argv_prompt_quoting" not in two
-    assert "argv_prompt_quoting is OFF" in ex.overrides_text("linux/arm64", pin)
+    text = ex.overrides_text("linux/arm64", pin)
+    assert "argv_prompt_quoting is off" in text
+    assert "instruction.md holds the quoted prompt" in text
 
 
 def test_overrides_carry_the_command_line_and_the_timeout_rule(
@@ -513,11 +554,13 @@ def test_excised_file_equals_run_py_excision(
     repo = folder / "environment" / "repo"
     assert git(repo, "log", "--format=%s") == "benchmark: f removed"
     assert (folder / "solution" / "files" / "src" / "m.py").read_text() == MOD_C
-    assert (folder / "instruction.md").read_bytes() == b"Implement f."
+    # An OpenCode 2 pin: the file is the quoted user message.
+    assert (folder / "instruction.md").read_bytes() == b'"Implement f."'
     meta = json.loads((folder / "tests" / "meta.json").read_text())
     assert meta["base"] == git(repo, "rev-parse", "HEAD")
     assert meta["visible_argv"] == ["uv", "run", "pytest", "-q", "tests/test_m.py"]
     assert meta["allow_branch"] is False
+    assert meta["instruction_form"] == "quoted"
     assert (
         "#   uv run pytest -q tests/test_m.py\n"
         in (folder / "tests" / "test.sh").read_text()
@@ -527,7 +570,8 @@ def test_excised_file_equals_run_py_excision(
     assert toml["environment"]["workdir"] == "/workspace/fake-excise"
     assert toml["environment"]["memory_mb"] == 12288
     assert toml["metadata"]["build_platform"] == "linux/arm64"
-    assert toml["metadata"]["opencode_version"] == "2.4.2"
+    assert toml["metadata"]["opencode_version"] == FAKE_V2
+    assert toml["metadata"]["instruction_form"] == "quoted"
     dockerfile = (folder / "environment" / "Dockerfile").read_text()
     assert "FROM --platform=linux/arm64 ubuntu:" in dockerfile
     assert "RUN uv sync --frozen\n" in dockerfile
