@@ -122,6 +122,16 @@ def check(folder: pathlib.Path, keep: bool) -> dict[str, Any]:
         row["why"] = (built.stderr.strip().splitlines() or ["?"])[-1][:200]
         return row
     try:
+        # The pinned OpenCode the overrides point Gym at (export_gym_tasks.py).
+        ver = subprocess.run(
+            ["docker", "run", "--rm", image, "/opt/opencode/opencode", "--version"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=RUN_TIMEOUT,
+            check=False,
+        )
+        row["opencode"] = (ver.stdout.strip() or ver.stderr.strip())[:40]
         start, start_json, start_tail = run_in_image(
             image, folder, "bash /tests/test.sh", with_solution=False
         )
@@ -165,12 +175,12 @@ def counts(data: dict[str, Any]) -> str:
 
 def table(rows: list[dict[str, Any]]) -> list[str]:
     out = [
-        "| task | image built | build s | starting tree fails | oracle passes | ok |",
-        "|---|---|---|---|---|---|",
+        "| task | image built | build s | opencode | starting tree fails | oracle passes | ok |",
+        "|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         if r.get("skipped"):
-            out.append(f"| {r['task']} | not run ({r['skipped']}) | | | | |")
+            out.append(f"| {r['task']} | not run ({r['skipped']}) | | | | | |")
             continue
         start = (
             f"reward {r.get('start_reward')} ({counts(r.get('start', {}))})"
@@ -180,7 +190,7 @@ def table(rows: list[dict[str, Any]]) -> list[str]:
         oracle = f"reward {r.get('oracle_reward')} ({counts(r.get('oracle', {}))})"
         out.append(
             f"| {r['task']} | {'yes' if r.get('built') else 'no'} | "
-            f"{r.get('build_s')} | {start} | {oracle if r.get('built') else ''} | "
+            f"{r.get('build_s')} | {r.get('opencode', '')} | {start} | {oracle if r.get('built') else ''} | "
             f"{'ok' if ok(r) else 'FAIL'} |"
         )
     return out
