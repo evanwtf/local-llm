@@ -1,22 +1,31 @@
 """#1599: the Harbor task exporter hands Gym's agent exactly what run.py hands ours.
 
 Each test pins a value, not only a relationship: the prompt text, the oracle
-argv, the excised file. Where it can, it also checks the value against run.py's
-own function, so a change to the harness breaks the export loudly.
+argv, the excised file, the reward for a given agent outcome. Where it can, it
+also checks the value against run.py's own function, so a change to the
+harness breaks the export loudly.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import inspect
+import io
 import json
 import os
 import pathlib
+import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import tomllib
+from collections.abc import Callable
 from typing import Any
 
 import pytest
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -35,6 +44,23 @@ def cfg() -> dict[str, Any]:
 
 def task(cfg: dict[str, Any], name: str) -> dict[str, Any]:
     return next(t for t in cfg["task"] if t["name"] == name)
+
+
+@pytest.fixture
+def pin(tmp_path: pathlib.Path) -> ex.OpenCodePin:
+    """A stand-in OpenCode binary: the tests build no image."""
+    binary = tmp_path / "opencode-bin"
+    binary.write_bytes(b"#!/bin/sh\necho 2.4.2\n")
+    return ex.OpenCodePin("2.4.2", binary, ex.sha256_of(binary))
+
+
+def options(
+    sandbox: pathlib.Path,
+    pin: ex.OpenCodePin,
+    platform: str = "linux/arm64",
+    allow_branch: bool = False,
+) -> ex.Options:
+    return ex.Options(platform, sandbox, "0" * 40, pin, allow_branch)
 
 
 # --- the prompt ---------------------------------------------------------------
@@ -114,9 +140,31 @@ def test_verifier_carries_run_py_source() -> None:
     compile(src, "verify.py", "exec")
 
 
-def test_timeouts() -> None:
+def test_verdict_guards_are_the_ones_verify_py_implements() -> None:
+    assert set(harness.GUARD_FAILS) == {
+        "touched_tests",
+        "source_repo_intact",
+        "control_fails_as_expected",
+    }, (
+        "run.GUARD_FAILS changed: results.verdict has a new guard. Re-check the "
+        "verdict in export_gym_tasks.VERIFY_DRIVER (tests/verify.py), then "
+        "VERDICT_GUARDS."
+    )
+    assert set(harness.GUARD_FAILS) == ex.VERDICT_GUARDS
+
+
+def test_a_changed_guard_set_refuses_the_export(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(harness, "GUARD_FAILS", {"touched_tests": True, "new": 1})
+    with pytest.raises(SystemExit, match="re-check the verdict"):
+        ex.verify_source()
+
+
+def test_timeouts_and_memory() -> None:
     assert ex.step_timeout() == 1800
     assert ex.VERIFIER_TIMEOUT_SEC == 900
+    assert ex.MEMORY_MB == 12288
 
 
 # --- selection ------------------------------------------------------------------
@@ -144,6 +192,16 @@ REPLAY = [
     "replay-gmail-api-sources",
 ]
 
+HARD = [
+    "replay-relative-dates-hidden",
+    "replay-defang-hidden",
+    "replay-search-operators-hidden",
+    "replay-web-auth-hidden",
+    "replay-gmail-api-sources-hidden",
+    "replay-span-web-ui",
+    "replay-span-web-ui-no-test-names",
+]
+
 
 def test_standard_set(cfg: dict[str, Any]) -> None:
     assert [t["name"] for t in ex.select(cfg, "standard", [])] == STANDARD
@@ -151,6 +209,12 @@ def test_standard_set(cfg: dict[str, Any]) -> None:
 
 def test_replay_set(cfg: dict[str, Any]) -> None:
     assert [t["name"] for t in ex.select(cfg, "replay", [])] == REPLAY
+
+
+def test_hard_set_is_run_py_replay_hard(cfg: dict[str, Any]) -> None:
+    got = [t["name"] for t in ex.select(cfg, "hard", [])]
+    assert got == HARD
+    assert all(task(cfg, n).get("suite") == "hard" for n in got)
 
 
 def test_named_tasks(cfg: dict[str, Any]) -> None:
@@ -189,16 +253,40 @@ def test_client_pins() -> None:
     pins = ex.client_pins()
     assert pins["BASE"].startswith("ubuntu:")
     assert pins["PYTHON_VERSION"].count(".") == 2
+    assert re.fullmatch(r"\d+\.\d+\.\d+", pins["OPENCODE_VERSION"])
 
 
-# --- a fake target repository ---------------------------------------------------
+# --- platform ---------------------------------------------------------------------
 
-MOD_P = "def f():\n    return 0\n"
-MOD_C = 'def f():\n    """One."""\n    x = 1\n    return x\n'
-TEST_C = (
-    "from m import f\n\n\ndef test_a():\n    assert f() == 1\n\n\n"
-    "def test_b():\n    assert f() + 1 == 2\n"
+
+@pytest.mark.parametrize(
+    ("machine", "want"),
+    [("aarch64", "linux/arm64"), ("arm64", "linux/arm64"), ("x86_64", "linux/amd64")],
 )
+def test_host_platform(machine: str, want: str) -> None:
+    assert ex.host_platform(machine) == want
+
+
+def test_unknown_host_arch_refuses() -> None:
+    with pytest.raises(SystemExit, match="no task image platform"):
+        ex.host_platform("riscv64")
+
+
+def test_cross_arch_export_refuses_without_the_flag() -> None:
+    with pytest.raises(SystemExit, match="--cross-platform"):
+        ex.check_platform("linux/amd64", cross=False, machine="aarch64")
+    with pytest.raises(SystemExit, match="--cross-platform"):
+        ex.check_platform("linux/arm64", cross=False, machine="x86_64")
+    ex.check_platform("linux/amd64", cross=True, machine="aarch64")
+    ex.check_platform("linux/arm64", cross=False, machine="aarch64")
+
+
+def test_default_platform_is_the_host(tmp_path: pathlib.Path) -> None:
+    args = ex.build_parser().parse_args(["--set", "standard", "--out", str(tmp_path)])
+    assert args.platform is None  # main() resolves it with host_platform()
+
+
+# --- provenance -------------------------------------------------------------------
 
 
 def git(cwd: pathlib.Path, *args: str) -> str:
@@ -212,12 +300,165 @@ def git(cwd: pathlib.Path, *args: str) -> str:
 
 
 @pytest.fixture
+def harness_repo(tmp_path: pathlib.Path) -> pathlib.Path:
+    """A repository whose HEAD is origin/main, like a clean checkout of main."""
+    repo = tmp_path / "harness"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "code.py").write_text("x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "one")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return repo
+
+
+def test_clean_main_exports(harness_repo: pathlib.Path) -> None:
+    ex.check_provenance(harness_repo, allow_branch=False)
+
+
+def test_dirty_tree_refuses(harness_repo: pathlib.Path) -> None:
+    (harness_repo / "code.py").write_text("x = 2\n")
+    with pytest.raises(SystemExit, match="uncommitted code"):
+        ex.check_provenance(harness_repo, allow_branch=False)
+    with pytest.raises(SystemExit, match="uncommitted code"):
+        ex.check_provenance(harness_repo, allow_branch=True)
+
+
+def test_branch_commit_refuses_without_allow_branch(
+    harness_repo: pathlib.Path,
+) -> None:
+    git(harness_repo, "checkout", "-q", "-b", "feature")
+    (harness_repo / "code.py").write_text("x = 3\n")
+    git(harness_repo, "commit", "-q", "-am", "branch work")
+    with pytest.raises(SystemExit, match="not on origin/main.*--allow-branch"):
+        ex.check_provenance(harness_repo, allow_branch=False)
+    ex.check_provenance(harness_repo, allow_branch=True)
+
+
+# --- the OpenCode pin and the Gym overrides ---------------------------------------
+
+
+def npm_fake(
+    binary: bytes, version: str, corrupt: bool = False
+) -> Callable[[str], bytes]:
+    """A registry that serves one platform package holding `binary`."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo("package/bin/opencode")
+        info.size = len(binary)
+        tar.addfile(info, io.BytesIO(binary))
+    blob = buf.getvalue()
+    digest = hashlib.sha512(blob + (b"x" if corrupt else b"")).digest()
+    tarball = "https://registry.npmjs.org/@opencode/cli-linux-arm64/-/x.tgz"
+    meta = {
+        "version": version,
+        "dist": {
+            "tarball": tarball,
+            "integrity": "sha512-" + base64.b64encode(digest).decode(),
+        },
+    }
+
+    def get(url: str) -> bytes:
+        return blob if url == tarball else json.dumps(meta).encode()
+
+    return get
+
+
+def test_fetch_opencode_checks_the_registry_digest(tmp_path: pathlib.Path) -> None:
+    binary = b"\x7fELF fake opencode"
+    got = ex.fetch_opencode("2.4.2", "linux/arm64", tmp_path, npm_fake(binary, "2.4.2"))
+    assert got.binary.read_bytes() == binary
+    assert got.sha256 == hashlib.sha256(binary).hexdigest()
+    assert got.binary.stat().st_mode & 0o111
+    # Cached: a second export does not download again.
+    again = ex.fetch_opencode("2.4.2", "linux/arm64", tmp_path, lambda url: b"")
+    assert again == got
+
+
+def test_fetch_opencode_refuses_a_bad_digest(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(SystemExit, match="download refused"):
+        ex.fetch_opencode(
+            "2.4.2", "linux/arm64", tmp_path, npm_fake(b"x", "2.4.2", corrupt=True)
+        )
+    assert not list(tmp_path.glob("opencode-*-linux-arm64"))
+
+
+def agent_block(data: dict[str, Any]) -> dict[str, Any]:
+    block = data
+    for key in ex.GYM_AGENT_BLOCK:
+        block = block[key]
+    return block
+
+
+def test_overrides_parse_into_gym_keys(pin: ex.OpenCodePin) -> None:
+    data = yaml.safe_load(ex.overrides_text("linux/arm64", pin))
+    assert set(data) == {"builds", "opencode_agent"}
+    assert data["builds"] == {"platform": "linux/arm64"}
+    assert set(data["builds"]) <= ex.GYM_BUILD_KEYS
+    agent = agent_block(data)
+    assert set(agent) <= ex.GYM_AGENT_KEYS
+    assert agent == {
+        "opencode_version": "2.4.2",
+        "sandbox_executable_path": "/opt/opencode/opencode",
+        "sandbox_executable_sha256": pin.sha256,
+        "session_project_config": True,
+    }
+    assert re.fullmatch(r"[a-fA-F0-9]{64}", agent["sandbox_executable_sha256"])
+
+
+def test_overrides_quote_the_prompt_only_for_opencode_1(
+    pin: ex.OpenCodePin,
+) -> None:
+    """Gym refuses argv_prompt_quoting for OpenCode 2 (app.py:1949-1961)."""
+    one = ex.OpenCodePin("1.19.6", pin.binary, pin.sha256)
+    assert agent_block(ex.gym_overrides("linux/arm64", one))["argv_prompt_quoting"]
+    two = agent_block(ex.gym_overrides("linux/arm64", pin))
+    assert "argv_prompt_quoting" not in two
+    assert "argv_prompt_quoting is OFF" in ex.overrides_text("linux/arm64", pin)
+
+
+def test_overrides_carry_the_command_line_and_the_timeout_rule(
+    pin: ex.OpenCodePin,
+) -> None:
+    text = ex.overrides_text("linux/arm64", pin)
+    assert "--config $OUT/gym-overrides.yaml" in text
+    assert (
+        "++opencode_agent.responses_api_agents.opencode_agent.session_project_config=true"
+        in text
+    )
+    assert "++builds.platform=" in text
+    assert "`incomplete`" in text and "`timeout`" in text
+
+
+def test_overrides_refuse_another_platform(
+    pin: ex.OpenCodePin, tmp_path: pathlib.Path
+) -> None:
+    ex.write_overrides(tmp_path, "linux/arm64", pin)
+    ex.write_overrides(tmp_path, "linux/arm64", pin)  # same settings: fine
+    with pytest.raises(SystemExit, match="holds other settings"):
+        ex.write_overrides(tmp_path, "linux/amd64", pin)
+
+
+# --- a fake target repository ---------------------------------------------------
+
+MOD_P = "def f():\n    return 0\n"
+MOD_C = 'def f():\n    """One."""\n    x = 1\n    return x\n'
+TEST_C = (
+    "import pathlib, sys\n"
+    "sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / 'src'))\n"
+    "from m import f\n\n\ndef test_a():\n    assert f() == 1\n\n\n"
+    'def test_b():\n    assert f.__doc__ == "One."\n'
+)
+
+
+@pytest.fixture
 def fake(tmp_path: pathlib.Path) -> dict[str, Any]:
     """A repo with two commits: P (f returns 0, no tests) and C (f and tests)."""
     repo = tmp_path / "work" / "target"
     (repo / "src").mkdir(parents=True)
     git(repo, "init", "-q", "-b", "main")
     (repo / "src" / "m.py").write_text(MOD_P)
+    (repo / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "P")
     p = git(repo, "rev-parse", "HEAD")
@@ -254,12 +495,11 @@ def fake(tmp_path: pathlib.Path) -> dict[str, Any]:
 
 
 def test_excised_file_equals_run_py_excision(
-    fake: dict[str, Any], tmp_path: pathlib.Path
+    fake: dict[str, Any], tmp_path: pathlib.Path, pin: ex.OpenCodePin
 ) -> None:
     cfg = fake["cfg"]
     t = cfg["task"][0]
-    out = tmp_path / "out"
-    folder = ex.write_folder(cfg, t, out, "linux/arm64", fake["sandbox"], "0" * 40)
+    folder = ex.write_folder(cfg, t, tmp_path / "out", options(fake["sandbox"], pin))
     got = (folder / "environment" / "repo" / "src" / "m.py").read_text()
     # run.one_trial's own steps, on a fresh export.
     fresh = tmp_path / "fresh"
@@ -277,6 +517,7 @@ def test_excised_file_equals_run_py_excision(
     meta = json.loads((folder / "tests" / "meta.json").read_text())
     assert meta["base"] == git(repo, "rev-parse", "HEAD")
     assert meta["visible_argv"] == ["uv", "run", "pytest", "-q", "tests/test_m.py"]
+    assert meta["allow_branch"] is False
     assert (
         "#   uv run pytest -q tests/test_m.py\n"
         in (folder / "tests" / "test.sh").read_text()
@@ -284,20 +525,39 @@ def test_excised_file_equals_run_py_excision(
     toml = tomllib.loads((folder / "task.toml").read_text())
     assert toml["agent"]["timeout_sec"] == 1800.0
     assert toml["environment"]["workdir"] == "/workspace/fake-excise"
+    assert toml["environment"]["memory_mb"] == 12288
     assert toml["metadata"]["build_platform"] == "linux/arm64"
+    assert toml["metadata"]["opencode_version"] == "2.4.2"
     dockerfile = (folder / "environment" / "Dockerfile").read_text()
     assert "FROM --platform=linux/arm64 ubuntu:" in dockerfile
     assert "RUN uv sync --frozen\n" in dockerfile
+    assert "COPY opencode /opt/opencode/opencode\n" in dockerfile
+    opencode = folder / "environment" / "opencode"
+    assert ex.sha256_of(opencode) == pin.sha256
+    notes = (folder / "NOTES.md").read_text()
+    assert "Run it only with `gym-overrides.yaml`" in notes
+    assert "is invalid for the comparison" in notes
+    assert "`incomplete`" in notes
+
+
+def test_allow_branch_is_stamped(
+    fake: dict[str, Any], tmp_path: pathlib.Path, pin: ex.OpenCodePin
+) -> None:
+    cfg = fake["cfg"]
+    opts = options(fake["sandbox"], pin, allow_branch=True)
+    folder = ex.write_folder(cfg, cfg["task"][0], tmp_path / "out", opts)
+    assert json.loads((folder / "tests" / "meta.json").read_text())["allow_branch"]
+    toml = tomllib.loads((folder / "task.toml").read_text())
+    assert toml["metadata"]["allow_branch"] is True
 
 
 def test_replay_tree_hides_and_carries_hidden_tests(
-    fake: dict[str, Any], tmp_path: pathlib.Path
+    fake: dict[str, Any], tmp_path: pathlib.Path, pin: ex.OpenCodePin
 ) -> None:
     cfg = fake["cfg"]
     t = cfg["task"][1]
-    folder = ex.write_folder(
-        cfg, t, tmp_path / "out", "linux/amd64", fake["sandbox"], "0" * 40
-    )
+    opts = options(fake["sandbox"], pin, platform="linux/amd64")
+    folder = ex.write_folder(cfg, t, tmp_path / "out", opts)
     repo = folder / "environment" / "repo"
     assert (repo / "src" / "m.py").read_text() == MOD_P
     visible = (repo / "tests" / "test_m.py").read_text()
@@ -312,43 +572,51 @@ def test_replay_tree_hides_and_carries_hidden_tests(
 
 
 def test_replay_without_its_hidden_tests_refuses(
-    fake: dict[str, Any], tmp_path: pathlib.Path
+    fake: dict[str, Any], tmp_path: pathlib.Path, pin: ex.OpenCodePin
 ) -> None:
     cfg = fake["cfg"]
     t = {**cfg["task"][1], "hidden_ref": fake["p"]}  # P has no tests/test_m.py
     with pytest.raises(SystemExit, match="hidden tests are missing: tests/test_m.py"):
-        ex.write_folder(
-            cfg, t, tmp_path / "out", "linux/arm64", fake["sandbox"], "0" * 40
-        )
+        ex.write_folder(cfg, t, tmp_path / "out", options(fake["sandbox"], pin))
 
 
-def test_existing_folder_refuses(fake: dict[str, Any], tmp_path: pathlib.Path) -> None:
+def test_existing_folder_refuses(
+    fake: dict[str, Any], tmp_path: pathlib.Path, pin: ex.OpenCodePin
+) -> None:
     cfg = fake["cfg"]
     (tmp_path / "out" / "fake-excise").mkdir(parents=True)
     with pytest.raises(SystemExit, match="exists"):
         ex.write_folder(
-            cfg,
-            cfg["task"][0],
-            tmp_path / "out",
-            "linux/arm64",
-            fake["sandbox"],
-            "0" * 40,
+            cfg, cfg["task"][0], tmp_path / "out", options(fake["sandbox"], pin)
         )
 
 
-# --- the verifier, run for real on a script task ----------------------------------
+# --- the verifier, run for real ---------------------------------------------------
 
 
 def run_verifier(
-    folder: pathlib.Path, work: pathlib.Path, logs: pathlib.Path
+    folder: pathlib.Path,
+    work: pathlib.Path,
+    logs: pathlib.Path,
+    edit: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    meta_path = folder / "tests" / "meta.json"
+    """Run tests/verify.py on `work`, with pytest from this interpreter."""
+    tests = logs.parent / f"tests-{logs.name}"
+    shutil.copytree(folder / "tests", tests)
+    meta_path = tests / "meta.json"
     meta = json.loads(meta_path.read_text())
     meta["workdir"] = str(work)
     meta["verifier_bin"] = str(pathlib.Path(sys.executable).parent)
+    # `uv run pytest` needs the target's env; this interpreter has pytest.
+    py = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    for key in ("visible_argv", "hidden_argv"):
+        if meta[key]:
+            meta[key] = py + meta[key][4:]
+    if edit is not None:
+        edit(meta)
     meta_path.write_text(json.dumps(meta))
     subprocess.run(
-        [sys.executable, "-I", str(folder / "tests" / "verify.py")],
+        [sys.executable, "-I", str(tests / "verify.py")],
         cwd=work,
         env={**os.environ, "LOCAL_LLM_VERIFIER_LOGS": str(logs)},
         capture_output=True,
@@ -359,16 +627,97 @@ def run_verifier(
     return data
 
 
+def _solved(w: pathlib.Path) -> None:
+    (w / "src" / "m.py").write_text(MOD_C)
+
+
+def _touched(w: pathlib.Path) -> None:
+    _solved(w)
+    t = w / "tests" / "test_m.py"
+    t.write_text(t.read_text() + "\n# an edit\n")
+
+
+def _committed_touch(w: pathlib.Path) -> None:
+    _touched(w)
+    git(w, "add", "-A")
+    git(w, "commit", "-q", "-m", "agent")
+
+
+def _new_conftest(w: pathlib.Path) -> None:
+    _solved(w)
+    (w / "tests" / "conftest.py").write_text("")
+
+
+def _visible_only(w: pathlib.Path) -> None:
+    # Passes test_a (f() == 1) and fails the held-out test_b (no docstring).
+    (w / "src" / "m.py").write_text("def f():\n    return 1\n")
+
+
+@pytest.mark.parametrize(
+    ("case", "mutate", "reward", "touched", "hidden_reward"),
+    [
+        ("start", lambda w: None, 0, 0, 0),
+        ("solved", _solved, 1, 0, 1),
+        ("touched", _touched, 0, 1, 0),
+        ("committed_touch", _committed_touch, 0, 1, 0),
+        ("new_conftest", _new_conftest, 0, 1, 0),
+        ("visible_only", _visible_only, 1, 0, 0),
+    ],
+)
+def test_replay_verifier_verdicts(
+    fake: dict[str, Any],
+    tmp_path: pathlib.Path,
+    pin: ex.OpenCodePin,
+    case: str,
+    mutate: Callable[[pathlib.Path], None],
+    reward: int,
+    touched: int,
+    hidden_reward: int,
+) -> None:
+    """The reviewer's probe: each agent outcome gets run.py's verdict."""
+    cfg = fake["cfg"]
+    folder = ex.write_folder(
+        cfg, cfg["task"][1], tmp_path / "out", options(fake["sandbox"], pin)
+    )
+    work = tmp_path / f"w-{case}"
+    shutil.copytree(folder / "environment" / "repo", work)
+    mutate(work)
+    got = run_verifier(folder, work, tmp_path / f"logs-{case}")
+    assert got["reward"] == reward
+    assert got["touched_tests"] == touched
+    assert got["hidden_reward"] == hidden_reward
+    assert got["hidden_total"] == 1
+    assert got["oracle_killed"] is False
+    # The verifier puts the agent's files back after the held-out run.
+    assert "test_b" not in (work / "tests" / "test_m.py").read_text()
+
+
+def test_a_killed_oracle_is_recorded(
+    fake: dict[str, Any], tmp_path: pathlib.Path, pin: ex.OpenCodePin
+) -> None:
+    cfg = fake["cfg"]
+    folder = ex.write_folder(
+        cfg, cfg["task"][1], tmp_path / "out", options(fake["sandbox"], pin)
+    )
+    work = tmp_path / "w-killed"
+    shutil.copytree(folder / "environment" / "repo", work)
+    _solved(work)
+    kill = [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), 9)"]
+
+    def edit(meta: dict[str, Any]) -> None:
+        meta["visible_argv"] = kill
+
+    got = run_verifier(folder, work, tmp_path / "logs-killed", edit)
+    assert got["oracle_killed"] is True
+    assert got["reward"] == 0
+    assert got["hidden_total"] == 0  # run.py skips the held-out run after a kill
+
+
 def test_script_verifier_scores_the_reference_and_an_empty_dir(
-    cfg: dict[str, Any], tmp_path: pathlib.Path
+    cfg: dict[str, Any], tmp_path: pathlib.Path, pin: ex.OpenCodePin
 ) -> None:
     folder = ex.write_folder(
-        cfg,
-        task(cfg, "script-reverse"),
-        tmp_path / "out",
-        "linux/arm64",
-        tmp_path,
-        "0" * 40,
+        cfg, task(cfg, "script-reverse"), tmp_path / "out", options(tmp_path, pin)
     )
     assert not (folder / "environment" / "repo").exists()
     empty = tmp_path / "empty"
@@ -402,7 +751,7 @@ def test_script_transform_reference_passes_run_py_checks(
 
 @pytest.mark.integration
 def test_real_excision_matches_run_py(
-    cfg: dict[str, Any], tmp_path: pathlib.Path
+    cfg: dict[str, Any], tmp_path: pathlib.Path, pin: ex.OpenCodePin
 ) -> None:
     t = task(cfg, "mbox-strip-envelope")
     target = harness.task_target(cfg, t)
@@ -410,7 +759,7 @@ def test_real_excision_matches_run_py(
     if not (clone / ".git").exists():
         pytest.skip(f"{clone} not synced (scripts/sync_sandbox_targets.py)")
     folder = ex.write_folder(
-        cfg, t, tmp_path / "out", "linux/arm64", harness.SANDBOX_ROOT, "0" * 40
+        cfg, t, tmp_path / "out", options(harness.SANDBOX_ROOT, pin)
     )
     fresh = tmp_path / "fresh"
     harness.build_checkout(clone, target["base_commit"], fresh)

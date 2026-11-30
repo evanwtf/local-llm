@@ -5,57 +5,77 @@ two harnesses: ours (`benchmarks/agent/run.py`) and NeMo Gym's. Gym runs a task
 as a Harbor task folder. This script writes one folder per task, and every part
 of the folder comes from run.py's own functions, not from a copy of them:
 
-* `instruction.md` is the prompt argument of `run.opencode_argv`, byte for byte.
+* `instruction.md` is `task["prompt"]` byte for byte: the last argument of
+  `run.opencode_argv`. Our OpenCode wraps that argument in double quotes before
+  it sends it (`argv_prompt` in Gym's opencode_agent/app.py); Gym does the same
+  only with `argv_prompt_quoting`, which Gym allows for OpenCode 1 alone.
 * `environment/` holds the starting tree, built the way `run.one_trial` builds
   it: `build_checkout`, then `replay.revert` and `replay.hide` for a replay
   task, or the task's exciser for an excision task, then one git commit. The
-  Dockerfile installs the toolchain of the pinned client image
-  (`docker/opencode-client/Dockerfile`), then runs `uv sync --frozen`
-  (`prepare_env`), the control check and the gates, in run.py's order.
+  Dockerfile installs the toolchain and the OpenCode binary of the pinned
+  client image (`docker/opencode-client/Dockerfile`), then runs
+  `uv sync --frozen` (`prepare_env`), the control check and the gates, in
+  run.py's order.
 * `tests/` grades with run.py's oracle command and its `touched_tests` guard.
   `tests/verify.py` carries the source of `run.oracle_touched`,
   `run.summarize_run`, `run.script_checks` and `replay.counts`, copied with
   `inspect.getsource` at export time. Held-out tests go only in `tests/`.
 * `solution/solve.sh` restores the reference files, for `gym dataset validate`.
 
-What run.py adds outside the prompt (the OpenCode argv, the confinement, the
-memory caps) cannot go in a task folder. Each folder's `NOTES.md` lists it.
+Every export also writes `gym-overrides.yaml` into `--out`: the Gym run config
+(build platform, OpenCode pin, project config). A Gym run without it is not
+comparable. What run.py adds that neither file can carry (confinement, the
+GPU-idle watchdog, the memory kill) is in each folder's `NOTES.md`.
 
 The starting tree is built from the harness's sandbox clones
 (`scripts/sync_sandbox_targets.py`); nothing fetches the target at build time.
+The OpenCode binary is downloaded once per export, from the npm registry,
+exactly as `docker/opencode-client/install_opencode.py` installs it.
 
     uv run python scripts/sync_sandbox_targets.py
     export OUT=$(mktemp -d)
     uv run python scripts/export_gym_tasks.py --set standard --out $OUT
-    uv run python scripts/export_gym_tasks.py --set replay --out $OUT
-    uv run python scripts/export_gym_tasks.py --task replay-defang-hidden --out $OUT
+    uv run python scripts/export_gym_tasks.py --set hard --out $OUT
 
-Gym reads the build platform from its run config, not from `task.toml`. Pass
-`++builds.platform=linux/arm64` (or `linux/amd64`) to `gym eval run`. The
-Dockerfile also pins it in `FROM --platform=`, so a build for the other
-platform fails instead of running a different image.
+The export refuses a dirty tree, and a commit that is not on main unless
+`--allow-branch` (validation only; `meta.json` then says so). The platform
+defaults to the host's. Gym reads it from `builds.platform` in the overrides
+file, not from `task.toml`. A Dockerfile's `FROM --platform=` does not make a
+build for another arch fail: under binfmt it runs emulated. So an export for
+another arch needs `--cross-platform`.
 """
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
+import importlib.util
 import inspect
 import json
 import logging
+import os
 import pathlib
+import platform as host
 import re
 import shlex
+import shutil
 import sys
 import tomllib
 import types
+from collections.abc import Callable
 from typing import Any
+
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 AGENT = ROOT / "benchmarks" / "agent"
 sys.path.insert(0, str(AGENT))
+sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
+import client_container
+import provenance
 import replay
 import run as _run
 
@@ -69,13 +89,25 @@ harness: Any = _run
 TASKS = AGENT / "tasks.toml"
 
 #: The client image the harness runs trials in (#611). The task image copies
-#: its base and its pins, so the trial's `uv sync` resolves the same way.
-CLIENT_DOCKERFILE = ROOT / "docker" / "opencode-client" / "Dockerfile"
+#: its base, its pins and its OpenCode binary.
+CLIENT_DIR = ROOT / "docker" / "opencode-client"
+CLIENT_DOCKERFILE = CLIENT_DIR / "Dockerfile"
 
-#: The Gym commit whose Harbor loader this output was written against.
+#: The Gym commit whose Harbor loader and opencode_agent this was written against.
 GYM_SHA = "539850124dcac5a444fd28217ecd6ab37b2d990b"
 
 PLATFORMS = ("linux/arm64", "linux/amd64")
+
+#: `uname -m` spellings, and the platform each builds natively.
+HOST_PLATFORMS = {
+    "aarch64": "linux/arm64",
+    "arm64": "linux/arm64",
+    "x86_64": "linux/amd64",
+    "amd64": "linux/amd64",
+}
+
+#: The `machine` name install_opencode.py picks a package by, per platform.
+OPENCODE_MACHINE = {"linux/arm64": "aarch64", "linux/amd64": "x86_64"}
 
 #: The OS a task image runs. A task pinned to another platform (the Swift
 #: tasks, `platform = "darwin"`) cannot run in it.
@@ -100,9 +132,55 @@ APT_PACKAGES = (
 #: script task is the harness's, so the verifier puts this one first.
 VERIFIER_BIN = "/opt/verifier/bin"
 
+#: Where the image holds the pinned OpenCode binary. Off PATH: Gym launches it
+#: by `sandbox_executable_path` and checks its sha256 there first.
+OPENCODE_PATH = "/opt/opencode/opencode"
+
 #: Gym runs `test.sh` under this bound. The oracle runs pytest at most twice
 #: (visible, then held-out), each bounded by run.ORACLE_TIMEOUT.
 VERIFIER_TIMEOUT_SEC = 2 * harness.ORACLE_TIMEOUT + 300
+
+#: The client container's memory limit (#680), which bounds the agent and the
+#: oracle together in our trials. `[environment].memory_mb` sets the same.
+MEMORY_MB = round(float(client_container.DEFAULT_MEM_LIMIT_GIB) * 1024)
+
+#: The guards results.verdict() checks, as verify.py implements them. If
+#: run.GUARD_FAILS changes, verify.py's verdict must be checked again.
+VERDICT_GUARDS = frozenset(
+    {"touched_tests", "source_repo_intact", "control_fails_as_expected"}
+)
+
+#: Where the opencode_agent settings sit in Gym's merged config: the instance
+#: block of responses_api_agents/opencode_agent/configs/opencode_agent.yaml.
+GYM_AGENT_BLOCK = ("opencode_agent", "responses_api_agents", "opencode_agent")
+
+#: The OpenCodeAgentConfig fields (responses_api_agents/opencode_agent/app.py
+#: at GYM_SHA) the overrides set:
+#:   814  opencode_version: str = OPENCODE_VERSION
+#:   818  sandbox_executable_path: str | None = None
+#:   819  sandbox_executable_sha256: str | None = Field(pattern=r"^[a-fA-F0-9]{64}$")
+#:   886  session_project_config: bool = False
+#:   915  argv_prompt_quoting: bool = False
+GYM_AGENT_KEYS = frozenset(
+    {
+        "opencode_version",
+        "sandbox_executable_path",
+        "sandbox_executable_sha256",
+        "session_project_config",
+        "argv_prompt_quoting",
+    }
+)
+
+#: Settings app.py:1949-1961 refuses at seed for OpenCode 2 ("... apply only
+#: to OpenCode 1; unset them for OpenCode 2"). Setting one with a 2.x pin
+#: would fail every episode, so the overrides leave it out and NOTES.md says
+#: what that costs.
+GYM_OPENCODE1_ONLY = frozenset({"argv_prompt_quoting"})
+
+#: nemo_gym/data/tasks/harbor/build_options.py at GYM_SHA: BUILD_SETTINGS.
+GYM_BUILD_KEYS = frozenset({"tool", "repository", "platform", "enabled", "force"})
+
+OVERRIDES_FILE = "gym-overrides.yaml"
 
 #: Reference solutions for the script tasks: tasks.toml has none, because a
 #: script task starts from an empty directory and has no answer to restore.
@@ -140,6 +218,26 @@ class ExportError(SystemExit):
     """A task this script refuses to export, with the reason."""
 
 
+@dataclasses.dataclass(frozen=True)
+class OpenCodePin:
+    """The OpenCode binary baked into every image of one export."""
+
+    version: str
+    binary: pathlib.Path
+    sha256: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Options:
+    """Settings shared by every folder of one export."""
+
+    platform: str
+    sandbox_root: pathlib.Path
+    harness_sha: str
+    opencode: OpenCodePin
+    allow_branch: bool = False
+
+
 def step_timeout() -> int:
     """run.py's step timeout: its `--timeout` default (1,800 s, METHODOLOGY §10)."""
     return int(harness.build_parser().parse_args(["--backend", "b"]).timeout)
@@ -157,6 +255,56 @@ def kind_of(task: dict[str, Any]) -> str:
     return "excise"
 
 
+# --- what may be exported, from where -------------------------------------------
+
+
+def check_provenance(root: pathlib.Path, allow_branch: bool) -> None:
+    """Refuse an export the folders could not be traced back to (run.py:7215-7234).
+
+    Tracked changes only, as run.py checks them: an untracked file is not in
+    the harness code the folders are stamped with. A branch commit never
+    reaches main (PRs squash-merge), so its folders would name a commit main
+    does not hold; `--allow-branch` allows that for a validation export.
+    """
+    if provenance.code_is_dirty(root, untracked=False):
+        raise ExportError(
+            f"{root} has uncommitted code. The folders are stamped with the "
+            "harness commit, and a dirty tree is not that commit. Commit first."
+        )
+    if not provenance.on_main(root) and not allow_branch:
+        raise ExportError(
+            f"harness is at {provenance.head(root)}, which is not on "
+            f"{provenance.MAIN_REF}. PRs squash-merge, so main never holds this "
+            "commit and the folders would name a commit nobody can check out "
+            "(#355, #1281). Merge first, or pass --allow-branch for a "
+            "validation export. If the commit is on main, run git fetch."
+        )
+
+
+def host_platform(machine: str | None = None) -> str:
+    """The platform this host builds natively, from `uname -m`."""
+    m = machine or host.machine()
+    if m not in HOST_PLATFORMS:
+        raise ExportError(f"no task image platform for host arch {m!r}")
+    return HOST_PLATFORMS[m]
+
+
+def check_platform(platform: str, cross: bool, machine: str | None = None) -> None:
+    """Refuse a cross-arch export unless asked for by name.
+
+    `FROM --platform=` does not make a build for another arch fail: with
+    binfmt installed, docker builds and runs it emulated, so the images would
+    run slowly and quietly differ from the host the comparison runs on.
+    """
+    native = host_platform(machine)
+    if platform != native and not cross:
+        raise ExportError(
+            f"--platform {platform} is not this host's ({native}). An image for "
+            "another arch builds and runs emulated here, which is not the client "
+            "host of the comparison. Pass --cross-platform if that is intended."
+        )
+
+
 def select(
     cfg: dict[str, Any], set_name: str | None, names: list[str]
 ) -> list[dict[str, Any]]:
@@ -164,8 +312,9 @@ def select(
 
     `standard` is run.py's default matrix with `--targets sandbox` on Linux:
     every task not pinned to another platform, without the replay tasks.
-    `replay` is `--replay`, the #714 set. Both go through
-    `run.select_replay`, which also validates every replay task it returns.
+    `replay` is `--replay` (the #714 set) and `hard` is `--replay-hard` (the
+    #726 set, with the held-out tests). All go through `run.select_replay`,
+    which also validates every replay task it returns.
     """
     by_name = {t["name"]: t for t in cfg["task"]}
     if unknown := [n for n in names if n not in by_name]:
@@ -183,7 +332,10 @@ def select(
     if set_name is None and not names:
         raise ExportError("name a set (--set) or at least one task (--task)")
     args = types.SimpleNamespace(
-        task=names, replay=set_name == "replay", replay_hard=False, targets="sandbox"
+        task=names,
+        replay=set_name == "replay",
+        replay_hard=set_name == "hard",
+        targets="sandbox",
     )
     if set_name == "standard":
         tasks = [
@@ -195,10 +347,10 @@ def select(
         chosen = harness.select_replay(tasks, cfg, args)
         chosen += [by_name[n] for n in names if by_name[n] not in chosen]
         for t in chosen:
-            if errors := replay.validate(t) if replay.is_replay(t) else []:
+            if replay.is_replay(t) and (errors := replay.validate(t)):
                 raise ExportError("\n".join(errors))
         return list(chosen)
-    if set_name == "replay":
+    if set_name in ("replay", "hard"):
         return list(harness.select_replay(cfg["task"], cfg, args))
     return list(harness.select_replay([by_name[n] for n in names], cfg, args))
 
@@ -246,6 +398,9 @@ def source_for(
         )
     harness._sandbox_commit_ok(clone, target["base_commit"])
     return clone
+
+
+# --- the starting tree -----------------------------------------------------------
 
 
 @dataclasses.dataclass
@@ -335,6 +490,9 @@ def build_tree(
     return tree
 
 
+# --- the image -------------------------------------------------------------------
+
+
 def client_pins(dockerfile: pathlib.Path = CLIENT_DOCKERFILE) -> dict[str, str]:
     """The client image's base and `ARG` pins, read from its Dockerfile."""
     text = dockerfile.read_text()
@@ -343,24 +501,72 @@ def client_pins(dockerfile: pathlib.Path = CLIENT_DOCKERFILE) -> dict[str, str]:
     if base is None:
         raise ExportError(f"{dockerfile} has no FROM line")
     pins["BASE"] = base.group(1)
-    for key in ("UV_VERSION", "PYTHON_VERSION", "RIPGREP_VERSION"):
+    for key in ("OPENCODE_VERSION", "UV_VERSION", "PYTHON_VERSION", "RIPGREP_VERSION"):
         if key not in pins:
             raise ExportError(f"{dockerfile} does not pin {key}")
     return pins
 
 
-def dockerfile(
-    cfg: dict[str, Any], task: dict[str, Any], platform: str, harness_sha: str
-) -> str:
+def install_opencode_module() -> types.ModuleType:
+    """docker/opencode-client/install_opencode.py, the client image's installer."""
+    path = CLIENT_DIR / "install_opencode.py"
+    spec = importlib.util.spec_from_file_location("install_opencode", path)
+    if spec is None or spec.loader is None:
+        raise ExportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def sha256_of(path: pathlib.Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def fetch_opencode(
+    version: str,
+    platform: str,
+    cache: pathlib.Path,
+    get: Callable[[str], bytes] | None = None,
+) -> OpenCodePin:
+    """The client image's OpenCode binary for `platform`, downloaded once.
+
+    `install_opencode.install` reads the npm package metadata, refuses a
+    tarball whose sha512 differs from the registry's `dist.integrity`, and
+    extracts `package/bin/opencode`: the file the client image installs. The
+    sha256 that Gym checks in the sandbox is taken from that file.
+    """
+    dest = cache / f"opencode-{version}-{platform.replace('/', '-')}"
+    if not dest.exists():
+        cache.mkdir(parents=True, exist_ok=True)
+        module = install_opencode_module()
+        partial = dest.with_suffix(".partial")
+        kwargs: dict[str, Any] = {"machine": OPENCODE_MACHINE[platform]}
+        if get is not None:
+            kwargs["get"] = get
+        try:
+            module.install(version, str(partial), **kwargs)
+        except module.InstallError as exc:
+            raise ExportError(f"OpenCode {version} download refused: {exc}") from exc
+        partial.rename(dest)
+        logger.info("OpenCode %s for %s downloaded to %s", version, platform, dest)
+    return OpenCodePin(version=version, binary=dest, sha256=sha256_of(dest))
+
+
+def dockerfile(cfg: dict[str, Any], task: dict[str, Any], opts: Options) -> str:
     pins = client_pins()
     workdir = workdir_for(task)
     kind = kind_of(task)
     lines = [
-        f"# Generated by scripts/export_gym_tasks.py (local-llm {harness_sha[:12]})",
+        f"# Generated by scripts/export_gym_tasks.py (local-llm {opts.harness_sha[:12]})",
         f"# for task {task['name']}. Do not edit; export again.",
         "# The toolchain copies docker/opencode-client/Dockerfile (#611), the image",
-        "# the harness runs trials in. OpenCode itself is left out: Gym installs its own.",
-        f"FROM --platform={platform} {pins['BASE']}",
+        "# the harness runs trials in. --platform names the arch to pull; it does",
+        "# not stop an emulated build on another arch (the exporter refuses that).",
+        f"FROM --platform={opts.platform} {pins['BASE']}",
         "",
         "ENV DEBIAN_FRONTEND=noninteractive \\",
         "    PATH=/opt/uv/bin:$PATH \\",
@@ -406,6 +612,11 @@ def dockerfile(
             f"{VERIFIER_BIN}/python3"
         ),
         "",
+        f"# OpenCode {opts.opencode.version}, the client image's binary (npm, checked",
+        "# against the registry). Gym runs it by sandbox_executable_path and checks",
+        f"# its sha256 ({opts.opencode.sha256}).",
+        f"COPY opencode {OPENCODE_PATH}",
+        "",
     ]
     if kind == "script":
         lines += [
@@ -439,6 +650,108 @@ def dockerfile(
     return "\n".join(lines) + "\n"
 
 
+# --- the Gym run config ------------------------------------------------------------
+
+
+def opencode_major(version: str) -> int:
+    return int(version.split(".", 1)[0])
+
+
+def gym_overrides(platform: str, pin: OpenCodePin) -> dict[str, Any]:
+    """The Gym config that makes a Gym run comparable with ours.
+
+    * `builds.platform`: Gym builds for `linux/amd64` unless told otherwise.
+    * The client image's OpenCode, by path and sha256: Gym pins its own
+      release otherwise (OPENCODE_VERSION in app.py).
+    * `session_project_config`: our OpenCode reads the target repository's
+      AGENTS.md; Gym sets OPENCODE_DISABLE_PROJECT_CONFIG=true unless this is
+      on (app.py:437-441, deleted at :3280 and :3356 when it is).
+    * `argv_prompt_quoting`: our OpenCode sends the prompt argument wrapped in
+      double quotes (app.py:326-331 `argv_prompt`). Gym refuses the setting
+      for OpenCode 2 (app.py:1949-1961), so it is set only for a 1.x pin.
+    """
+    agent: dict[str, Any] = {
+        "opencode_version": pin.version,
+        "sandbox_executable_path": OPENCODE_PATH,
+        "sandbox_executable_sha256": pin.sha256,
+        "session_project_config": True,
+        "argv_prompt_quoting": True,
+    }
+    if opencode_major(pin.version) >= 2:
+        for key in GYM_OPENCODE1_ONLY:
+            agent.pop(key)
+    block: dict[str, Any] = agent
+    for key in reversed(GYM_AGENT_BLOCK):
+        block = {key: block}
+    return {"builds": {"platform": platform}, **block}
+
+
+def overrides_text(platform: str, pin: OpenCodePin) -> str:
+    quoting = (
+        "argv_prompt_quoting is on: the user message matches ours."
+        if opencode_major(pin.version) < 2
+        else (
+            f"argv_prompt_quoting is OFF: Gym refuses it for OpenCode {pin.version}\n"
+            "# (app.py:1949-1961). Our OpenCode sends the prompt wrapped in double\n"
+            '# quotes ("..."); Gym sends instruction.md as it is. That is a known\n'
+            "# difference in the first user message of every Gym trial."
+        )
+    )
+    flat = []
+
+    def walk(prefix: str, value: Any) -> None:
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(f"{prefix}.{k}" if prefix else k, v)
+        else:
+            flat.append(f"++{prefix}={json.dumps(value)}")
+
+    walk("", gym_overrides(platform, pin))
+    header = [
+        "# Generated by scripts/export_gym_tasks.py. Do not edit; export again.",
+        f"# NeMo Gym {GYM_SHA[:12]}: the run config that makes a Gym run of these",
+        "# task folders comparable with benchmarks/agent/run.py. A run without it",
+        "# is not comparable, and its rows must not be compared with ours.",
+        "#",
+        "#   gym eval run $OUT --agent opencode_agent --sandbox docker \\",
+        f"#     --config $OUT/{OVERRIDES_FILE} \\",
+        "#     --model-type openai_model --model <model> --model-url <url> \\",
+        "#     --model-api-key <key>",
+        "#",
+        "# The same settings as command-line overrides:",
+        *(f"#   {line}" for line in flat),
+        "#",
+        f"# {quoting}",
+        "#",
+        "# Comparison rule: run.py fails a trial that timed out (results.verdict).",
+        "# Gym verifies after a timed-out OpenCode run too and can score it 1. Score",
+        "# a Gym row as a fail when its response status is `incomplete`, its",
+        "# error_type is `timeout`, or its agent time reached [agent].timeout_sec.",
+        "",
+    ]
+    return "\n".join(header) + yaml.safe_dump(
+        gym_overrides(platform, pin), sort_keys=False
+    )
+
+
+def write_overrides(out: pathlib.Path, platform: str, pin: OpenCodePin) -> pathlib.Path:
+    """Write `gym-overrides.yaml` into `out`; refuse one that disagrees."""
+    path = out / OVERRIDES_FILE
+    text = overrides_text(platform, pin)
+    if path.exists() and yaml.safe_load(path.read_text()) != gym_overrides(
+        platform, pin
+    ):
+        raise ExportError(
+            f"{path} holds other settings (another platform or OpenCode pin); "
+            "export into a fresh --out"
+        )
+    path.write_text(text)
+    return path
+
+
+# --- task.toml and the verifier ------------------------------------------------------
+
+
 def _toml(value: Any) -> str:
     """One TOML value. JSON's string and number forms are valid TOML."""
     if isinstance(value, bool):
@@ -449,27 +762,26 @@ def _toml(value: Any) -> str:
 
 
 def task_toml(
-    task: dict[str, Any],
-    platform: str,
-    harness_sha: str,
-    target: dict[str, Any],
-    base: str | None,
+    task: dict[str, Any], target: dict[str, Any], base: str | None, opts: Options
 ) -> str:
     """`task.toml` with the keys Gym's loader reads at GYM_SHA.
 
     nemo_gym/data/tasks/harbor/models.py (HarborTaskConfig, schema 1.4):
     `[agent].timeout_sec` (default 28800), `[verifier].timeout_sec` (600),
-    `[environment].workdir`, `build_timeout_sec`. The build platform is not a
-    task key there; it is `builds.platform` in the run config
-    (build_options.py). It goes in `[metadata]`, which Gym reads and ignores.
+    `[environment].workdir`, `memory_mb`, `build_timeout_sec`. The build
+    platform is not a task key there; it is `builds.platform` in the run
+    config (build_options.py). It goes in `[metadata]`, which Gym ignores.
     """
     kind = kind_of(task)
     meta: dict[str, Any] = {
         "local_llm_task": task["name"],
         "local_llm_kind": kind,
-        "local_llm_commit": harness_sha,
+        "local_llm_commit": opts.harness_sha,
+        "allow_branch": opts.allow_branch,
         "gym_commit": GYM_SHA,
-        "build_platform": platform,
+        "build_platform": opts.platform,
+        "opencode_version": opts.opencode.version,
+        "gym_overrides": OVERRIDES_FILE,
     }
     if kind != "script":
         meta["target_repo"] = target["repo"]
@@ -479,6 +791,7 @@ def task_toml(
         meta["replay_suite"] = replay.suite(task)
     out = [
         "# Generated by scripts/export_gym_tasks.py. Do not edit; export again.",
+        f"# Run it only with ../{OVERRIDES_FILE}; see NOTES.md.",
         'schema_version = "1.4"',
         "",
         "[task]",
@@ -497,6 +810,9 @@ def task_toml(
         "",
         "[environment]",
         f"workdir = {_toml(workdir_for(task))}",
+        "# client_container.DEFAULT_MEM_LIMIT_GIB: the limit our client container",
+        "# puts on the agent and the oracle together (#680).",
+        f"memory_mb = {MEMORY_MB}",
         "build_timeout_sec = 600.0",
     ]
     return "\n".join(out) + "\n"
@@ -545,13 +861,21 @@ LOGS = pathlib.Path(os.environ.get("LOCAL_LLM_VERIFIER_LOGS", "/logs/verifier"))
 VERIFY_DRIVER = '''
 # --- end of copied source ----------------------------------------------------
 
+#: A pytest the kernel killed: SIGKILL as the child (-9), or through uv (137).
+#: run.tests_pass's memcap reports the same case as oracle_killed (#82).
+KILLED = (-9, 137)
+
 
 def total(c: dict[str, int]) -> int:
     return c["passed"] + c["failed"] + c["errors"]
 
 
-def oracle(argv: list[str], worktree: pathlib.Path) -> tuple[bool, str, dict[str, int]]:
-    """run.tests_pass without the memory cap: (passed, summary, counts)."""
+def oracle(argv: list[str], worktree: pathlib.Path) -> tuple[bool, str, bool]:
+    """run.tests_pass without the memcap watcher: (passed, summary, killed).
+
+    The container's memory limit stands in for the cap; a kill is recorded
+    as oracle_killed, which run.py excludes from every pass rate.
+    """
     env = {**os.environ, "UV_FROZEN": "1"}
     try:
         r = subprocess.run(
@@ -566,12 +890,11 @@ def oracle(argv: list[str], worktree: pathlib.Path) -> tuple[bool, str, dict[str
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return False, f"oracle timed out after {ORACLE_TIMEOUT}s", counts("")
+        return False, f"oracle timed out after {ORACLE_TIMEOUT}s", False
     sys.stdout.write(r.stdout[-4000:])
     sys.stdout.write(r.stderr[-2000:])
-    return r.returncode == 0, summarize_run(r.stdout, r.stderr), counts(
-        r.stdout + "\\n" + r.stderr
-    )
+    killed = r.returncode in KILLED
+    return r.returncode == 0, summarize_run(r.stdout, r.stderr), killed
 
 
 def script_counts(summary: str, n: int) -> dict[str, int]:
@@ -591,6 +914,7 @@ def main() -> int:
     grade: dict[str, Any] = {"task": META["task"]}
     hidden_counts = {"passed": 0, "failed": 0, "skipped": 0, "errors": 0}
     hidden_passed = None
+    killed = hidden_killed = False
     if META["kind"] == "script":
         passed, summary = script_checks(
             worktree, META["entrypoint"], META["checks"], GATE_TIMEOUT
@@ -598,14 +922,17 @@ def main() -> int:
         visible = script_counts(summary, len(META["checks"]))
         touched = False
     else:
-        passed, summary, visible = oracle(META["visible_argv"], worktree)
+        passed, summary, killed = oracle(META["visible_argv"], worktree)
+        # Counted from the summary line, as run.py counts the hidden run
+        # (replay.counts(h_summary)).
+        visible = counts(summary)
         if META["kind"] == "replay":
             # replay.track_new_files, as run.register_new_files calls it.
             run(["git", "add", "--intent-to-add", "--all", "."], worktree)
         touched = oracle_touched(worktree, META["base"])
-        if META["hidden_files"]:
+        if META["hidden_files"] and not killed:
             # replay.hidden_restored: the held-out files go in for one run
-            # and come out again.
+            # and come out again. Skipped after a memory kill, as run.py does.
             saved: dict[pathlib.Path, bytes | None] = {}
             try:
                 for rel in META["hidden_files"]:
@@ -613,7 +940,7 @@ def main() -> int:
                     saved[path] = path.read_bytes() if path.exists() else None
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes((HERE / "hidden" / rel).read_bytes())
-                hidden_passed, h_summary, hidden_counts = oracle(
+                hidden_passed, h_summary, hidden_killed = oracle(
                     META["hidden_argv"], worktree
                 )
             finally:
@@ -622,18 +949,24 @@ def main() -> int:
                         path.unlink(missing_ok=True)
                     else:
                         path.write_bytes(before)
+            hidden_counts = counts(h_summary)
             grade["hidden_pytest"] = h_summary
     # results.verdict: the oracle passed and the agent left the tests alone.
     # The control check ran when the image was built, and the sandbox guard
-    # has no source checkout to watch here.
+    # has no source checkout to watch here. verdict() also fails a trial that
+    # timed out; this verifier cannot see the agent's status, so that rule
+    # belongs to whoever compares the rows (NOTES.md, gym-overrides.yaml).
     reward = 1 if passed and not touched else 0
     grade.update(
         passed=passed,
         pytest=summary,
         touched_tests=touched,
+        oracle_killed=killed,
         visible=visible,
         hidden=hidden_counts if META["hidden_files"] else None,
         hidden_passed=hidden_passed,
+        hidden_oracle_killed=hidden_killed,
+        allow_branch=META.get("allow_branch", False),
         reward=reward,
     )
     hidden_reward = 1 if hidden_passed and not touched else 0
@@ -649,6 +982,8 @@ def main() -> int:
                 "hidden_total": total(hidden_counts),
                 "hidden_reward": hidden_reward,
                 "touched_tests": int(touched),
+                "oracle_killed": killed,
+                "hidden_oracle_killed": hidden_killed,
             }
         )
         + "\\n"
@@ -665,6 +1000,12 @@ if __name__ == "__main__":
 
 def verify_source() -> str:
     """tests/verify.py: the copied run.py source, then a small driver."""
+    if set(harness.GUARD_FAILS) != VERDICT_GUARDS:
+        raise ExportError(
+            f"run.GUARD_FAILS is now {sorted(harness.GUARD_FAILS)}, not "
+            f"{sorted(VERDICT_GUARDS)}. results.verdict changed: re-check the "
+            "verdict in tests/verify.py (VERIFY_DRIVER), then VERDICT_GUARDS."
+        )
     parts = [
         VERIFY_HEADER,
         f"ORACLE_TIMEOUT = {harness.ORACLE_TIMEOUT!r}",
@@ -706,41 +1047,69 @@ NOTES = """\
 Generated by `scripts/export_gym_tasks.py` from local-llm `{sha}`, for NeMo Gym
 `{gym}`. Do not edit; export again.
 
-`instruction.md` is the prompt, byte for byte. Our harness sends it as the last
-argument of this OpenCode call (`run.opencode_argv`, OpenCode 2.x), from the
-trial's directory:
+**Run it only with `{overrides}`** (in the export's `--out`, beside this
+folder). That file sets the build platform, the client image's OpenCode
+{opencode} (by path and sha256) and `session_project_config`. A Gym run without
+it is invalid for the comparison: Gym would build for `linux/amd64`, run its own
+OpenCode, and hide the target repository's AGENTS.md from the agent.
+
+## The prompt
+
+`instruction.md` is `task["prompt"]` byte for byte: the last argument of this
+OpenCode call (`run.opencode_argv`, OpenCode 2.x), run from the trial's
+directory:
 
     opencode run --standalone --model <backend opencode_model> --format json --auto <prompt>
 
-run.py adds no other text to the prompt. These parts of a trial are not in the
-folder, so Gym's run differs from ours on each:
+run.py adds no other text to the prompt. Our OpenCode wraps the argument in
+double quotes before it sends it as the user message. {quoting}
 
+## Timeouts: the comparison rule
+
+`results.verdict` fails a trial that timed out. Gym verifies after a timed-out
+OpenCode run as well (OpenCode returns normally at its time limit), so Gym can
+score a timed-out trial 1, and `tests/verify.py` cannot see the agent's status.
+**Score a Gym row as a fail when its response status is `incomplete`, its
+`error_type` is `timeout`, or its agent time reached `[agent].timeout_sec`**
+({timeout} s, run.py's flat step timeout).
+
+## What has no Gym counterpart
+
+- **GPU-idle watchdog** (#366, #1450, #1453): our trial also ends when the
+  server's GPU sits idle for a window. Gym has only the wall clock.
+- **Oracle memory kill** (#82): run.py caps the oracle at 8 GiB
+  (`run.ORACLE_MEM_CAP_GIB`) and excludes a killed row from every pass rate.
+  Here the container's `memory_mb` = {memory_mb} (our client container's limit)
+  bounds agent and oracle together, and `reward.json` records a kill
+  (exit -9 or 137) as `oracle_killed: true`. Exclude those rows.
+- **A client that never ran** (#503): run.py excludes a trial whose client
+  exited non-zero with no output. Gym's own masking decides this instead.
+- **Wrong-directory check** (#1086, #1149): run.py reads the OpenCode session
+  export and excludes a trial that worked outside its directory.
+- **Confinement.** Our trial runs under `bwrap` (`run.sandboxed`): it cannot
+  read the sandbox clones or the harness. Here the container is the boundary.
 - **OpenCode config.** Our client reads `~/.config/opencode/opencode.json`
   (reference copy: `config/opencode.json`): per-model limits, `reasoning` and
   `temperature` settings, and the model id. Gym writes its own provider and
   permission profile.
-- **System prompt and tools.** OpenCode's own, at the version the client image
-  pins (`client-versions.toml`, `docker/opencode-client/Dockerfile`). Gym pins
-  its own OpenCode version.
-- **Confinement.** Our trial runs under `bwrap` (`run.sandboxed`): it cannot
-  read the sandbox clones or the harness. Here the container is the boundary.
-- **Memory caps.** `run.CLIENT_MEM_CAP_GIB` on the client and 8 GiB
-  (`run.ORACLE_MEM_CAP_GIB`) on the oracle. The verifier here has no cap.
 - **Environment.** The agent gets `run.agent_env`: the caller's environment
   minus `run.LEAKY_ENV`, a private `TMPDIR`, and `<trial>/.venv/bin` first on
   `PATH`. The image sets the same `PATH`; the rest is Gym's.
 - **Working directory.** Ours is `<workdir>/{name}-<backend>-<client>-<trial>`.
   Here it is `{workdir}`.
-- **Step timeout.** {timeout} s of wall clock for the client, plus our GPU-idle
-  stall watchdog (#366). Gym's `[agent].timeout_sec` is the same {timeout} s,
-  with no watchdog.
-- **Build platform.** `{platform}`. Gym takes it from the run config: pass
-  `++builds.platform={platform}`. The Dockerfile pins it in `FROM`, so a build
-  for another platform fails.
 
-Grading: `tests/verify.py` runs `{oracle}` with `UV_FROZEN=1` (run.tests_pass),
-and fails the reward when the agent changed the tests (run.oracle_touched,
-judged against the starting commit `{base}`). {hidden}
+## Build platform
+
+`{platform}`, set by `builds.platform` in `{overrides}`. The Dockerfile's
+`FROM --platform=` names the arch to pull; it does not make a build on another
+arch fail (under binfmt it runs emulated), so the exporter refuses a cross-arch
+export unless `--cross-platform` is given.
+
+## Grading
+
+`tests/verify.py` runs `{oracle}` with `UV_FROZEN=1` (run.tests_pass), and
+fails the reward when the agent changed the tests (run.oracle_touched, judged
+against the starting commit `{base}`). {hidden}
 """
 
 
@@ -748,13 +1117,16 @@ def harness_commit() -> str:
     return str(harness.git(["rev-parse", "HEAD"], ROOT))
 
 
+def _place(src: pathlib.Path, dest: pathlib.Path) -> None:
+    """Put the OpenCode binary in a build context: a hard link where it can."""
+    try:
+        os.link(src, dest)
+    except OSError:
+        shutil.copy2(src, dest)
+
+
 def write_folder(
-    cfg: dict[str, Any],
-    task: dict[str, Any],
-    out: pathlib.Path,
-    platform: str,
-    sandbox_root: pathlib.Path,
-    harness_sha: str,
+    cfg: dict[str, Any], task: dict[str, Any], out: pathlib.Path, opts: Options
 ) -> pathlib.Path:
     """Write one task's Harbor folder under `out`. Returns its path."""
     name = task["name"]
@@ -767,17 +1139,14 @@ def write_folder(
     workdir = workdir_for(task)
     tree = Tree()
     if kind != "script":
-        source = source_for(cfg, task, sandbox_root)
+        source = source_for(cfg, task, opts.sandbox_root)
         tree = build_tree(cfg, task, source, folder / "environment" / "repo")
     else:
         (folder / "environment").mkdir(parents=True)
-    (folder / "environment" / "Dockerfile").write_text(
-        dockerfile(cfg, task, platform, harness_sha)
-    )
+    _place(opts.opencode.binary, folder / "environment" / "opencode")
+    (folder / "environment" / "Dockerfile").write_text(dockerfile(cfg, task, opts))
     (folder / "instruction.md").write_bytes(prompt.encode())
-    (folder / "task.toml").write_text(
-        task_toml(task, platform, harness_sha, target, tree.base or None)
-    )
+    (folder / "task.toml").write_text(task_toml(task, target, tree.base or None, opts))
 
     tests_dir = folder / "tests"
     tests_dir.mkdir()
@@ -796,6 +1165,8 @@ def write_folder(
         "entrypoint": task.get("entrypoint"),
         "checks": task.get("checks"),
         "verifier_bin": VERIFIER_BIN,
+        "harness_commit": opts.harness_sha,
+        "allow_branch": opts.allow_branch,
     }
     (tests_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
     for rel, content in tree.hidden.items():
@@ -844,19 +1215,35 @@ def write_folder(
     hidden_note = (
         f"The {len(hidden)} held-out tests are only in `tests/hidden/` (from "
         f"`{tree.hidden_ref}`); the verifier writes them back for one run, as "
-        "`replay.hidden_restored` does, and records them as `hidden_passed`. "
-        "The reward is the visible verdict, as `results.verdict` is."
+        "`replay.hidden_restored` does, and records them as `hidden_passed` and "
+        "`hidden_reward`. The reward is the visible verdict, as "
+        "`results.verdict` is."
         if hidden
         else ""
+    )
+    quoting = (
+        f"With OpenCode {opts.opencode.version}, `argv_prompt_quoting` in the "
+        "overrides makes Gym send the same quoted message."
+        if opencode_major(opts.opencode.version) < 2
+        else (
+            "Gym can do the same only with `argv_prompt_quoting`, which it "
+            f"refuses for OpenCode {opts.opencode.version} (opencode_agent/app.py"
+            ":1949-1961 at Gym `5398501`). So Gym's first user message is "
+            "`instruction.md` without the quotes: a known difference from ours."
+        )
     )
     (folder / "NOTES.md").write_text(
         NOTES.format(
             name=name,
-            sha=harness_sha[:12],
+            sha=opts.harness_sha[:12],
             gym=GYM_SHA[:12],
+            overrides=OVERRIDES_FILE,
+            opencode=opts.opencode.version,
+            quoting=quoting,
             workdir=workdir,
             timeout=step_timeout(),
-            platform=platform,
+            memory_mb=MEMORY_MB,
+            platform=opts.platform,
             oracle=oracle_text,
             base=tree.base[:12] or "none: a script task has no repository",
             hidden=hidden_note,
@@ -871,15 +1258,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--set",
         dest="set_name",
-        choices=("standard", "replay"),
+        choices=("standard", "replay", "hard"),
         help="standard: run.py's default matrix (--targets sandbox, Linux); "
-        "replay: the --replay set (#714)",
+        "replay: the --replay set (#714); hard: the --replay-hard set (#726)",
     )
     p.add_argument(
         "--task", action="append", default=[], metavar="NAME", help="repeatable"
     )
     p.add_argument("--out", type=pathlib.Path, required=True)
-    p.add_argument("--platform", choices=PLATFORMS, default="linux/arm64")
+    p.add_argument(
+        "--platform", choices=PLATFORMS, default=None, help="default: this host's"
+    )
+    p.add_argument(
+        "--cross-platform",
+        action="store_true",
+        help="allow a --platform other than this host's (it builds emulated)",
+    )
+    p.add_argument(
+        "--allow-branch",
+        action="store_true",
+        help="export from a commit not on main; for validation only, stamped "
+        "in meta.json and task.toml",
+    )
     p.add_argument("--tasks-file", type=pathlib.Path, default=TASKS)
     p.add_argument(
         "--sandbox-root",
@@ -887,19 +1287,47 @@ def build_parser() -> argparse.ArgumentParser:
         default=harness.SANDBOX_ROOT,
         help="where scripts/sync_sandbox_targets.py put the clones",
     )
+    p.add_argument(
+        "--opencode-cache",
+        type=pathlib.Path,
+        default=None,
+        help="where the OpenCode binary is downloaded (default: OUT/.opencode)",
+    )
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logs.configure()
+    platform = args.platform or host_platform()
+    check_platform(platform, args.cross_platform)
+    check_provenance(ROOT, args.allow_branch)
     cfg = load_config(args.tasks_file)
     tasks = select(cfg, args.set_name, args.task)
     args.out.mkdir(parents=True, exist_ok=True)
-    sha = harness_commit()
+    pin = fetch_opencode(
+        client_pins()["OPENCODE_VERSION"],
+        platform,
+        args.opencode_cache or args.out / ".opencode",
+    )
+    write_overrides(args.out, platform, pin)
+    opts = Options(
+        platform=platform,
+        sandbox_root=args.sandbox_root,
+        harness_sha=harness_commit(),
+        opencode=pin,
+        allow_branch=args.allow_branch,
+    )
+    if args.allow_branch:
+        logger.warning("--allow-branch: these folders are for validation only")
     for task in tasks:
-        write_folder(cfg, task, args.out, args.platform, args.sandbox_root, sha)
-    logger.info("exported %d task(s) to %s", len(tasks), args.out)
+        write_folder(cfg, task, args.out, opts)
+    logger.info(
+        "exported %d task(s) to %s; run them with %s",
+        len(tasks),
+        args.out,
+        args.out / OVERRIDES_FILE,
+    )
     return 0
 
 
