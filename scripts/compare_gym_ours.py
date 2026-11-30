@@ -44,7 +44,6 @@ import pathlib
 import random
 import shutil
 import statistics
-import subprocess
 import sys
 import time
 import urllib.request
@@ -54,6 +53,7 @@ from typing import Any
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
+import child
 import llama_log_requests as llr
 
 import logs
@@ -252,17 +252,8 @@ def line_count(path: pathlib.Path) -> int:
 def run_process(
     argv: list[str], cwd: pathlib.Path, env: dict[str, str], log: pathlib.Path
 ) -> int:
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("a") as fh:
-        return subprocess.run(
-            argv,
-            cwd=cwd,
-            env=env,
-            stdout=fh,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        ).returncode
+    # child.run (#268): a stopped driver takes the trial's whole tree down.
+    return child.run(argv, cwd=cwd, log=log, env=env, append=True)
 
 
 def run_trial(s: Setup, t: Trial, seed: int, runner: Runner = run_process) -> Row:

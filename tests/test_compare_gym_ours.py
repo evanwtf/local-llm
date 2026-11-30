@@ -551,3 +551,16 @@ def test_a_trial_with_no_result_is_left_out_of_times_and_pairs(
     o = out["cells"]["t|ours"]
     assert (o["trials"], o["scored"], o["wall_median"]) == (1, 0, None)
     assert out["paired"] == []
+
+
+def test_run_process_appends_to_the_log_and_returns_the_status(
+    tmp_path: pathlib.Path,
+) -> None:
+    log = tmp_path / "logs" / "trial.log"
+    log.parent.mkdir()
+    log.write_text("before\n")
+    rc = cmp.run_process(
+        ["sh", "-c", 'echo "$CMP_X"; exit 3'], tmp_path, {"CMP_X": "hi"}, log
+    )
+    assert rc == 3
+    assert log.read_text() == "before\nhi\n"
