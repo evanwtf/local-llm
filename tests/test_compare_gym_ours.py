@@ -694,6 +694,172 @@ def test_a_gym_rollout_timeout_drops_its_hidden_counts() -> None:
     assert cmp.score("gym", passed)["hidden"] == (6, 10)
 
 
+# --- artifacts never mix (M2) ---------------------------------------------------
+
+
+def test_a_gym_trial_refuses_a_leftover_results_dir(tmp_path: pathlib.Path) -> None:
+    s, _trials = setup(tmp_path)
+    leftover = s.gym_dir / "results" / "harbor" / s.out.name
+    leftover.mkdir(parents=True)
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str], *_a: Any) -> int:
+        calls.append(argv)
+        return 0
+
+    with pytest.raises(cmp.ArtifactClash, match="already exists"):
+        cmp.run_trial(s, cmp.Trial(1, 0, "a", "gym", True), 3, runner=runner)
+    assert calls == []
+
+
+def test_a_rerun_into_an_existing_artifact_dir_is_refused(
+    tmp_path: pathlib.Path,
+) -> None:
+    s, _trials = setup(tmp_path)
+    t = cmp.Trial(1, 0, "a", "gym", True)
+    _calls, runner = fake_runner(s)
+    cmp.run_trial(s, t, 3, runner=runner)  # the first run moves its results in
+    calls2, runner2 = fake_runner(s)
+    with pytest.raises(cmp.ArtifactClash, match="gym-results"):
+        cmp.run_trial(s, t, 3, runner=runner2)
+    assert calls2 == []
+
+
+def test_run_stops_on_an_artifact_clash_and_records_nothing(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    s, trials = setup(tmp_path)
+    (s.gym_dir / "results" / "harbor" / s.out.name).mkdir(parents=True)
+    calls, runner = fake_runner(s)
+    args = args_for(s, trials)
+    args.task = ["a"]
+    with caplog.at_level(logging.ERROR):
+        assert cmp.run(args, runner=runner, probe=lambda _b: True) == 1
+    assert "REFUSED" in caplog.text
+    # The plan may put either arm first; no Gym trial ran, and no Gym row exists.
+    assert not any("--only-tasks" in c for c in calls)
+    assert all(r["arm"] == "ours" for r in cmp.read_rows(trials))
+
+
+def test_a_restart_skips_a_recorded_row_whose_result_is_null(
+    tmp_path: pathlib.Path,
+) -> None:
+    s, trials = setup(tmp_path)
+    lost = {"arm": "gym", "task": "a", "round": 1, "order": 0, "arm_first": True,
+            "seed": 3, "start": 0.0, "end": 1.0, "exit": 1, "result": None, "log": "x"}  # fmt: skip
+    cmp.append_row(trials, lost)
+    calls, runner = fake_runner(s)
+    assert cmp.run(args_for(s, trials), runner=runner, probe=lambda _b: True) == 0
+    # The null-result row counts as done: a rerun needs the row moved aside.
+    assert len(calls) == 3
+    assert ("a", "gym") not in {
+        (c[c.index("--only-tasks") + 1], "gym") for c in calls if "--only-tasks" in c
+    }
+
+
+def test_load_result_matches_the_gym_row_by_task_id(tmp_path: pathlib.Path) -> None:
+    f = tmp_path / "rollouts.jsonl"
+    other = {**gym_pass(), "_ng_task_id": {"task_id": "b"}}
+    mine = {**gym_pass(), "_ng_task_id": {"task_id": "a"}}
+    f.write_text(json.dumps(other) + "\n" + json.dumps(mine) + "\n")
+    assert cmp.load_result({"path": str(f), "line": 1}, task="a") == mine
+    assert cmp.load_result({"path": str(f), "line": 1}, task="c") is None
+    # A row with no task id (the older fixtures) is taken by its line.
+    plain = tmp_path / "plain.jsonl"
+    plain.write_text(json.dumps(gym_pass()) + "\n")
+    assert cmp.load_result({"path": str(plain), "line": 1}, task="a") == gym_pass()
+
+
+# --- notes, duplicates, the abort rule, windows, provenance (L3-L6) -----------
+
+
+def summarize_argv(trials: pathlib.Path, out: pathlib.Path) -> list[str]:
+    return ["summarize", "--trials", str(trials), "--llama-log", str(LOG),
+            "--start-epoch", str(START), "--json", str(out)]  # fmt: skip
+
+
+def test_a_malformed_notes_line_exits_2_without_a_traceback(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    trials = tmp_path / "t.jsonl"
+    trials.write_text(json.dumps(trial("ours", *WINDOW, None)) + "\n")
+    notes = tmp_path / "DISTURBED.txt"
+    notes.write_text("# fine\nt:1:ours=ok\nt:one:gym=bad round\n")
+    with caplog.at_level(logging.ERROR):
+        rc = cmp.main([*summarize_argv(trials, tmp_path / "s.json"),
+                       "--disturbed-file", str(notes)])  # fmt: skip
+    assert rc == 2
+    assert "DISTURBED.txt line 3" in caplog.text
+    assert "Traceback" not in caplog.text
+
+
+def test_duplicate_trial_keys_are_refused(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    trials = tmp_path / "t.jsonl"
+    row = json.dumps(trial("ours", *WINDOW, None))
+    trials.write_text(row + "\n" + row + "\n")
+    with caplog.at_level(logging.ERROR):
+        assert cmp.main(summarize_argv(trials, tmp_path / "s.json")) == 2
+    assert "t r1 ours" in caplog.text
+
+
+def test_the_abort_signature_alone_needs_the_wall_to_reach_the_limit(
+    tmp_path: pathlib.Path,
+) -> None:
+    t, failure = failure_trial(tmp_path)
+    short = {**t, "end": t["start"] + 600.0}
+    sc = cmp.score_gym_failure(short, failure, startup_s=15.8, limit=1800.0)
+    assert sc["passed"] is None
+    assert "600.0 s" in sc["note"] and "1800 s" in sc["note"]
+    # The real row: 1,817.8 s of wall, over the limit, scores 0.
+    assert cmp.score_gym_failure(t, failure, 15.8, 1800.0)["passed"] is False
+
+
+def test_adjacent_windows_never_count_one_request_twice() -> None:
+    # The full run's tightest gap between trials: 0.013 s.
+    a_end, b_start = 100.0, 100.013
+    # Starts in the gap, nearer B, and ends 0.5 s later: inside A's old 1 s
+    # slack and inside B, so the old code counted it in both windows.
+    near_b = llr.Request(7, b_start - 0.002, b_start + 0.498, 4, 1.0, 10, 1.0, 909)
+    log = llr.Log(requests=[req(1, 50.0, 500, 10), near_b, req(9, 120.0, 800, 10)],
+                  first=0.0, last=300.0, segments=1)  # fmt: skip
+    rows_ = [{**trial("gym", 40.0, a_end, None), "task": "x"},
+             {**trial("ours", b_start, 150.0, None), "task": "y"}]  # fmt: skip
+    joined = cmp.join(rows_, log, 1.0)
+    assert [j["engine"]["requests"] for j in joined] == [1, 2]
+    assert joined[0]["slack_s"] == pytest.approx(0.0065)
+    assert joined[1]["slack_s"] == pytest.approx(0.0065)
+
+
+def test_overlapping_windows_are_warned_and_get_no_slack(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    log = llr.Log(requests=[req(1, 50.0, 500, 10)], first=0.0, last=300.0, segments=1)
+    rows_ = [trial("gym", 40.0, 100.0, None), trial("ours", 99.0, 150.0, None)]
+    with caplog.at_level(logging.WARNING):
+        joined = cmp.join(rows_, log, 1.0)
+    assert [j["slack_s"] for j in joined] == [0.0, 0.0]
+    assert "overlap" in caplog.text
+
+
+def test_the_json_records_t0_slack_and_segment(tmp_path: pathlib.Path) -> None:
+    trials = tmp_path / "t.jsonl"
+    trials.write_text(json.dumps(trial("ours", *WINDOW, None)) + "\n")
+    out = tmp_path / "s.json"
+    assert cmp.main([*summarize_argv(trials, out), "--slack", "0.5"]) == 0
+    got = json.loads(out.read_text())["provenance"]
+    assert got == {"t0": START, "slack": 0.5, "segment": None,
+                   "llama_log": str(LOG)}  # fmt: skip
+
+
+def test_parity_notes_name_gyms_output_limit_and_count_failure_timeouts() -> None:
+    text = " ".join(cmp.PARITY)
+    assert "max_completion_tokens 131,072" in text
+    assert "Gym sends no max_tokens" not in text
+    assert "failure-row timeout counts, as 0" in text
+
+
 def test_pct_never_gives_a_share_alone() -> None:
     assert cmp.pct(50, 100) == "50% of the time: 50.0 s against 100.0 s"
     assert cmp.pct(5, 0) == "5.0 s against 0.0 s"
@@ -781,8 +947,12 @@ def test_run_records_each_trial_and_a_restart_skips_them(
     assert all(r["result"] for r in recorded)
     ours_lines = sorted(r["result"]["line"] for r in recorded if r["arm"] == "ours")
     assert ours_lines == [1, 2]
-    # A restart with one row lost runs exactly that trial again.
+    # A restart with one row lost runs exactly that trial again, once its old
+    # artifacts are moved aside (M2 refuses to run over them).
     trials.write_text("\n".join(json.dumps(r) for r in recorded[:3]) + "\n")
+    old = pathlib.Path(recorded[3]["log"]).parent / "gym-results"
+    if old.exists():
+        old.rename(old.with_name("gym-results.moved"))
     calls2, runner2 = fake_runner(s)
     assert cmp.run(args_for(s, trials), runner=runner2, probe=lambda _b: True) == 0
     assert len(calls2) == 1

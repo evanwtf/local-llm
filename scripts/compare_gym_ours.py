@@ -35,8 +35,10 @@ out (`results.verdict`), and Gym verifies after a timeout and can score it 1
 from __future__ import annotations
 
 import argparse
+import collections
 import dataclasses
 import datetime
+import itertools
 import json
 import logging
 import os
@@ -261,6 +263,11 @@ def run_process(
     return child.run(argv, cwd=cwd, log=log, env=env, append=True)
 
 
+class ArtifactClash(RuntimeError):
+    """A Gym results dir from another trial is in the way (M2). Moving it, or
+    moving over it, would file one trial's rollouts under another's row."""
+
+
 def run_trial(s: Setup, t: Trial, seed: int, runner: Runner = run_process) -> Row:
     """One trial; returns its row (written by the caller)."""
     tag = f"r{t.round}-{t.order:02d}-{t.task}-{t.arm}"
@@ -283,14 +290,24 @@ def run_trial(s: Setup, t: Trial, seed: int, runner: Runner = run_process) -> Ro
         if line is not None:
             result = {"path": str(ledger), "line": line}
     else:
+        produced = s.gym_dir / "results" / "harbor" / s.out.name
+        dest = here / "gym-results"
+        for path in (produced, dest):
+            if path.exists():
+                raise ArtifactClash(
+                    f"{path} already exists before {t.task} r{t.round} gym; "
+                    "move it aside before this trial runs"
+                )
         capture = here / "capture"
         capture.mkdir(exist_ok=True)
         start = time.time()
         status = runner(gym_argv(s, t, capture), s.gym_dir, env, log)
         end = time.time()
-        produced = s.gym_dir / "results" / "harbor" / s.out.name
         if produced.is_dir():
-            dest = here / "gym-results"
+            if dest.exists():
+                raise ArtifactClash(
+                    f"{dest} appeared during the trial; not moving over it"
+                )
             shutil.move(str(produced), dest)
             rollouts = dest / "rollouts.jsonl"
             if rollouts.is_file() and rollouts.read_text().strip():
@@ -419,7 +436,11 @@ def run(
             )
             return 1
         logger.info("trial: round %d #%d %s %s", t.round, t.order, t.task, t.arm)
-        row = run_trial(s, t, args.seed, runner)
+        try:
+            row = run_trial(s, t, args.seed, runner)
+        except ArtifactClash as exc:
+            logger.error("REFUSED: %s", exc)
+            return 1
         append_row(args.trials, row)
         logger.info(
             "  exit %s in %.1f s; result %s",
@@ -433,19 +454,30 @@ def run(
 # --- scoring ------------------------------------------------------------------
 
 
-def load_result(ref: Row | None) -> Row | None:
-    """The harness's own row a trial row points at, or None."""
+def row_task(row: Row) -> str | None:
+    """The task a Gym rollout row names (`_ng_task_id.task_id`), if any."""
+    tid = row.get("_ng_task_id")
+    return str(tid["task_id"]) if isinstance(tid, dict) and tid.get("task_id") else None
+
+
+def load_result(ref: Row | None, task: str | None = None) -> Row | None:
+    """The harness's own row a trial row points at, or None.
+
+    With `task`, a Gym rollout row must name that task (M2): the named line is
+    taken when it does, else the file's row that does. A row that names no task
+    (our ledger, older Gym rows) is taken by its line.
+    """
     if not ref:
         return None
     path = pathlib.Path(ref["path"])
     if not path.is_file():
         return None
-    lines = path.read_text().splitlines()
+    rows_ = [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
     n = int(ref.get("line", 1))
-    if n < 1 or n > len(lines):
-        return None
-    row = json.loads(lines[n - 1])
-    return row if isinstance(row, dict) else None
+    row = rows_[n - 1] if 1 <= n <= len(rows_) else None
+    if task is None or row is None or row_task(row) in (None, task):
+        return row if isinstance(row, dict) else None
+    return next((r for r in rows_ if isinstance(r, dict) and row_task(r) == task), None)
 
 
 def gym_timed_out(row: Row) -> list[str]:
@@ -655,8 +687,17 @@ def score_gym_failure(
     if limit is not None and agent_s is not None and agent_s >= limit:
         triggers.append(f"agent time {agent_s:.1f} s reached {limit:.0f} s")
     sig = ABORT_SIGNATURE.search(failure_text(failure))
-    if sig:
+    wall = float(trial["end"]) - float(trial["start"])
+    # The abort signature is OpenCode's reply to a stop. It means a timeout only
+    # when the trial ran for the whole limit (L4); an early abort is something else.
+    sig_why = None
+    if sig and limit is not None and wall >= limit:
         triggers.append(f"abort signature ({sig.group(0)})")
+    elif sig:
+        sig_why = (
+            f"abort signature ({sig.group(0)}) after {wall:.1f} s of wall, below the "
+            + (f"{limit:.0f} s limit" if limit is not None else "limit (unknown)")
+        )
     info = {
         "class": failure.get("_ng_failure_class"),
         "stage": failure.get("_ng_failure_stage"),
@@ -680,7 +721,8 @@ def score_gym_failure(
         "passed": None,
         "raw": None,
         "hidden": None,
-        "note": f"Gym failure, unscored: {info['class']}: {info['message']}",
+        "note": f"Gym failure, unscored: {info['class']}: "
+        + (sig_why or str(info["message"])),
         "gym_failure": info,
     }
 
@@ -878,6 +920,29 @@ def repetition(calls: Sequence[Call]) -> Row:
 # --- the summary --------------------------------------------------------------
 
 
+def window_slacks(rows: Sequence[Row], slack: float) -> list[float]:
+    """Each trial's slack: `slack`, cut to half the gap to its neighbours (L5).
+
+    Trials run back to back, as little as 0.013 s apart, so a full second of
+    slack on both sides can count one request in two windows. Overlapping
+    windows get none, and a warning.
+    """
+    order = sorted(range(len(rows)), key=lambda i: float(rows[i]["start"]))
+    out = [slack] * len(rows)
+    for a, b in itertools.pairwise(order):
+        gap = float(rows[b]["start"]) - float(rows[a]["end"])
+        if gap < 0:
+            logger.warning(
+                "WARNING trials overlap by %.3f s: %s r%s %s and %s r%s %s",
+                -gap, rows[a]["task"], rows[a]["round"], rows[a]["arm"],
+                rows[b]["task"], rows[b]["round"], rows[b]["arm"],
+            )  # fmt: skip
+        half = max(gap, 0.0) / 2
+        out[a] = min(out[a], half)
+        out[b] = min(out[b], half)
+    return out
+
+
 def join(
     rows: Sequence[Row],
     log: llr.Log,
@@ -888,16 +953,19 @@ def join(
     prompts, and its tool calls where the arm keeps a per-call record."""
     out = []
     startup = gym_startup_s(rows)
-    for r in rows:
+    slacks = window_slacks(rows, slack)
+    for r, own_slack in zip(rows, slacks, strict=True):
         window = llr.Window(
             float(r["start"]), float(r["end"]), f"{r['arm']} {r['task']} r{r['round']}"
         )
-        engine = llr.summarize(log, window, slack)
+        engine = llr.summarize(log, window, own_slack)
         model_s = (float(engine["prompt_eval_ms"]) + float(engine["decode_ms"])) / 1000  # type: ignore[arg-type]
         wall = float(r["end"]) - float(r["start"])
         if engine["requests"] == 0:
             logger.warning("%s: no engine request in the window", window.label)
-        result = load_result(r.get("result"))
+        result = load_result(
+            r.get("result"), str(r["task"]) if r["arm"] == "gym" else None
+        )
         failure = gym_failure(r) if r["arm"] == "gym" and result is None else None
         tools: list[str] | None = None
         calls: Row | None = None
@@ -924,7 +992,8 @@ def join(
                 ),
                 # Gym's own count keeps only trials with a rollout row: it drops
                 # a failure ("not scored as zero"), whatever caused it.
-                "first_prompt": first_prompts(log, r, slack),
+                "first_prompt": first_prompts(log, r, own_slack),
+                "slack_s": own_slack,
                 "tools": tools,
                 "calls": calls,
                 "gym_own": (
@@ -995,7 +1064,8 @@ def pct(a: float, b: float) -> str:
 PARITY = (
     (
         "Our client caps output at 32,768 tokens (opencode.json limit.output, "
-        "preflight #1066); Gym sends no max_tokens."
+        "preflight #1066); Gym sends max_completion_tokens 131,072 on every call "
+        "(1,478 of 1,478 captured in the full run)."
     ),
     (
         "Gym's agent runs as root in its Docker sandbox, without bwrap; ours runs "
@@ -1007,7 +1077,8 @@ PARITY = (
     ),
     (
         "Times and tokens come from llama-server's own log over each trial's "
-        "window; a trial with no result row counts in neither medians nor pairs."
+        "window; an unscored trial counts in neither medians nor pairs, and a Gym "
+        "failure-row timeout counts, as 0."
     ),
     (
         "Gym 5398501 with OpenCode 2.4.3 files an agent timeout as "
@@ -1152,11 +1223,19 @@ def disturbance(text: str) -> Disturbance:
 
 
 def read_disturbances(path: pathlib.Path) -> list[Disturbance]:
-    """The run's notes file: one `--disturbed` value a line; `#` starts a comment."""
+    """The run's notes file: one `--disturbed` value a line; `#` starts a comment.
+
+    A malformed line raises ArgumentTypeError naming the file and line (L3).
+    """
     out = []
-    for line in path.read_text().splitlines():
+    for n, line in enumerate(path.read_text().splitlines(), 1):
         if line.strip() and not line.lstrip().startswith("#"):
-            out.append(disturbance(line))
+            try:
+                out.append(disturbance(line))
+            except argparse.ArgumentTypeError as exc:
+                raise argparse.ArgumentTypeError(
+                    f"{path.name} line {n}: {exc}"
+                ) from exc
     return out
 
 
@@ -1258,6 +1337,14 @@ def summarize(args: argparse.Namespace) -> int:
     if not rows:
         logger.error("no trial rows in %s", args.trials)
         return 1
+    # Two rows for one (task, round, arm) would both count (L3).
+    keys = collections.Counter(f"{r['task']} r{r['round']} {r['arm']}" for r in rows)
+    dupes = sorted(k for k, n in keys.items() if n > 1)
+    if dupes:
+        logger.error(
+            "ERROR duplicate trial rows in %s: %s", args.trials, "; ".join(dupes)
+        )
+        return 2
     t0 = (
         args.start_epoch
         if args.start_epoch is not None
@@ -1275,7 +1362,11 @@ def summarize(args: argparse.Namespace) -> int:
     joined = join(rows, log, args.slack, args.ours_logs)
     marks = list(args.disturbed)
     if args.disturbed_file is not None:
-        marks += read_disturbances(args.disturbed_file)
+        try:
+            marks += read_disturbances(args.disturbed_file)
+        except argparse.ArgumentTypeError as exc:
+            logger.error("ERROR %s", exc)
+            return 2
     unmatched = mark_disturbed(joined, marks)
     if unmatched:
         logger.error(
@@ -1323,8 +1414,18 @@ def summarize(args: argparse.Namespace) -> int:
         )
     out = report(joined, ours_tools)
     if args.json is not None:
+        provenance = {
+            "t0": t0,
+            "slack": args.slack,
+            "segment": args.segment,
+            "llama_log": str(args.llama_log),
+        }
         args.json.write_text(
-            json.dumps({"trials": joined, **out}, default=list, indent=1)
+            json.dumps(
+                {"provenance": provenance, "trials": joined, **out},
+                default=list,
+                indent=1,
+            )
         )
     return 0
 
