@@ -41,6 +41,7 @@ Each script explains itself in full at the top of its own file -- what it comput
 | `cluster_id.py` | any | Derive the dual-Spark cluster's machine identity, and refuse to guess it. |
 | `coherence_check.py` | mac | Greedy coherence check before trusting any new GGUF (#25, #48). |
 | `cohort_split.py` | any | Split one backend's rows at a moment in time and compare the halves. |
+| `compare_gym_ours.py` | any | Run our harness and NeMo Gym head to head, then summarize both arms (#1599). |
 | `daemons_idle.py` | mac | Wait until macOS's background daemons are idle before a timed run. #499, #214 |
 | `decode_ab.py` | mac | Paired decode-rate A/B for two GGUFs of the same model (#48). #235 stage 4. |
 | `decode_ab_engine.py` | mac | Paired decode-rate A/B for two ENGINE BUILDS of the same GGUF. #118 |
@@ -80,6 +81,7 @@ Each script explains itself in full at the top of its own file -- what it comput
 | `kv_prefix_audit.py` | mac | Measure how much prefill a stalled KV prefix costs (#64, #50). |
 | `kv_prefix_reuse.py` | mac | Measure how much of a prompt ds4 reuses from its prefix cache (#190). |
 | `ling31_two_node.py` | any | Serve Ling-3.1-flash-1019 EXL3 on both DGX Sparks with bertholomus's TensorFold TP2. |
+| `llama_log_requests.py` | any | Sum llama-server's own per-request timings inside time windows. |
 | `load_matrix.py` | mac | Load each of a set of gguf files with the PLE sidecar, serially, and |
 | `local_agent.py` | any | Start a recommended local stack and drop into a coding agent. #235 |
 | `mac_dash.py` | any | M5 Max GPU / thermal / power snapshot from the local exporter; history via gcx. |
