@@ -513,7 +513,7 @@ def test_report_prints_both_tool_lists_and_their_difference(
 NOTES = """# Trials whose timing a check on the engine host (the head) may have disturbed (#1599).
 # One per line: TASK:ROUND:ARM=REASON. Pass with: summarize --disturbed-file DISTURBED.txt
 replay-web-auth-hidden:1:gym=the full pytest suite ran on the head 2026-11-30T18:54:55-0500 to 18:57:54 (179.6 s)
-replay-relative-dates-hidden:1:gym=pytest -m fast ran on the head 2026-11-30T20:37:20-0500 to 20:37:28 (7.8 s)
+replay-relative-dates-hidden:1:ours=pytest -m fast ran on the head 2026-11-30T20:37:20-0500 to 20:37:28 (7.8 s)
 """
 
 
@@ -523,7 +523,7 @@ def test_the_notes_file_parses_to_two_marks(tmp_path: pathlib.Path) -> None:
     marks = cmp.read_disturbances(notes)
     assert [m[0] for m in marks] == [
         ("replay-web-auth-hidden", 1, "gym"),
-        ("replay-relative-dates-hidden", 1, "gym"),
+        ("replay-relative-dates-hidden", 1, "ours"),
     ]
     assert marks[1][1].endswith("20:37:28 (7.8 s)")
 
