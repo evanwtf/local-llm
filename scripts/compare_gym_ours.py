@@ -53,9 +53,13 @@ from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
+sys.path.insert(
+    0, str(pathlib.Path(__file__).resolve().parent.parent / "benchmarks" / "agent")
+)
 
 import child
 import llama_log_requests as llr
+import results
 
 import logs
 
@@ -483,23 +487,7 @@ def score(arm: str, row: Row | None) -> Row:
             "note": "result row missing",
         }
     if arm == "ours":
-        hidden = (row.get("hidden") or {}).get("counts")
-        share = None
-        if isinstance(hidden, dict):
-            share = (int(hidden.get("passed", 0)), sum(int(v) for v in hidden.values()))
-        # run.py writes `error: timeout` and no `passed` when the client ran
-        # out of time: a fail, by the same rule as a Gym timeout.
-        timed_out = row.get("error") == "timeout"
-        return {
-            "passed": False if timed_out else bool(row.get("passed")),
-            "raw": row.get("passed"),
-            "hidden": share,
-            "note": (
-                f"timeout ({row.get('timeout_reason') or 'no reason given'})"
-                if timed_out
-                else None
-            ),
-        }
+        return score_ours(row)
     raw = row.get("reward")
     rewards = row.get("verifier_rewards") or {}
     share = None
@@ -517,9 +505,59 @@ def score(arm: str, row: Row | None) -> Row:
     return {
         "passed": passed,
         "raw": raw,
-        "hidden": share,
+        # A timed-out run's held-out counts measure a cut-off attempt; the
+        # hidden share counts only runs that finished (H1).
+        "hidden": None if why else share,
         "note": "; ".join(why) or None,
     }
+
+
+def score_ours(row: Row) -> Row:
+    """Our row, scored as the harness scores it: `results.normalize()` decides
+    exclusion (a memory-cap kill, a schema failure) and `results.verdict()` the
+    pass, so a pass that touched the tests or left the sandbox scores 0."""
+    norm = results.normalize(row)
+    raw = row.get("passed")
+    if norm["excluded"]:
+        return {
+            "passed": None,
+            "raw": raw,
+            "hidden": None,
+            "note": f"excluded: {norm.get('exclusion_reason') or 'no reason given'}",
+        }
+    # run.py writes `error: timeout` and no `passed` when the client ran out
+    # of time: a fail, by the same rule as a Gym timeout, with no hidden share.
+    if row.get("error") == "timeout":
+        return {
+            "passed": False,
+            "raw": raw,
+            "hidden": None,
+            "note": f"timeout ({row.get('timeout_reason') or 'no reason given'})",
+        }
+    counts = (row.get("hidden") or {}).get("counts")
+    share = None
+    if isinstance(counts, dict):
+        share = (int(counts.get("passed", 0)), sum(int(v) for v in counts.values()))
+    try:
+        passed = results.verdict(norm)
+    except ValueError as exc:  # a dry run: a setup check, not an attempt
+        return {"passed": None, "raw": raw, "hidden": None, "note": str(exc)}
+    note = None
+    if raw and not passed:
+        guards = [
+            k
+            for k, bad in (
+                ("touched_tests", bool(row.get("touched_tests"))),
+                ("source_repo_intact", row.get("source_repo_intact") is False),
+                (
+                    "control_fails_as_expected",
+                    row.get("control_fails_as_expected") is False,
+                ),
+            )
+            if bad
+        ]
+        note = "passed the suite but failed the harness verdict: " + ", ".join(guards)
+    return {"passed": passed, "raw": raw, "hidden": share, "note": note}
 
 
 #: What OpenCode 2 reports when Gym stops the agent at its time limit. Gym

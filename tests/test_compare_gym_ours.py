@@ -656,6 +656,44 @@ def test_dropping_a_disturbed_trial_drops_only_its_own_pair(
     assert "unpaired: a r2 ours" in caplog.text
 
 
+# --- scoring through the harness's own verdict (M1) and timeouts' hidden counts (H1)
+
+
+def test_our_pass_that_touched_the_tests_scores_0() -> None:
+    row = {**rows("ours-results.jsonl")[0], "passed": True, "touched_tests": True}
+    sc = cmp.score("ours", row)
+    assert sc["passed"] is False
+    assert "verdict" in sc["note"]
+
+
+def test_our_excluded_row_is_unscored_with_its_reason() -> None:
+    row = {**rows("ours-results.jsonl")[0], "passed": False, "excluded": True,
+           "exclusion_reason": "client killed at the memory cap"}  # fmt: skip
+    sc = cmp.score("ours", row)
+    assert sc["passed"] is None
+    assert sc["note"] == "excluded: client killed at the memory cap"
+
+
+def test_our_timeout_drops_its_hidden_counts() -> None:
+    (row,) = rows("ours-timeout.jsonl")
+    row = {**row, "hidden": {"counts": {"passed": 3, "failed": 5}}}
+    sc = cmp.score("ours", row)
+    assert (sc["passed"], sc["hidden"]) == (False, None)
+
+
+def test_a_gym_rollout_timeout_drops_its_hidden_counts() -> None:
+    timeout = {**gym_timeout(), "reward": 1.0,
+               "verifier_rewards": {"hidden_passed": 6, "hidden_total": 10}}  # fmt: skip
+    sc = cmp.score("gym", timeout)
+    assert sc["passed"] is False
+    assert sc["hidden"] is None
+    passed = {
+        **gym_pass(),
+        "verifier_rewards": {"hidden_passed": 6, "hidden_total": 10},
+    }
+    assert cmp.score("gym", passed)["hidden"] == (6, 10)
+
+
 def test_pct_never_gives_a_share_alone() -> None:
     assert cmp.pct(50, 100) == "50% of the time: 50.0 s against 100.0 s"
     assert cmp.pct(5, 0) == "5.0 s against 0.0 s"
