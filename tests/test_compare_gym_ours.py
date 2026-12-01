@@ -203,10 +203,15 @@ def test_report_cells_totals_and_pairs(
     ledger = tmp_path / "results.jsonl"
     ledger.write_text((FX / "ours-results.jsonl").read_text())
     reqs = llr.parse(LOG.read_text().splitlines(), START)
+    gym_wall = WINDOW[1] - WINDOW[0]
+    # Our window follows Gym's, 5 s later, as the driver runs them.
+    ours_start = WINDOW[1] + 5.0
     joined = cmp.join(
         [
-            trial("ours", WINDOW[0], WINDOW[1] + 10, {"path": str(ledger), "line": 1}),
             trial("gym", *WINDOW, {"path": str(rollouts), "line": 1}),
+            trial(
+                "ours", ours_start, ours_start + 25.0, {"path": str(ledger), "line": 1}
+            ),
         ],
         reqs,
         1.0,
@@ -215,8 +220,18 @@ def test_report_cells_totals_and_pairs(
         out = cmp.report(joined)
     g, o = out["cells"]["t|gym"], out["cells"]["t|ours"]
     assert (g["passes"], g["raw_passes"], o["passes"]) == (0, 1, 1)
-    assert len(out["paired"]) == 1
-    assert "% of the time:" in caplog.text and " s against " in caplog.text
+    assert (g["scored"], o["scored"]) == (1, 1)
+    assert g["wall_median"] == pytest.approx(gym_wall)
+    assert o["wall_median"] == pytest.approx(25.0)
+    # The five requests of the log excerpt are Gym's: 285 generated tokens.
+    assert (g["requests_median"], g["generated_median"]) == (5, 285)
+    assert o["requests_median"] == 0
+    assert out["paired"] == [("t", pytest.approx(gym_wall), pytest.approx(25.0), -1)]
+    assert out["totals"]["gym"]["wall_total"] == pytest.approx(gym_wall)
+    assert (
+        f"{100 * gym_wall / 25.0:.0f}% of the time: {gym_wall:.1f} s against 25.0 s"
+        in caplog.text
+    )
     assert caplog.text.count("PARITY ") == len(cmp.PARITY)
 
 
@@ -858,6 +873,140 @@ def test_parity_notes_name_gyms_output_limit_and_count_failure_timeouts() -> Non
     assert "max_completion_tokens 131,072" in text
     assert "Gym sends no max_tokens" not in text
     assert "failure-row timeout counts, as 0" in text
+
+
+# --- what the decision needs (H1-H3) -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "p"),
+    [
+        (4, 1, 0.375),
+        (0, 0, 1.0),
+        (5, 0, 0.0625),
+        (3, 3, 1.0),
+        (2, 1, 1.0),
+        (10, 0, 2 / 1024),
+    ],
+)
+def test_sign_test_p_is_exact_and_two_sided(a: int, b: int, p: float) -> None:
+    assert cmp.sign_test_p(a, b) == pytest.approx(p)
+    assert cmp.sign_test_p(b, a) == pytest.approx(p)
+
+
+def test_percentile_interpolates_between_ranks() -> None:
+    xs = [100.0, 200.0, 300.0, 400.0, 500.0]
+    assert cmp.percentile(xs, 0.5) == 300.0
+    assert cmp.percentile(xs, 0.9) == pytest.approx(460.0)
+    assert cmp.percentile([7.0], 0.9) == 7.0
+    assert cmp.percentile([], 0.9) is None
+
+
+def decided_trial(arm: str, task: str, rnd: int, passed: bool, hidden: tuple[int, int] | None,
+                  wall: float, *, has_hidden: bool = False,
+                  ttft: list[float] | None = None) -> dict[str, Any]:  # fmt: skip
+    t = joined_trial(arm, task, rnd, wall, passed)
+    t["score"] = {
+        **t["score"],
+        "hidden": hidden,
+        "has_hidden": has_hidden or hidden is not None,
+    }
+    t["cancelled_s"] = 0.0
+    t["ttft_ms"] = ttft
+    return t
+
+
+def test_decision_counts_pairs_rounds_discordance_hidden_time_and_ttft(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    j = [
+        # h1 r1: both pass, both with counts (the only "both finished" pair).
+        decided_trial("ours", "h1", 1, True, (8, 10), 100.0),
+        decided_trial("gym", "h1", 1, True, (6, 10), 50.0, ttft=[100.0, 200.0]),
+        # h1 r2: ours passes; Gym times out with no counts.
+        decided_trial("ours", "h1", 2, True, (9, 10), 300.0),
+        decided_trial("gym", "h1", 2, False, None, 1800.0, has_hidden=True),
+        # h2 r1: both time out; no trial ever reported h2's suite size.
+        decided_trial("ours", "h2", 1, False, None, 1800.0, has_hidden=True),
+        decided_trial("gym", "h2", 1, False, None, 1800.0, has_hidden=True),
+        # p: no held-out tests; one discordant pair each way.
+        decided_trial("ours", "p", 1, False, None, 80.0),
+        decided_trial("gym", "p", 1, True, None, 60.0, ttft=[300.0, 400.0, 500.0]),
+        decided_trial("ours", "p", 2, True, None, 70.0),
+        decided_trial("gym", "p", 2, False, None, 90.0),
+        # A lone Gym round: no pair, but it counts in its round.
+        decided_trial("gym", "h1", 3, False, None, 1800.0, has_hidden=True),
+    ]
+    with caplog.at_level(logging.INFO):
+        d = cmp.decision(j, "all trials", cmp.hidden_sizes(j))
+    assert d["pairs"] == 5
+    assert d["paired_passes"] == {"ours": 3, "gym": 2}
+    assert d["per_round"] == {"ours": {"1": (1, 3), "2": (2, 2)},
+                              "gym": {"1": (2, 3), "2": (0, 2), "3": (0, 1)}}  # fmt: skip
+    assert d["discordant"]["ours_only"] == ["h1 r2", "p r2"]
+    assert d["discordant"]["gym_only"] == ["p r1"]
+    assert d["discordant"]["sign_test_p"] == pytest.approx(1.0)
+    # 3/5 at 95%: Wilson 23.1%-88.2%, worked by hand from z = 1.96.
+    lo, hi = d["wilson"]["ours"]
+    assert (lo, hi) == (
+        pytest.approx(0.2307, abs=1e-3),
+        pytest.approx(0.8824, abs=1e-3),
+    )
+    assert d["hidden_both_finished"] == {"pairs": 1, "ours": (8, 10), "gym": (6, 10)}
+    hb = d["hidden_timeouts_as_zero"]
+    assert (hb["pairs"], hb["ours"], hb["gym"], hb["unsized"]) == (
+        2,
+        (17, 20),
+        (6, 20),
+        ["h2"],
+    )
+    bp = d["both_passed_time"]
+    assert bp["pairs"] == 1
+    assert bp["wall_s"] == {"gym": 50.0, "ours": 100.0}
+    assert d["ttft_ms"]["gym"] == {
+        "median": 300.0,
+        "p90": pytest.approx(460.0),
+        "calls": 5,
+    }
+    assert d["ttft_ms"]["ours"] is None
+    text = caplog.text
+    assert "ours 3/5 = 60.0% (95% Wilson 23.1%-88.2%)" in text
+    assert "passes per round: ours r1 1/3, r2 2/2; gym r1 2/3, r2 0/2, r3 0/1" in text
+    assert "HIDDEN (all trials) (a) both finished, 1 pairs: ours 8/10; Gym 6/10" in text
+    assert "ours 17/20; Gym 6/20; dropped, no suite size seen: h2" in text
+    assert (
+        "TIME (all trials) both passed, 1 pairs: wall Gym took 50% of the time: 50.0 s against 100.0 s"
+        in text
+    )
+    assert "ours not recorded" in text
+
+
+def test_join_marks_held_out_tasks_by_a_nonzero_gym_total(
+    tmp_path: pathlib.Path,
+) -> None:
+    reqs = llr.parse(LOG.read_text().splitlines(), START)
+    marks = []
+    for total in (0.0, 10.0):
+        f = tmp_path / f"r{int(total)}.jsonl"
+        f.write_text(
+            json.dumps({**gym_pass(), "verifier_rewards": {"hidden_total": total}})
+            + "\n"
+        )
+        (j,) = cmp.join([trial("gym", *WINDOW, {"path": str(f), "line": 1})], reqs, 1.0)
+        marks.append(j["score"]["has_hidden"])
+    assert marks == [False, True]
+
+
+def test_cancelled_time_is_its_own_column_not_overhead() -> None:
+    # A finished call of 1 s and a cancelled one launched at 30 s with no release.
+    cancelled = llr.Request(2, 30.0, None)
+    log = llr.Log(
+        requests=[req(1, 10.0, 500, 10), cancelled], first=0.0, last=500.0, segments=1
+    )
+    (j,) = cmp.join([trial("gym", 5.0, 40.0, None)], log, 1.0)
+    # Held from 30 s to the window's end plus its slack: 11 s, not to the log's end.
+    assert j["cancelled_s"] == pytest.approx(11.0)
+    assert j["overhead_s"] == pytest.approx(35.0 - j["model_s"] - 11.0)
 
 
 def test_pct_never_gives_a_share_alone() -> None:

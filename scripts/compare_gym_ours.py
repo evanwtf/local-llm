@@ -27,7 +27,15 @@ trailing newline: a pin that changes the prompt on one side stops the run.
 
 `summarize` scores a Gym row 0 when it timed out, by any of three signs:
 response status `incomplete`, an invocation `error_type` of `timeout`, or agent
-time that reached the agent timeout. run.py already fails a trial that timed
+time that reached the agent timeout.
+
+Pairs match by (task, round): a round pairs when both arms have a scored trial,
+and every row left out is listed. The DECISION, HIDDEN, TIME and TTFT lines,
+printed with and without the disturbed trials, carry what a decision needs:
+paired passes with 95% Wilson intervals, passes per round, discordant pairs and
+an exact sign test, the hidden share over pairs that both finished and with a
+timeout as 0 of the suite, time over pairs both arms passed (a cancelled call's
+hold apart from overhead), and Gym's client-side TTFT (ours records none). run.py already fails a trial that timed
 out (`results.verdict`), and Gym verifies after a timeout and can score it 1
 (`gym-overrides.yaml`). Gym's raw reward is reported beside the scored one.
 """
@@ -41,6 +49,7 @@ import datetime
 import itertools
 import json
 import logging
+import math
 import os
 import pathlib
 import random
@@ -62,6 +71,7 @@ sys.path.insert(
 import child
 import llama_log_requests as llr
 import results
+import sizing
 
 import logs
 
@@ -567,7 +577,7 @@ def score_ours(row: Row) -> Row:
             "note": f"timeout ({row.get('timeout_reason') or 'no reason given'})",
         }
     counts = (row.get("hidden") or {}).get("counts")
-    share = None
+    share: tuple[int, int] | None = None
     if isinstance(counts, dict):
         share = (int(counts.get("passed", 0)), sum(int(v) for v in counts.values()))
     try:
@@ -920,6 +930,23 @@ def repetition(calls: Sequence[Call]) -> Row:
 # --- the summary --------------------------------------------------------------
 
 
+def cancelled_s(log: llr.Log, trial: Row, slack: float) -> float:
+    """Seconds unfinished calls held the server inside the trial's window.
+
+    A call the client cancelled (a timeout, mostly) has no timings, so it is in
+    neither the model time nor the requests. It runs from its launch to its
+    release, or to the window's end when the log has no release for it.
+    """
+    lo, hi = float(trial["start"]) - slack, float(trial["end"]) + slack
+    held = 0.0
+    for r in log.requests:
+        if r.finished or not lo <= r.start <= hi:
+            continue
+        end = r.end if r.end is not None else hi
+        held += max(0.0, min(end, hi) - r.start)
+    return held
+
+
 def window_slacks(rows: Sequence[Row], slack: float) -> list[float]:
     """Each trial's slack: `slack`, cut to half the gap to its neighbours (L5).
 
@@ -961,6 +988,7 @@ def join(
         engine = llr.summarize(log, window, own_slack)
         model_s = (float(engine["prompt_eval_ms"]) + float(engine["decode_ms"])) / 1000  # type: ignore[arg-type]
         wall = float(r["end"]) - float(r["start"])
+        cancelled = cancelled_s(log, r, own_slack)
         if engine["requests"] == 0:
             logger.warning("%s: no engine request in the window", window.label)
         result = load_result(
@@ -969,27 +997,47 @@ def join(
         failure = gym_failure(r) if r["arm"] == "gym" and result is None else None
         tools: list[str] | None = None
         calls: Row | None = None
+        ttft: list[float] | None = None
         if r["arm"] == "gym":
             capture = gym_capture(r)
             if capture:
                 tools = gym_tools(capture)
+                ttft = [
+                    float(c["latency_ttft_ms"])
+                    for c in capture
+                    if c.get("latency_ttft_ms") is not None
+                ]
                 calls = {**repetition(gym_calls(capture)), "source": "Gym capture"}
         else:
             stream = ours_stream(result, ours_logs)
             if stream is not None:
                 calls = {**repetition(ours_calls(stream)), "source": stream.name}
+        sc = (
+            score_gym_failure(r, failure, startup, gym_agent_timeout(r))
+            if failure is not None
+            else score(str(r["arm"]), result)
+        )
+        # Whether the task holds tests out, even when this trial has no counts
+        # (a timeout): the hidden share (b) needs to know to count it as 0.
+        # Our rows carry `hidden: null` on a task with none; Gym's carry
+        # `hidden_total: 0`, so only a non-zero total marks one.
+        sc["has_hidden"] = result is not None and bool(
+            isinstance(result.get("hidden"), dict)
+            if r["arm"] == "ours"
+            else (result.get("verifier_rewards") or {}).get("hidden_total")
+        )
         out.append(
             {
                 **r,
                 "wall_s": wall,
                 "model_s": model_s,
-                "overhead_s": wall - model_s,
+                # Overhead leaves out the time a cancelled in-flight call held
+                # the server (H3): that is its own column.
+                "cancelled_s": cancelled,
+                "overhead_s": wall - model_s - cancelled,
+                "ttft_ms": ttft,
                 "engine": engine,
-                "score": (
-                    score_gym_failure(r, failure, startup, gym_agent_timeout(r))
-                    if failure is not None
-                    else score(str(r["arm"]), result)
-                ),
+                "score": sc,
                 # Gym's own count keeps only trials with a rollout row: it drops
                 # a failure ("not scored as zero"), whatever caused it.
                 "first_prompt": first_prompts(log, r, own_slack),
@@ -1034,6 +1082,7 @@ def cell(trials: Sequence[Row]) -> Row:
         "wall_max": max(walls) if walls else None,
         "model_median": _median([t["model_s"] for t in scored]),
         "overhead_median": _median([t["overhead_s"] for t in scored]),
+        "cancelled_total": sum(float(t.get("cancelled_s") or 0.0) for t in scored),
         "requests_median": _median([t["engine"]["requests"] for t in scored]),
         "prompt_tokens_median": _median(
             [t["engine"]["prompt_tokens_incl_cache"] for t in scored]
@@ -1142,6 +1191,202 @@ def report_tools_and_repeats(
     return out
 
 
+def complete_pairs(
+    joined: Sequence[Row],
+) -> tuple[list[tuple[str, int, Row, Row]], list[str]]:
+    """(task, round, ours, gym) for each round where both arms have a scored
+    trial, and a label for every trial left out. A lone or unscored trial drops
+    alone; its task keeps the pairs of its other rounds."""
+    rounds: dict[tuple[str, int], dict[str, Row]] = {}
+    for t in joined:
+        rounds.setdefault((str(t["task"]), int(t["round"])), {})[str(t["arm"])] = t
+    pairs: list[tuple[str, int, Row, Row]] = []
+    dropped: list[str] = []
+    for (task, rnd), arms in sorted(rounds.items()):
+        if all(a in arms and arms[a]["score"]["passed"] is not None for a in ARMS):
+            pairs.append((task, rnd, arms["ours"], arms["gym"]))
+            continue
+        for a in ARMS:
+            if a in arms:
+                unscored = arms[a]["score"]["passed"] is None
+                dropped.append(
+                    f"{task} r{rnd} {a}" + (" (unscored)" if unscored else "")
+                )
+    return pairs, dropped
+
+
+def sign_test_p(a: int, b: int) -> float:
+    """Exact two-sided sign test on `a` against `b` discordant pairs."""
+    n = a + b
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, i) for i in range(min(a, b) + 1)) / (1 << n)
+    return min(1.0, 2 * tail)
+
+
+def percentile(xs: Sequence[float], q: float) -> float | None:
+    """The q-th quantile (0-1), linear between closest ranks; None when empty."""
+    if not xs:
+        return None
+    v = sorted(xs)
+    pos = q * (len(v) - 1)
+    lo = math.floor(pos)
+    hi = min(lo + 1, len(v) - 1)
+    return v[lo] + (v[hi] - v[lo]) * (pos - lo)
+
+
+def hidden_sizes(joined: Sequence[Row]) -> dict[str, int]:
+    """Each task's held-out suite size: the largest total any trial reported."""
+    out: dict[str, int] = {}
+    for t in joined:
+        h = t["score"].get("hidden")
+        if h:
+            out[str(t["task"])] = max(out.get(str(t["task"]), 0), int(h[1]))
+    return out
+
+
+def wilson(passes: int, n: int) -> str:
+    if not n:
+        return "no trials"
+    return (
+        f"{passes}/{n} = {100 * passes / n:.1f}% (95% Wilson "
+        f"{100 * sizing.wilson_lower(passes, n):.1f}%-{100 * sizing.wilson_upper(passes, n):.1f}%)"
+    )
+
+
+def decision(joined: Sequence[Row], label: str, sizes: dict[str, int]) -> Row:
+    """What the decision needs, over `joined` (H1-H3): paired passes with Wilson
+    intervals, passes per round, discordant pairs and the sign test, the
+    hidden share two ways, time over pairs both arms passed, and client TTFT."""
+    pairs, _dropped = complete_pairs(joined)
+    n = len(pairs)
+    po = sum(1 for _, _, o, _g in pairs if o["score"]["passed"])
+    pg = sum(1 for _, _, _o, g in pairs if g["score"]["passed"])
+    logger.info(
+        "DECISION (%s) paired passes over %d pairs: ours %s; Gym %s",
+        label, n, wilson(po, n), wilson(pg, n),
+    )  # fmt: skip
+    per_round: dict[str, dict[int, tuple[int, int]]] = {}
+    for arm in ARMS:
+        for t in joined:
+            if t["arm"] != arm or t["score"]["passed"] is None:
+                continue
+            p_, n_ = per_round.setdefault(arm, {}).get(int(t["round"]), (0, 0))
+            per_round[arm][int(t["round"])] = (p_ + bool(t["score"]["passed"]), n_ + 1)
+    logger.info(
+        "DECISION (%s) passes per round: %s",
+        label,
+        "; ".join(
+            f"{arm} "
+            + ", ".join(
+                f"r{r} {p_}/{n_}"
+                for r, (p_, n_) in sorted(per_round.get(arm, {}).items())
+            )
+            for arm in ARMS
+        ),
+    )
+    ours_only = [
+        f"{task} r{r}"
+        for task, r, o, g in pairs
+        if o["score"]["passed"] and not g["score"]["passed"]
+    ]
+    gym_only = [
+        f"{task} r{r}"
+        for task, r, o, g in pairs
+        if g["score"]["passed"] and not o["score"]["passed"]
+    ]
+    p_value = sign_test_p(len(ours_only), len(gym_only))
+    logger.info(
+        "DECISION (%s) discordant pairs: ours only %d (%s); Gym only %d (%s); exact two-sided sign test p = %.3f",
+        label, len(ours_only), ", ".join(ours_only) or "none", len(gym_only),
+        ", ".join(gym_only) or "none", p_value,
+    )  # fmt: skip
+    # Hidden share (H1). (a) pairs where both arms finished with counts.
+    both = [(o["score"]["hidden"], g["score"]["hidden"]) for _, _, o, g in pairs
+            if o["score"]["hidden"] and g["score"]["hidden"]]  # fmt: skip
+    ha: Row = {
+        "pairs": len(both),
+        "ours": (sum(o[0] for o, _ in both), sum(o[1] for o, _ in both)),
+        "gym": (sum(g[0] for _, g in both), sum(g[1] for _, g in both)),
+    }
+    logger.info(
+        "HIDDEN (%s) (a) both finished, %d pairs: ours %d/%d; Gym %d/%d",
+        label, ha["pairs"], *ha["ours"], *ha["gym"],
+    )  # fmt: skip
+    # (b) a trial with no counts (a timeout) scores 0 of the task's suite size.
+    hidden_tasks = {task for task, _, o, g in pairs
+                    if o["score"].get("has_hidden") or g["score"].get("has_hidden")}  # fmt: skip
+    hidden_tasks |= {task for task, _, o, g in pairs
+                     if o["score"]["hidden"] or g["score"]["hidden"]}  # fmt: skip
+    unsized = sorted(hidden_tasks - set(sizes))
+    hb: Row = {"pairs": 0, "ours": (0, 0), "gym": (0, 0), "unsized": unsized}
+    for task, _, o, g in pairs:
+        if task not in sizes:
+            continue
+        hb["pairs"] += 1
+        for arm, t in (("ours", o), ("gym", g)):
+            h = t["score"]["hidden"] or (0, sizes[task])
+            hb[arm] = (hb[arm][0] + h[0], hb[arm][1] + h[1])
+    logger.info(
+        "HIDDEN (%s) (b) no counts (a timeout) as 0 of the suite, %d pairs: ours %d/%d; Gym %d/%d; "
+        "dropped, no suite size seen: %s",
+        label, hb["pairs"], *hb["ours"], *hb["gym"], ", ".join(unsized) or "none",
+    )  # fmt: skip
+    # Time over pairs both arms passed (H3).
+    bp = [
+        (o, g) for _, _, o, g in pairs if o["score"]["passed"] and g["score"]["passed"]
+    ]
+    tm = {
+        k: (
+            sum(float(g.get(k) or 0.0) for _, g in bp),
+            sum(float(o.get(k) or 0.0) for o, _ in bp),
+        )
+        for k in ("wall_s", "model_s", "overhead_s", "cancelled_s")
+    }
+    logger.info(
+        "TIME (%s) both passed, %d pairs: wall Gym took %s (ours); model Gym %.1f s, ours %.1f s; "
+        "overhead Gym %.1f s, ours %.1f s; cancelled calls Gym %.1f s, ours %.1f s",
+        label, len(bp), pct(*tm["wall_s"]), *tm["model_s"], *tm["overhead_s"], *tm["cancelled_s"],
+    )  # fmt: skip
+    ttft = [x for t in joined if t["arm"] == "gym" for x in (t.get("ttft_ms") or [])]
+    logger.info(
+        "TTFT (%s) client side: Gym median %s ms, p90 %s ms over %d calls (capture latency_ttft_ms); "
+        "ours not recorded (run.py's step_ttft_ms_* is OpenCode's post-response "
+        "serialization, #444, and first_content_ms covers only the first turn)",
+        label, _s(_median(ttft)), _s(percentile(ttft, 0.9)), len(ttft),
+    )  # fmt: skip
+    return {
+        "pairs": n,
+        "paired_passes": {"ours": po, "gym": pg},
+        "per_round": {
+            a: {str(r): v for r, v in d.items()} for a, d in per_round.items()
+        },
+        "discordant": {
+            "ours_only": ours_only,
+            "gym_only": gym_only,
+            "sign_test_p": p_value,
+        },
+        "wilson": {
+            a: (sizing.wilson_lower(k, n), sizing.wilson_upper(k, n)) if n else None
+            for a, k in (("ours", po), ("gym", pg))
+        },
+        "hidden_both_finished": ha,
+        "hidden_timeouts_as_zero": hb,
+        "both_passed_time": {
+            "pairs": len(bp),
+            **{k: {"gym": v[0], "ours": v[1]} for k, v in tm.items()},
+        },
+        "ttft_ms": {
+            "gym": {
+                "median": _median(ttft),
+                "p90": percentile(ttft, 0.9),
+                "calls": len(ttft),
+            },
+            "ours": None,
+        },
+    }
+
+
 def totals_and_pairs(
     joined: Sequence[Row], label: str
 ) -> tuple[Row, list[tuple[str, float, float, int]]]:
@@ -1156,32 +1401,18 @@ def totals_and_pairs(
         totals[arm] = c
         logger.info(
             "TOTAL (%s) %s: %d/%d pass (%d unscored), wall %.1f s, model %.1f s, overhead %.1f s, "
-            "%d unfinished call(s) holding the server %.1f s",
+            "cancelled calls %.1f s (%d unfinished call(s))",
             label, arm, c["passes"], c["scored"], c["trials"] - c["scored"], c["wall_total"],
-            c["model_total"], c["wall_total"] - c["model_total"], c["unfinished"],
-            c["unfinished_wall_total"],
+            c["model_total"], c["wall_total"] - c["model_total"] - c["cancelled_total"],
+            c["cancelled_total"], c["unfinished"],
         )  # fmt: skip
-    # Pair by (task, round): a round pairs only when both arms have a scored
-    # trial in it. A lone or unscored trial drops alone, and its task keeps the
-    # pairs of its other rounds (#1599: a lone Gym r3, a lost ours r1).
-    rounds: dict[tuple[str, int], dict[str, Row]] = {}
-    for t in joined:
-        rounds.setdefault((str(t["task"]), int(t["round"])), {})[str(t["arm"])] = t
-    matched: dict[str, dict[str, list[Row]]] = {}
-    dropped: list[str] = []
-    for (task, rnd), arms in sorted(rounds.items()):
-        if all(a in arms and arms[a]["score"]["passed"] is not None for a in ARMS):
-            for a in ARMS:
-                matched.setdefault(task, {}).setdefault(a, []).append(arms[a])
-            continue
-        for a in ARMS:
-            if a in arms:
-                unscored = arms[a]["score"]["passed"] is None
-                dropped.append(
-                    f"{task} r{rnd} {a}" + (" (unscored)" if unscored else "")
-                )
+    pairs, dropped = complete_pairs(joined)
     if dropped:
         logger.info("PAIRED (%s) unpaired: %s", label, "; ".join(dropped))
+    matched: dict[str, dict[str, list[Row]]] = {}
+    for task, _rnd, o_t, g_t in pairs:
+        matched.setdefault(task, {}).setdefault("ours", []).append(o_t)
+        matched.setdefault(task, {}).setdefault("gym", []).append(g_t)
     paired = []
     for task, arms_of in sorted(matched.items()):
         o, g = cell(arms_of["ours"]), cell(arms_of["gym"])
@@ -1197,8 +1428,8 @@ def totals_and_pairs(
     if paired:
         gsum, osum = sum(p[1] for p in paired), sum(p[2] for p in paired)
         logger.info(
-            "PAIRED (%s) over %d task(s): Gym's summed median wall took %s (ours); "
-            "pass difference Gym - ours = %+d",
+            "PAIRED (%s) over %d task(s), timeouts included: Gym's summed median wall "
+            "took %s (ours); pass difference Gym - ours = %+d",
             label, len(paired), pct(gsum, osum), sum(p[3] for p in paired),
         )  # fmt: skip
     return totals, paired
@@ -1273,8 +1504,8 @@ def report(
         if (task, arm) in by
     }
     logger.info(
-        "%-36s %-4s %7s %7s %9s %17s %8s %9s %6s %10s %8s",
-        "task", "arm", "pass", "gymraw", "hidden", "wall med [range]", "model", "overhead", "reqs", "prompt tok", "gen tok",
+        "%-36s %-4s %7s %7s %9s %17s %8s %9s %9s %6s %10s %8s",
+        "task", "arm", "pass", "gymraw", "hidden", "wall med [range]", "model", "overhead", "cancelled", "reqs", "prompt tok", "gen tok",
     )  # fmt: skip
     for task in tasks:
         for arm in ARMS:
@@ -1284,10 +1515,11 @@ def report(
             hidden = f"{c['hidden'][0]}/{c['hidden'][1]}" if c["hidden"] else "-"
             raw = f"{c['raw_passes']}/{c['trials']}" if arm == "gym" else "-"
             logger.info(
-                "%-36s %-4s %7s %7s %9s %17s %8s %9s %6s %10s %8s",
+                "%-36s %-4s %7s %7s %9s %17s %8s %9s %9s %6s %10s %8s",
                 task, arm, f"{c['passes']}/{c['scored']}", raw, hidden,
                 f"{_s(c['wall_median'])} [{_s(c['wall_min'])}-{_s(c['wall_max'])}]",
-                _s(c["model_median"]), _s(c["overhead_median"]), _s(c["requests_median"]),
+                _s(c["model_median"]), _s(c["overhead_median"]), _s(c["cancelled_total"]),
+                _s(c["requests_median"]),
                 _s(c["prompt_tokens_median"]), _s(c["generated_median"]),
             )  # fmt: skip
     totals, paired = totals_and_pairs(joined, "all trials")
@@ -1321,6 +1553,12 @@ def report(
                 "GYM UNSCORED %s r%s: %s: %s",
                 t["task"], t["round"], sc["gym_failure"]["class"], sc["gym_failure"]["message"],
             )  # fmt: skip
+    sizes = hidden_sizes(joined)
+    decided = {"all": decision(joined, "all trials", sizes)}
+    if clean is not None:
+        decided["undisturbed"] = decision(
+            undisturbed, f"without {len(joined) - len(undisturbed)} disturbed", sizes
+        )
     extra = report_tools_and_repeats(joined, ours_tools)
     return {
         "cells": cells,
@@ -1328,6 +1566,7 @@ def report(
         "paired": paired,
         "totals_undisturbed": clean[0] if clean else None,
         "paired_undisturbed": clean[1] if clean else None,
+        "decision": decided,
         **extra,
     }
 
