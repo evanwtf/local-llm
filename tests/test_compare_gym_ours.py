@@ -953,6 +953,9 @@ def test_decision_counts_pairs_rounds_discordance_hidden_time_and_ttft(
         pytest.approx(0.8824, abs=1e-3),
     )
     assert d["hidden_both_finished"] == {"pairs": 1, "ours": (8, 10), "gym": (6, 10)}
+    # Arm-level totals: only trials that finished with counts add to them.
+    assert cmp.cell([t for t in j if t["arm"] == "ours"])["hidden"] == (17, 20)
+    assert cmp.cell([t for t in j if t["arm"] == "gym"])["hidden"] == (6, 10)
     hb = d["hidden_timeouts_as_zero"]
     assert (hb["pairs"], hb["ours"], hb["gym"], hb["unsized"]) == (
         2,
