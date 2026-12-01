@@ -665,11 +665,189 @@ def gym_startup_s(rows: Sequence[Row]) -> float | None:
     return _median(out)
 
 
+# --- prompts, tools and repetition -------------------------------------------
+
+#: A request below this many prompt tokens (cache included) is not the agent's
+#: first call. In the #1599 full run, run.py's probes before OpenCode starts
+#: were 58 to 91 tokens and OpenCode's title request (no tools) 497 to 750;
+#: the agent's first call, which carries the system prompt and the tool list,
+#: was 3,208 to 6,699. Both arms' own records agree with the engine: Gym's
+#: capture `usage.prompt_tokens` and our first `step_finish` (input + cache).
+FIRST_AGENT_MIN_TOKENS = 2000
+
+#: One tool call: its name, and its arguments as canonical JSON.
+Call = tuple[str, str]
+
+
+def window_requests(log: llr.Log, trial: Row, slack: float) -> list[llr.Request]:
+    """The finished requests wholly inside the trial's window, by start."""
+    lo, hi = float(trial["start"]) - slack, float(trial["end"]) + slack
+    inside = [
+        r
+        for r in log.requests
+        if r.finished and r.end is not None and lo <= r.start and r.end <= hi
+    ]
+    return sorted(inside, key=lambda r: r.start)
+
+
+def prompt_incl_cache(r: llr.Request) -> int:
+    """The request's full prompt, cache included (llama_log_requests.py)."""
+    return (r.ctx_tokens or 0) - (r.eval_n or 0) + 1
+
+
+def first_prompts(log: llr.Log, trial: Row, slack: float) -> Row:
+    """Prompt tokens of the first request, and of the agent's first request."""
+    sizes = [prompt_incl_cache(r) for r in window_requests(log, trial, slack)]
+    return {
+        "first": sizes[0] if sizes else None,
+        "agent": next((n for n in sizes if n >= FIRST_AGENT_MIN_TOKENS), None),
+    }
+
+
+def canonical_args(args: object) -> str:
+    """Arguments as sorted JSON, so the same call compares equal across arms."""
+    value = args
+    if isinstance(args, str):
+        try:
+            value = json.loads(args)
+        except json.JSONDecodeError:
+            return args
+    return json.dumps(value, sort_keys=True)
+
+
+def gym_capture(trial: Row) -> list[Row]:
+    """The trial's captured model calls, by start, or [] without a capture."""
+    ref = (trial.get("result") or {}).get("capture")
+    if ref:
+        d = pathlib.Path(str(ref))
+    elif trial.get("log"):
+        d = pathlib.Path(str(trial["log"])).parent / "capture"
+    else:
+        return []
+    if not d.is_dir():
+        return []
+    rows = [
+        json.loads(line)
+        for f in sorted(d.glob("*.capture.jsonl"))
+        for line in f.read_text().splitlines()
+        if line.strip()
+    ]
+    return sorted(rows, key=lambda r: float(r.get("started_at") or 0))
+
+
+def request_tools(request: Row) -> list[str]:
+    return [
+        str((t.get("function") or {}).get("name"))
+        for t in request.get("tools") or []
+        if isinstance(t, dict)
+    ]
+
+
+def gym_tools(capture: Sequence[Row]) -> list[str]:
+    """Every tool name the captured requests offered, in first-seen order."""
+    names: list[str] = []
+    for r in capture:
+        for name in request_tools(r.get("request") or {}):
+            if name not in names:
+                names.append(name)
+    return names
+
+
+def gym_calls(capture: Sequence[Row]) -> list[Call]:
+    """Each tool call the model made, from each captured response, in order.
+
+    A call aborted in flight has no response, so its tool calls are not here.
+    """
+    calls: list[Call] = []
+    for r in capture:
+        response = r.get("response")
+        if not isinstance(response, dict):
+            continue
+        for choice in response.get("choices") or []:
+            for tc in (choice.get("message") or {}).get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                calls.append((str(fn.get("name")), canonical_args(fn.get("arguments"))))
+    return calls
+
+
+def ours_stream(
+    result: Row | None, logs_dir: pathlib.Path | None
+) -> pathlib.Path | None:
+    """run.py's client log for our trial, under the client home's bench-logs.
+
+    The row names it by its path in the client container (`/root/bench-logs`);
+    a timed-out trial's is the `.partial` file, and the row names that one.
+    """
+    if result is None or logs_dir is None or not result.get("client_log"):
+        return None
+    path = logs_dir / pathlib.PurePosixPath(str(result["client_log"])).name
+    return path if path.is_file() else None
+
+
+def ours_calls(stream: pathlib.Path) -> list[Call]:
+    """Each tool call in OpenCode's `run --format json` stream, in order.
+
+    run.py reads the session export (#1086) for its token counts but does not
+    keep it; this stream is the per-call record it keeps. #1086's gap (2.x
+    drops the last `step_finish`) costs tokens, not `tool_use` events.
+    """
+    calls: list[Call] = []
+    for line in stream.read_text(errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "tool_use":
+            continue
+        part = event.get("part") or {}
+        calls.append(
+            (
+                str(part.get("tool")),
+                canonical_args((part.get("state") or {}).get("input")),
+            )
+        )
+    return calls
+
+
+def proxy_tools(record: pathlib.Path) -> list[str]:
+    """The tool names of the first request with tools in a record-proxy file."""
+    for line in record.read_text().splitlines():
+        if not line.strip():
+            continue
+        names = request_tools(json.loads(line).get("request") or {})
+        if names:
+            return names
+    return []
+
+
+def repetition(calls: Sequence[Call]) -> Row:
+    """The longest run of identical calls in a row, and the calls that repeat
+    any earlier call in the trial. A loop that alternates two calls has a run
+    of 1 and shows only in the repeat count."""
+    longest = run = 0
+    prev: Call | None = None
+    seen: set[Call] = set()
+    repeats = 0
+    for c in calls:
+        run = run + 1 if c == prev else 1
+        longest = max(longest, run)
+        prev = c
+        repeats += c in seen
+        seen.add(c)
+    return {"calls": len(calls), "longest_run": longest, "repeats": repeats}
+
+
 # --- the summary --------------------------------------------------------------
 
 
-def join(rows: Sequence[Row], log: llr.Log, slack: float) -> list[Row]:
-    """Each trial row with its engine totals and its harness's score."""
+def join(
+    rows: Sequence[Row],
+    log: llr.Log,
+    slack: float,
+    ours_logs: pathlib.Path | None = None,
+) -> list[Row]:
+    """Each trial row with its engine totals, its harness's score, its first
+    prompts, and its tool calls where the arm keeps a per-call record."""
     out = []
     startup = gym_startup_s(rows)
     for r in rows:
@@ -683,6 +861,17 @@ def join(rows: Sequence[Row], log: llr.Log, slack: float) -> list[Row]:
             logger.warning("%s: no engine request in the window", window.label)
         result = load_result(r.get("result"))
         failure = gym_failure(r) if r["arm"] == "gym" and result is None else None
+        tools: list[str] | None = None
+        calls: Row | None = None
+        if r["arm"] == "gym":
+            capture = gym_capture(r)
+            if capture:
+                tools = gym_tools(capture)
+                calls = {**repetition(gym_calls(capture)), "source": "Gym capture"}
+        else:
+            stream = ours_stream(result, ours_logs)
+            if stream is not None:
+                calls = {**repetition(ours_calls(stream)), "source": stream.name}
         out.append(
             {
                 **r,
@@ -697,6 +886,9 @@ def join(rows: Sequence[Row], log: llr.Log, slack: float) -> list[Row]:
                 ),
                 # Gym's own count keeps only trials with a rollout row: it drops
                 # a failure ("not scored as zero"), whatever caused it.
+                "first_prompt": first_prompts(log, r, slack),
+                "tools": tools,
+                "calls": calls,
                 "gym_own": (
                     None
                     if r["arm"] != "gym" or result is None
@@ -787,7 +979,63 @@ PARITY = (
 )
 
 
-def report(joined: Sequence[Row]) -> Row:
+def report_tools_and_repeats(
+    joined: Sequence[Row], ours_tools: tuple[list[str], str] | None
+) -> Row:
+    """First prompts, the tool lists, and the repetition table."""
+    out: Row = {}
+    for arm in ARMS:
+        agent = [
+            float(t["first_prompt"]["agent"])
+            for t in joined
+            if t["arm"] == arm and t["first_prompt"]["agent"] is not None
+        ]
+        out[f"first_prompt_{arm}"] = _median(agent)
+        logger.info(
+            "FIRST PROMPT %s: median %s tokens (cache included) over %d trial(s): "
+            "the first request of >= %d tokens in each window",
+            arm, _s(_median(agent)), len(agent), FIRST_AGENT_MIN_TOKENS,
+        )  # fmt: skip
+    gym_lists = {tuple(t["tools"]) for t in joined if t["arm"] == "gym" and t["tools"]}
+    gym = sorted({n for names in gym_lists for n in names})
+    if len(gym_lists) > 1:
+        logger.warning("WARNING Gym offered %d different tool lists", len(gym_lists))
+    out["tools_gym"] = gym
+    logger.info("TOOLS gym (Gym capture): %s", ", ".join(gym) or "none captured")
+    if ours_tools is not None:
+        ours, source = sorted(ours_tools[0]), ours_tools[1]
+        out["tools_ours"] = ours
+        logger.info("TOOLS ours (%s): %s", source, ", ".join(ours))
+        logger.info(
+            "TOOLS only ours: %s; only gym: %s",
+            ", ".join(sorted(set(ours) - set(gym))) or "none",
+            ", ".join(sorted(set(gym) - set(ours))) or "none",
+        )
+    else:
+        logger.info("TOOLS ours: no record given (--ours-tools-capture)")
+    sides = {t["arm"] for t in joined if t["calls"] is not None}
+    if sides != set(ARMS):
+        logger.info(
+            "REPEAT one-sided: only %s has a per-call record",
+            ", ".join(sorted(sides)) or "no arm",
+        )
+    logger.info(
+        "%-36s %-4s %12s %12s %7s %6s %8s",
+        "task", "arm", "first prompt", "agent prompt", "calls", "run", "repeats",
+    )  # fmt: skip
+    for t in sorted(joined, key=lambda t: (t["round"], t["order"], t["arm"])):
+        c = t["calls"] or {}
+        logger.info(
+            "%-36s %-4s %12s %12s %7s %6s %8s",
+            t["task"], t["arm"], t["first_prompt"]["first"] or "-", t["first_prompt"]["agent"] or "-",
+            c.get("calls", "-"), c.get("longest_run", "-"), c.get("repeats", "-"),
+        )  # fmt: skip
+    return out
+
+
+def report(
+    joined: Sequence[Row], ours_tools: tuple[list[str], str] | None = None
+) -> Row:
     """Log the tables; return the cells for tests and for a JSON copy."""
     for note in PARITY:
         logger.info("PARITY %s", note)
@@ -856,6 +1104,7 @@ def report(joined: Sequence[Row]) -> Row:
                 "GYM UNSCORED %s r%s: %s: %s",
                 t["task"], t["round"], sc["gym_failure"]["class"], sc["gym_failure"]["message"],
             )  # fmt: skip
+    extra = report_tools_and_repeats(joined, ours_tools)
     paired = []
     for task in tasks:
         o, g = cells.get(f"{task}|ours"), cells.get(f"{task}|gym")
@@ -881,7 +1130,7 @@ def report(joined: Sequence[Row]) -> Row:
             "PAIRED over %d task(s): Gym's summed median wall took %s (ours); pass difference Gym - ours = %+d",
             len(paired), pct(gsum, osum), sum(p[3] for p in paired),
         )  # fmt: skip
-    return {"cells": cells, "totals": totals, "paired": paired}
+    return {"cells": cells, "totals": totals, "paired": paired, **extra}
 
 
 def summarize(args: argparse.Namespace) -> int:
@@ -903,7 +1152,7 @@ def summarize(args: argparse.Namespace) -> int:
     if not log.requests:
         logger.error("ERROR %s: no slot launch found", args.llama_log)
         return 1
-    joined = join(rows, log, args.slack)
+    joined = join(rows, log, args.slack, args.ours_logs)
     for j in joined:
         logger.info(
             "ROW %s",
@@ -926,7 +1175,13 @@ def summarize(args: argparse.Namespace) -> int:
                 }
             ),
         )
-    out = report(joined)
+    ours_tools = None
+    if args.ours_tools_capture is not None:
+        ours_tools = (
+            proxy_tools(args.ours_tools_capture),
+            f"from the smoke's record-proxy capture {args.ours_tools_capture.name}",
+        )
+    out = report(joined, ours_tools)
     if args.json is not None:
         args.json.write_text(
             json.dumps({"trials": joined, **out}, default=list, indent=1)
@@ -1013,6 +1268,18 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         default=None,
         help="the server lifetime in the log, 0-based (llama_log_requests.py)",
+    )
+    s.add_argument(
+        "--ours-logs",
+        type=pathlib.Path,
+        default=None,
+        help="the client home's bench-logs: our arm's per-call record",
+    )
+    s.add_argument(
+        "--ours-tools-capture",
+        type=pathlib.Path,
+        default=None,
+        help="a record_proxy.py JSONL of our arm: its tool list",
     )
     s.add_argument(
         "--json",

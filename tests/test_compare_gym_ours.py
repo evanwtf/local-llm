@@ -364,6 +364,149 @@ def test_join_scores_the_real_failure_0_and_gym_own_drops_it(
     )
 
 
+# --- first prompts, tool lists, repetition ----------------------------------
+
+LOOP_FX = FX / "gym-capture-loop"
+
+
+def req(task: int, start: float, prompt: int, gen: int) -> llr.Request:
+    """A finished request whose prompt, cache included, is `prompt` tokens."""
+    return llr.Request(task, start, start + 1, 4, 1.0, gen, 1.0, prompt + gen - 1)
+
+
+def test_first_prompts_skip_the_probes_and_the_title_request() -> None:
+    # Our r1-00 window in the full run: three run.py probes, OpenCode's title
+    # request, then the agent's first call (528 evaluated + 6,171 cached, as
+    # its first step_finish says).
+    log = llr.Log(
+        requests=[req(1, 106.7, 58, 23), req(2, 107.9, 91, 81), req(3, 111.2, 90, 108),
+                  req(4, 127.4, 499, 10), req(5, 128.2, 6699, 60), req(6, 131.9, 11578, 45)],
+        first=100.0, last=200.0, segments=1,
+    )  # fmt: skip
+    got = cmp.first_prompts(log, {"start": 100.0, "end": 140.0}, 1.0)
+    assert got == {"first": 58, "agent": 6699}
+
+
+def test_first_prompts_of_gym_is_its_first_request() -> None:
+    # Gym's r1-09: its capture's first usage.prompt_tokens is 3,226.
+    (first,) = [json.loads(line) for line in
+                (LOOP_FX / "capture" / "0-0.capture.jsonl").read_text().splitlines()[:1]]  # fmt: skip
+    assert first["response"]["usage"]["prompt_tokens"] == 3226
+    log = llr.Log(requests=[req(1, 116.3, 3226, 75), req(2, 122.4, 5019, 35)],
+                  first=100.0, last=200.0, segments=1)  # fmt: skip
+    assert cmp.first_prompts(log, {"start": 100.0, "end": 140.0}, 1.0) == {
+        "first": 3226,
+        "agent": 3226,
+    }
+
+
+def test_no_request_in_the_window_gives_none() -> None:
+    log = llr.Log(requests=[], first=None, last=None, segments=1)
+    assert cmp.first_prompts(log, {"start": 0.0, "end": 1.0}, 1.0) == {
+        "first": None,
+        "agent": None,
+    }
+
+
+def test_gym_tools_and_its_real_repetition_loop() -> None:
+    capture = cmp.gym_capture({"result": {"capture": str(LOOP_FX / "capture")}})
+    assert len(capture) == 121
+    assert cmp.gym_tools(capture) == [
+        "edit", "glob", "grep", "question", "read", "shell", "subagent", "write",
+    ]  # fmt: skip
+    calls = cmp.gym_calls(capture)
+    # The last 8 calls alternate two shell calls: a run of 1 each, so the
+    # loop shows in the repeat count, not the run length.
+    assert calls[-1] == calls[-3] == calls[-5] == calls[-7] != calls[-2]
+    assert cmp.repetition(calls) == {"calls": 121, "longest_run": 2, "repeats": 47}
+
+
+def test_gym_capture_falls_back_to_the_dir_beside_the_driver_log(
+    tmp_path: pathlib.Path,
+) -> None:
+    shutil.copytree(LOOP_FX, tmp_path / "art")
+    trial_row = {"result": None, "log": str(tmp_path / "art" / "driver.log")}
+    assert len(cmp.gym_capture(trial_row)) == 121
+    assert cmp.gym_capture({"result": None, "log": str(tmp_path / "none" / "x")}) == []
+
+
+def test_our_calls_from_the_client_stream_of_the_same_task(
+    tmp_path: pathlib.Path,
+) -> None:
+    name = "ours-stream-parser-mbox-quoting.stdout.jsonl"
+    shutil.copy(FX / name, tmp_path / name)
+    result = {"client_log": f"/root/bench-logs/{name}"}
+    stream = cmp.ours_stream(result, tmp_path)
+    assert stream == tmp_path / name
+    calls = cmp.ours_calls(stream)
+    assert calls[0][0] == "read"
+    assert cmp.repetition(calls) == {"calls": 16, "longest_run": 1, "repeats": 0}
+    assert cmp.ours_stream(result, tmp_path / "missing") is None
+    assert cmp.ours_stream({"client_log": None}, tmp_path) is None
+
+
+def test_our_tool_list_from_the_smoke_proxy_capture() -> None:
+    assert cmp.proxy_tools(FX / "ours-smoke-tools.jsonl") == [
+        "edit", "glob", "grep", "question", "read", "shell", "skill", "subagent",
+        "webfetch", "websearch", "write", "execute",
+    ]  # fmt: skip
+
+
+def test_canonical_args_match_a_json_string_and_a_dict() -> None:
+    assert cmp.canonical_args('{"b": 1, "a": 2}') == cmp.canonical_args(
+        {"a": 2, "b": 1}
+    )
+    assert cmp.canonical_args("not json") == "not json"
+
+
+@pytest.mark.parametrize(
+    ("calls", "want"),
+    [
+        ([], {"calls": 0, "longest_run": 0, "repeats": 0}),
+        ([("a", "1")], {"calls": 1, "longest_run": 1, "repeats": 0}),
+        ([("a", "1")] * 3 + [("b", "1")], {"calls": 4, "longest_run": 3, "repeats": 2}),
+        (
+            [("a", "1"), ("a", "2"), ("a", "1")],
+            {"calls": 3, "longest_run": 1, "repeats": 1},
+        ),
+    ],
+)
+def test_repetition_counts_runs_and_repeats(
+    calls: list[tuple[str, str]], want: dict[str, int]
+) -> None:
+    assert cmp.repetition(calls) == want
+
+
+def test_report_prints_both_tool_lists_and_their_difference(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def joined_row(
+        arm: str, tools: list[str] | None, calls: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        return {**trial(arm, 0.0, 10.0, None), "wall_s": 10.0, "model_s": 5.0,
+                "overhead_s": 5.0, "engine": {"requests": 1, "prompt_tokens_incl_cache": 1,
+                "generated_tokens": 1, "unfinished": 0, "unfinished_wall_ms": 0},
+                "score": cmp.score(arm, None), "gym_own": None,
+                "first_prompt": {"first": 58 if arm == "ours" else 3226,
+                                 "agent": 6699 if arm == "ours" else 3226},
+                "tools": tools, "calls": calls}  # fmt: skip
+
+    gym_tools = ["edit", "read", "shell"]
+    rows = [
+        joined_row("gym", gym_tools, {"calls": 3, "longest_run": 1, "repeats": 1}),
+        joined_row("ours", None, None),
+    ]
+    with caplog.at_level(logging.INFO):
+        out = cmp.report(
+            rows, (["shell", "read", "edit", "webfetch"], "from the smoke")
+        )
+    assert out["tools_ours"] == ["edit", "read", "shell", "webfetch"]
+    assert out["first_prompt_ours"] == 6699 and out["first_prompt_gym"] == 3226
+    assert "TOOLS only ours: webfetch; only gym: none" in caplog.text
+    assert "TOOLS ours (from the smoke)" in caplog.text
+    assert "REPEAT one-sided: only gym has a per-call record" in caplog.text
+
+
 def test_pct_never_gives_a_share_alone() -> None:
     assert cmp.pct(50, 100) == "50% of the time: 50.0 s against 100.0 s"
     assert cmp.pct(5, 0) == "5.0 s against 0.0 s"
