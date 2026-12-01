@@ -507,6 +507,107 @@ def test_report_prints_both_tool_lists_and_their_difference(
     assert "REPEAT one-sided: only gym has a per-call record" in caplog.text
 
 
+# --- disturbed trials -------------------------------------------------------
+
+#: The run's own notes file, as written to the full run's DISTURBED.txt.
+NOTES = """# Trials whose timing a check on the engine host (the head) may have disturbed (#1599).
+# One per line: TASK:ROUND:ARM=REASON. Pass with: summarize --disturbed-file DISTURBED.txt
+replay-web-auth-hidden:1:gym=the full pytest suite ran on the head 2026-11-30T18:54:55-0500 to 18:57:54 (179.6 s)
+replay-relative-dates-hidden:1:gym=pytest -m fast ran on the head 2026-11-30T20:37:20-0500 to 20:37:28 (7.8 s)
+"""
+
+
+def test_the_notes_file_parses_to_two_marks(tmp_path: pathlib.Path) -> None:
+    notes = tmp_path / "DISTURBED.txt"
+    notes.write_text(NOTES)
+    marks = cmp.read_disturbances(notes)
+    assert [m[0] for m in marks] == [
+        ("replay-web-auth-hidden", 1, "gym"),
+        ("replay-relative-dates-hidden", 1, "gym"),
+    ]
+    assert marks[1][1].endswith("20:37:28 (7.8 s)")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "t:1:gym",  # no reason
+        "t:1:gym=",  # an empty reason
+        "t:1=why",  # no arm
+        "t:one:gym=why",  # round not a number
+        "t:1:both=why",  # not an arm
+        ":1:gym=why",  # no task
+    ],
+)
+def test_a_malformed_disturbed_value_is_refused(text: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError):
+        cmp.disturbance(text)
+
+
+def joined_trial(arm: str, task: str, rnd: int, wall: float, passed: bool) -> dict[str, Any]:
+    return {**trial(arm, 0.0, wall, None), "task": task, "round": rnd, "wall_s": wall,
+            "model_s": wall / 2, "overhead_s": wall / 2,
+            "engine": {"requests": 1, "prompt_tokens_incl_cache": 1, "generated_tokens": 1,
+                       "unfinished": 0, "unfinished_wall_ms": 0},
+            "score": {"passed": passed, "raw": passed, "hidden": None, "note": None},
+            "gym_own": None, "first_prompt": {"first": None, "agent": None},
+            "tools": None, "calls": None}  # fmt: skip
+
+
+def test_report_prints_totals_and_pairs_with_and_without_the_disturbed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    joined = [
+        joined_trial("ours", "a", 1, 100.0, True),
+        joined_trial("gym", "a", 1, 50.0, True),
+        joined_trial("ours", "b", 1, 200.0, True),
+        joined_trial("gym", "b", 1, 1800.0, False),
+    ]
+    marks = [cmp.disturbance("b:1:gym=pytest ran on the head")]
+    assert cmp.mark_disturbed(joined, marks) == []
+    assert joined[3]["disturbed"] == "pytest ran on the head"
+    assert "disturbed" not in joined[2]
+    with caplog.at_level(logging.INFO):
+        out = cmp.report(joined)
+    assert out["totals"]["gym"]["wall_total"] == 1850.0
+    assert out["totals_undisturbed"]["gym"]["wall_total"] == 50.0
+    assert out["totals_undisturbed"]["ours"]["wall_total"] == 300.0
+    assert [p[0] for p in out["paired"]] == ["a", "b"]
+    assert [p[0] for p in out["paired_undisturbed"]] == ["a"]
+    assert "TOTAL (all trials) gym: 1/2 pass" in caplog.text
+    assert "TOTAL (without 1 disturbed) gym: 1/1 pass" in caplog.text
+    assert "PAIRED (without 1 disturbed) over 1 task(s)" in caplog.text
+
+
+def test_with_nothing_disturbed_the_totals_print_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    joined = [joined_trial("ours", "a", 1, 100.0, True), joined_trial("gym", "a", 1, 50.0, True)]
+    with caplog.at_level(logging.INFO):
+        out = cmp.report(joined)
+    assert out["totals_undisturbed"] is None and out["paired_undisturbed"] is None
+    assert "without" not in caplog.text.replace("without bwrap", "")
+
+
+def test_summarize_marks_rows_and_refuses_a_mark_that_names_no_trial(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    trials = tmp_path / "t.jsonl"
+    trials.write_text(json.dumps(trial("ours", *WINDOW, None)) + "\n")
+    out = tmp_path / "s.json"
+    argv = ["summarize", "--trials", str(trials), "--llama-log", str(LOG),
+            "--start-epoch", str(START), "--json", str(out)]  # fmt: skip
+    with caplog.at_level(logging.INFO):
+        assert cmp.main([*argv, "--disturbed", "t:1:ours=a check ran"]) == 0
+    assert json.loads(out.read_text())["trials"][0]["disturbed"] == "a check ran"
+    assert "DISTURBED t r1 ours: a check ran" in caplog.text
+    # A typo in the task, round or arm must not leave the trial in the clean totals.
+    assert cmp.main([*argv, "--disturbed", "t:2:ours=a check ran"]) == 2
+    notes = tmp_path / "DISTURBED.txt"
+    notes.write_text(NOTES)
+    assert cmp.main([*argv, "--disturbed-file", str(notes)]) == 2
+
+
 def test_pct_never_gives_a_share_alone() -> None:
     assert cmp.pct(50, 100) == "50% of the time: 50.0 s against 100.0 s"
     assert cmp.pct(5, 0) == "5.0 s against 0.0 s"

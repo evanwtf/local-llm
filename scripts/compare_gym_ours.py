@@ -1033,6 +1033,101 @@ def report_tools_and_repeats(
     return out
 
 
+def totals_and_pairs(
+    joined: Sequence[Row], label: str
+) -> tuple[Row, list[tuple[str, float, float, int]]]:
+    """Per-arm totals and the paired comparison over `joined`, logged with
+    `label` (all trials, or without the disturbed ones)."""
+    totals: Row = {}
+    for arm in ARMS:
+        arm_trials = [t for t in joined if t["arm"] == arm]
+        if not arm_trials:
+            continue
+        c = cell(arm_trials)
+        totals[arm] = c
+        logger.info(
+            "TOTAL (%s) %s: %d/%d pass (%d unscored), wall %.1f s, model %.1f s, overhead %.1f s, "
+            "%d unfinished call(s) holding the server %.1f s",
+            label, arm, c["passes"], c["scored"], c["trials"] - c["scored"], c["wall_total"],
+            c["model_total"], c["wall_total"] - c["model_total"], c["unfinished"],
+            c["unfinished_wall_total"],
+        )  # fmt: skip
+    by: dict[tuple[str, str], list[Row]] = {}
+    for t in joined:
+        by.setdefault((str(t["task"]), str(t["arm"])), []).append(t)
+    paired = []
+    for task in sorted({k[0] for k in by}):
+        if (task, "ours") not in by or (task, "gym") not in by:
+            continue
+        o, g = cell(by[(task, "ours")]), cell(by[(task, "gym")])
+        if (
+            o["scored"] != g["scored"]
+            or not o["scored"]
+            or o["wall_median"] is None
+            or g["wall_median"] is None
+        ):
+            continue
+        paired.append(
+            (task, g["wall_median"], o["wall_median"], g["passes"] - o["passes"])
+        )
+        logger.info(
+            "PAIRED (%s) %s: Gym median wall took %s (ours); passes Gym %d, ours %d",
+            label, task, pct(g["wall_median"], o["wall_median"]), g["passes"], o["passes"],
+        )  # fmt: skip
+    if paired:
+        gsum, osum = sum(p[1] for p in paired), sum(p[2] for p in paired)
+        logger.info(
+            "PAIRED (%s) over %d task(s): Gym's summed median wall took %s (ours); "
+            "pass difference Gym - ours = %+d",
+            label, len(paired), pct(gsum, osum), sum(p[3] for p in paired),
+        )  # fmt: skip
+    return totals, paired
+
+
+#: One disturbed trial: (task, round, arm) and why.
+Disturbance = tuple[tuple[str, int, str], str]
+
+
+def disturbance(text: str) -> Disturbance:
+    """Parse `TASK:ROUND:ARM=REASON` (the `--disturbed` form)."""
+    key, sep, reason = text.partition("=")
+    parts = key.strip().split(":")
+    if not sep or not reason.strip() or len(parts) != 3:
+        raise argparse.ArgumentTypeError(f"not TASK:ROUND:ARM=REASON: {text!r}")
+    task, rnd, arm = parts
+    if arm not in ARMS or not rnd.isdigit() or not task:
+        raise argparse.ArgumentTypeError(
+            f"{text!r}: ROUND must be a number and ARM one of {', '.join(ARMS)}"
+        )
+    return (task, int(rnd), arm), reason.strip()
+
+
+def read_disturbances(path: pathlib.Path) -> list[Disturbance]:
+    """The run's notes file: one `--disturbed` value a line; `#` starts a comment."""
+    out = []
+    for line in path.read_text().splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            out.append(disturbance(line))
+    return out
+
+
+def mark_disturbed(joined: Sequence[Row], marks: Sequence[Disturbance]) -> list[str]:
+    """Write each mark's reason into its trial row. Returns the marks that match
+    no trial: a typo there would leave a disturbed trial in the clean totals."""
+    unmatched = []
+    for (task, rnd, arm), reason in marks:
+        hits = [
+            t
+            for t in joined
+            if (t["task"], int(t["round"]), t["arm"]) == (task, rnd, arm)
+        ]
+        for t in hits:
+            t["disturbed"] = reason
+        if not hits:
+            unmatched.append(f"{task}:{rnd}:{arm}")
+    return unmatched
+
+
 def report(
     joined: Sequence[Row], ours_tools: tuple[list[str], str] | None = None
 ) -> Row:
@@ -1067,19 +1162,13 @@ def report(
                 _s(c["model_median"]), _s(c["overhead_median"]), _s(c["requests_median"]),
                 _s(c["prompt_tokens_median"]), _s(c["generated_median"]),
             )  # fmt: skip
-    totals: Row = {}
-    for arm in ARMS:
-        arm_trials = [t for t in joined if t["arm"] == arm]
-        if not arm_trials:
-            continue
-        c = cell(arm_trials)
-        totals[arm] = c
-        logger.info(
-            "TOTAL %s: %d/%d pass (%d unscored), wall %.1f s, model %.1f s, overhead %.1f s, "
-            "%d unfinished call(s) holding the server %.1f s",
-            arm, c["passes"], c["scored"], c["trials"] - c["scored"], c["wall_total"], c["model_total"],
-            c["wall_total"] - c["model_total"], c["unfinished"], c["unfinished_wall_total"],
-        )  # fmt: skip
+    totals, paired = totals_and_pairs(joined, "all trials")
+    undisturbed = [t for t in joined if not t.get("disturbed")]
+    clean: tuple[Row, list[tuple[str, float, float, int]]] | None = None
+    if len(undisturbed) < len(joined):
+        clean = totals_and_pairs(
+            undisturbed, f"without {len(joined) - len(undisturbed)} disturbed"
+        )
     gym_trials = [t for t in joined if t["arm"] == "gym"]
     if gym_trials:
         own = [t["gym_own"] for t in gym_trials if t.get("gym_own") is not None]
@@ -1105,32 +1194,14 @@ def report(
                 t["task"], t["round"], sc["gym_failure"]["class"], sc["gym_failure"]["message"],
             )  # fmt: skip
     extra = report_tools_and_repeats(joined, ours_tools)
-    paired = []
-    for task in tasks:
-        o, g = cells.get(f"{task}|ours"), cells.get(f"{task}|gym")
-        if (
-            not o
-            or not g
-            or o["scored"] != g["scored"]
-            or not o["scored"]
-            or o["wall_median"] is None
-            or g["wall_median"] is None
-        ):
-            continue
-        paired.append(
-            (task, g["wall_median"], o["wall_median"], g["passes"] - o["passes"])
-        )
-        logger.info(
-            "PAIRED %s: Gym median wall took %s (ours); passes Gym %d, ours %d",
-            task, pct(g["wall_median"], o["wall_median"]), g["passes"], o["passes"],
-        )  # fmt: skip
-    if paired:
-        gsum, osum = sum(p[1] for p in paired), sum(p[2] for p in paired)
-        logger.info(
-            "PAIRED over %d task(s): Gym's summed median wall took %s (ours); pass difference Gym - ours = %+d",
-            len(paired), pct(gsum, osum), sum(p[3] for p in paired),
-        )  # fmt: skip
-    return {"cells": cells, "totals": totals, "paired": paired, **extra}
+    return {
+        "cells": cells,
+        "totals": totals,
+        "paired": paired,
+        "totals_undisturbed": clean[0] if clean else None,
+        "paired_undisturbed": clean[1] if clean else None,
+        **extra,
+    }
 
 
 def summarize(args: argparse.Namespace) -> int:
@@ -1153,6 +1224,20 @@ def summarize(args: argparse.Namespace) -> int:
         logger.error("ERROR %s: no slot launch found", args.llama_log)
         return 1
     joined = join(rows, log, args.slack, args.ours_logs)
+    marks = list(args.disturbed)
+    if args.disturbed_file is not None:
+        marks += read_disturbances(args.disturbed_file)
+    unmatched = mark_disturbed(joined, marks)
+    if unmatched:
+        logger.error(
+            "ERROR --disturbed names no recorded trial: %s", ", ".join(unmatched)
+        )
+        return 2
+    for t in joined:
+        if t.get("disturbed"):
+            logger.info(
+                "DISTURBED %s r%s %s: %s", t["task"], t["round"], t["arm"], t["disturbed"]
+            )
     for j in joined:
         logger.info(
             "ROW %s",
@@ -1171,7 +1256,9 @@ def summarize(args: argparse.Namespace) -> int:
                         "overhead_s",
                         "engine",
                         "score",
+                        "disturbed",
                     )
+                    if k in j
                 }
             ),
         )
@@ -1268,6 +1355,20 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         default=None,
         help="the server lifetime in the log, 0-based (llama_log_requests.py)",
+    )
+    s.add_argument(
+        "--disturbed",
+        type=disturbance,
+        action="append",
+        default=[],
+        help="TASK:ROUND:ARM=REASON, repeatable: a trial something else may have "
+        "slowed; totals and pairs print with and without it",
+    )
+    s.add_argument(
+        "--disturbed-file",
+        type=pathlib.Path,
+        default=None,
+        help="the run's notes file of --disturbed values, one a line",
     )
     s.add_argument(
         "--ours-logs",
