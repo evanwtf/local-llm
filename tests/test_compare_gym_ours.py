@@ -544,7 +544,9 @@ def test_a_malformed_disturbed_value_is_refused(text: str) -> None:
         cmp.disturbance(text)
 
 
-def joined_trial(arm: str, task: str, rnd: int, wall: float, passed: bool) -> dict[str, Any]:
+def joined_trial(
+    arm: str, task: str, rnd: int, wall: float, passed: bool
+) -> dict[str, Any]:
     return {**trial(arm, 0.0, wall, None), "task": task, "round": rnd, "wall_s": wall,
             "model_s": wall / 2, "overhead_s": wall / 2,
             "engine": {"requests": 1, "prompt_tokens_incl_cache": 1, "generated_tokens": 1,
@@ -582,7 +584,10 @@ def test_report_prints_totals_and_pairs_with_and_without_the_disturbed(
 def test_with_nothing_disturbed_the_totals_print_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    joined = [joined_trial("ours", "a", 1, 100.0, True), joined_trial("gym", "a", 1, 50.0, True)]
+    joined = [
+        joined_trial("ours", "a", 1, 100.0, True),
+        joined_trial("gym", "a", 1, 50.0, True),
+    ]
     with caplog.at_level(logging.INFO):
         out = cmp.report(joined)
     assert out["totals_undisturbed"] is None and out["paired_undisturbed"] is None
@@ -606,6 +611,49 @@ def test_summarize_marks_rows_and_refuses_a_mark_that_names_no_trial(
     notes = tmp_path / "DISTURBED.txt"
     notes.write_text(NOTES)
     assert cmp.main([*argv, "--disturbed-file", str(notes)]) == 2
+
+
+def test_pairs_match_by_task_and_round_and_drop_only_unmatched_rows(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The full run's shape: replay-defang-hidden has pairs in r1 and r2 and a
+    # lone Gym r3; replay-span-web-ui has a pair in r2 and a lone Gym r1 (our
+    # r1 was lost). Each task keeps its complete pairs.
+    joined = [
+        joined_trial("ours", "defang", 1, 700.0, True),
+        joined_trial("gym", "defang", 1, 1800.0, False),
+        joined_trial("ours", "defang", 2, 1400.0, True),
+        joined_trial("gym", "defang", 2, 900.0, True),
+        joined_trial("gym", "defang", 3, 1800.0, False),
+        joined_trial("gym", "span", 1, 1800.0, False),
+        joined_trial("ours", "span", 2, 1825.0, False),
+        joined_trial("gym", "span", 2, 1817.0, False),
+    ]
+    with caplog.at_level(logging.INFO):
+        _totals, paired = cmp.totals_and_pairs(joined, "all trials")
+    by = {p[0]: p for p in paired}
+    assert sorted(by) == ["defang", "span"]
+    # defang: Gym median of r1 and r2 only (1800, 900), not of r3 too.
+    assert by["defang"][1:] == (1350.0, 1050.0, -1)  # passes: Gym 1, ours 2
+    assert by["span"][1:] == (1817.0, 1825.0, 0)
+    assert "unpaired: defang r3 gym; span r1 gym" in caplog.text
+
+
+def test_dropping_a_disturbed_trial_drops_only_its_own_pair(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    joined = [
+        joined_trial("ours", "a", 1, 100.0, True),
+        joined_trial("gym", "a", 1, 50.0, True),
+        joined_trial("ours", "a", 2, 120.0, True),
+        joined_trial("gym", "a", 2, 70.0, True),
+    ]
+    assert cmp.mark_disturbed(joined, [cmp.disturbance("a:2:gym=a check ran")]) == []
+    with caplog.at_level(logging.INFO):
+        out = cmp.report(joined)
+    # Without the disturbed r2 Gym row, round 2 has no pair; round 1 still does.
+    assert out["paired_undisturbed"] == [("a", 50.0, 100.0, 0)]
+    assert "unpaired: a r2 ours" in caplog.text
 
 
 def test_pct_never_gives_a_share_alone() -> None:

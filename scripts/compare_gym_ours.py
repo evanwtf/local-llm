@@ -1052,20 +1052,31 @@ def totals_and_pairs(
             c["model_total"], c["wall_total"] - c["model_total"], c["unfinished"],
             c["unfinished_wall_total"],
         )  # fmt: skip
-    by: dict[tuple[str, str], list[Row]] = {}
+    # Pair by (task, round): a round pairs only when both arms have a scored
+    # trial in it. A lone or unscored trial drops alone, and its task keeps the
+    # pairs of its other rounds (#1599: a lone Gym r3, a lost ours r1).
+    rounds: dict[tuple[str, int], dict[str, Row]] = {}
     for t in joined:
-        by.setdefault((str(t["task"]), str(t["arm"])), []).append(t)
-    paired = []
-    for task in sorted({k[0] for k in by}):
-        if (task, "ours") not in by or (task, "gym") not in by:
+        rounds.setdefault((str(t["task"]), int(t["round"])), {})[str(t["arm"])] = t
+    matched: dict[str, dict[str, list[Row]]] = {}
+    dropped: list[str] = []
+    for (task, rnd), arms in sorted(rounds.items()):
+        if all(a in arms and arms[a]["score"]["passed"] is not None for a in ARMS):
+            for a in ARMS:
+                matched.setdefault(task, {}).setdefault(a, []).append(arms[a])
             continue
-        o, g = cell(by[(task, "ours")]), cell(by[(task, "gym")])
-        if (
-            o["scored"] != g["scored"]
-            or not o["scored"]
-            or o["wall_median"] is None
-            or g["wall_median"] is None
-        ):
+        for a in ARMS:
+            if a in arms:
+                unscored = arms[a]["score"]["passed"] is None
+                dropped.append(
+                    f"{task} r{rnd} {a}" + (" (unscored)" if unscored else "")
+                )
+    if dropped:
+        logger.info("PAIRED (%s) unpaired: %s", label, "; ".join(dropped))
+    paired = []
+    for task, arms_of in sorted(matched.items()):
+        o, g = cell(arms_of["ours"]), cell(arms_of["gym"])
+        if o["wall_median"] is None or g["wall_median"] is None:
             continue
         paired.append(
             (task, g["wall_median"], o["wall_median"], g["passes"] - o["passes"])
@@ -1236,7 +1247,11 @@ def summarize(args: argparse.Namespace) -> int:
     for t in joined:
         if t.get("disturbed"):
             logger.info(
-                "DISTURBED %s r%s %s: %s", t["task"], t["round"], t["arm"], t["disturbed"]
+                "DISTURBED %s r%s %s: %s",
+                t["task"],
+                t["round"],
+                t["arm"],
+                t["disturbed"],
             )
     for j in joined:
         logger.info(
