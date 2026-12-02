@@ -599,8 +599,12 @@ The script reads every field fresh and puts them in the operator's order:
 4. **Disk:** free space in GB and as a percentage, and the machine's
    threshold.
 5. **PRs:** every open PR, with its merge state and auto-merge.
-6. **Next:** the next task, and why it is next.
-7. **Questions for you:** each decision the operator must make, numbered, with
+6. **Next:** the next task, and why it is next. Write `next` as a list when
+   it holds more than one item; the script numbers it.
+7. **Needs you:** each action that only the operator can take (a GPU go, a
+   gate, a token, a `sudo` step), numbered, with its issue; or "none". Keep
+   these out of `next` (#1614).
+8. **Questions for you:** each decision the operator must make, numbered, with
    its issue; or "none".
 
 The output ends with a signature line, `-- heartbeat <hash> · scripts/...`.

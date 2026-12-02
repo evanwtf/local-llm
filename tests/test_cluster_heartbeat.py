@@ -162,6 +162,7 @@ def test_render_opens_with_the_time_and_names_both_nodes():
         "- **Disk:**",
         "- **PRs:**",
         "- **Next:** x",
+        "- **Needs you:** none",
         "- **Questions for you:**",
     ]
     positions = [body.index(o) for o in order]

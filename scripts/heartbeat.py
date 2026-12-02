@@ -9,8 +9,9 @@ The operator reads one heartbeat every 30 minutes from each machine
     3. sensors: power (W), temperature, fans, CPU busy
     4. free disk, in GB and as a percentage
     5. open PRs
-    6. the next task
-    7. questions for the operator
+    6. the next task (`next`: a string, or a list rendered as numbered lines)
+    7. what needs the operator's hands (`needs_you`: a list, numbered; #1614)
+    8. questions for the operator
 
 GPU utilization is not in it. It reads 96% while a model loads and 0% mid-trial
 (the operator, 2026-09-30: "a nearly useless metric -- power (W) at the outlet
@@ -55,6 +56,7 @@ writes its half with `--set`; this script adds `heartbeat_at` and
 
     {"issue": 692, "task": "#692 qwen3.8:27b-mlx on Ollama 0.35.0, 12/30 trials",
      "next": "#737 oMLX release", "notes": ["what changed"],
+     "needs_you": ["#1412: accept the Hugging Face gate"],
      "questions": ["#451: approve the 115 GB download?"],
      "expect_by": "2026-09-30T08:10:00-04:00", "log": "~/.local-llm-bench/logs/x.log",
      "started_at": "2026-09-30T06:05:00-04:00", "eta": "2026-09-30T10:05:00-04:00",
@@ -705,14 +707,24 @@ def render(
     lines += [f"- {e}" for e in extra or []]
     lines.append(f"- **Disk:** {disk}")
     lines.append(f"- **PRs:** {prs}")
-    lines.append(f"- **Next:** {state.get('next') or 'not recorded'}")
-    questions = state.get("questions") or []
-    if questions:
-        lines.append("- **Questions for you:**")
-        lines += [f"  {i}. {q}" for i, q in enumerate(questions, 1)]
-    else:
-        lines.append("- **Questions for you:** none")
+    lines += numbered_field("Next", state.get("next"), "not recorded")
+    lines += numbered_field("Needs you", list(state.get("needs_you") or []), "none")
+    lines += numbered_field(
+        "Questions for you", list(state.get("questions") or []), "none"
+    )
     return "\n".join(lines)
+
+
+def numbered_field(label: str, value: Any, empty: str) -> list[str]:
+    """One heartbeat field. A list renders as numbered lines under the label,
+    so the operator can scan it; a string stays on the label's line (#1614:
+    a 13-item `next` string read as "a wall of text")."""
+    if isinstance(value, (list, tuple)):
+        items = [str(v) for v in value if str(v).strip()]
+        if not items:
+            return [f"- **{label}:** {empty}"]
+        return [f"- **{label}:**"] + [f"  {i}. {v}" for i, v in enumerate(items, 1)]
+    return [f"- **{label}:** {value or empty}"]
 
 
 def disk_path(kind: str) -> pathlib.Path:

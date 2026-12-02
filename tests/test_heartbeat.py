@@ -48,6 +48,7 @@ def test_fields_come_in_the_operators_order() -> None:
         "- **Disk:** 1,325 GB (33% free)",
         "- **PRs:** #851",
         "- **Next:** #737",
+        "- **Needs you:** none",
         "- **Questions for you:**\n  1. approve the 115 GB download? (#451)",
     ]
     positions = [body.index(o) for o in order]
@@ -67,6 +68,54 @@ def test_no_gpu_utilization_in_the_sensors_line() -> None:
 def test_questions_say_none_when_there_are_none() -> None:
     body = hb.render(NOW, "x", BUSY, sensors=[], disk="d", prs="p", alerts=[])
     assert "- **Questions for you:** none" in body
+
+
+def test_a_list_next_and_needs_you_render_as_numbered_lines() -> None:
+    """#1614: a 13-item `next` string read as "a wall of text". A list numbers
+    each item, and the operator's own actions get a field of their own."""
+    body = hb.render(
+        NOW,
+        "x",
+        BUSY
+        | {
+            "next": ["#1512 waits for the checkpoint", "#1611 client TTFT"],
+            "needs_you": ["#1412: accept the HF gate", "#1206: set the token"],
+            "questions": ["#451: approve the download?"],
+        },
+        sensors=[],
+        disk="d",
+        prs="p",
+        alerts=[],
+    )
+    tail = body[body.index("- **Next:**") :]
+    assert tail == (
+        "- **Next:**\n"
+        "  1. #1512 waits for the checkpoint\n"
+        "  2. #1611 client TTFT\n"
+        "- **Needs you:**\n"
+        "  1. #1412: accept the HF gate\n"
+        "  2. #1206: set the token\n"
+        "- **Questions for you:**\n"
+        "  1. #451: approve the download?"
+    )
+
+
+def test_a_string_next_stays_on_one_line_and_needs_you_says_none() -> None:
+    body = hb.render(
+        NOW, "x", BUSY | {"next": "#737"}, sensors=[], disk="d", prs="p", alerts=[]
+    )
+    assert "- **Next:** #737\n- **Needs you:** none\n" in body
+
+
+def test_empty_items_are_dropped_and_an_empty_list_reads_as_empty() -> None:
+    assert hb.numbered_field("Next", [], "not recorded") == ["- **Next:** not recorded"]
+    assert hb.numbered_field("Needs you", ["", "  ", "#1"], "none") == [
+        "- **Needs you:**",
+        "  1. #1",
+    ]
+    assert hb.numbered_field("Next", None, "not recorded") == [
+        "- **Next:** not recorded"
+    ]
 
 
 def test_the_issue_joins_the_task_once() -> None:
