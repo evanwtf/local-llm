@@ -1400,19 +1400,49 @@ def pair_idle(outlet: dict, head: Node, worker: Node) -> bool | None:
     return gpus_idle(head, worker)
 
 
-def inlet_line(ambient_f: float | None, head: Node, worker: Node) -> str:
+#: A sample older than this gets its age and time on the inlet line. Home
+#: Assistant records the sensor only on change, so an old sample can be a
+#: steady room or a dead sensor; the line cannot tell which (#1616).
+INLET_STALE = dt.timedelta(minutes=30)
+#: A sample older than this is flagged "possibly stale". Over 30 days to
+#: 2026-12-02 (8,906 points) the longest steady stretch was 4.68 h: seven
+#: went over 2 h, one over 4 h, none over 6 h.
+INLET_SUSPECT = dt.timedelta(hours=6)
+
+
+def inlet_line(
+    ambient_f: float | None,
+    head: Node,
+    worker: Node,
+    at: dt.datetime | None = None,
+    now: dt.datetime | None = None,
+) -> str:
     """The inlet air's temperature and each GPU's rise over it. A GPU at 80 °C
     means something different with 20 °C air than with 30 °C air (operator,
     2026-10-03: the PWS indoor sensor sits at the front of the DGX, "presumably
-    the inlet")."""
+    the inlet"). `at` is the time of the sample; when it is older than
+    INLET_STALE at `now`, the line gives its age and New York time, with the
+    date when it is not today's; past INLET_SUSPECT it adds "possibly
+    stale"."""
     if ambient_f is None:
-        return "**inlet** n/a (the PWS indoor sensor gave no reading in 2 h)"
+        return "**inlet** n/a (the PWS indoor sensor gave no reading in 24 h)"
     c = (ambient_f - 32) * 5 / 9
     rise = [
         "n/a" if n.temp_c is None else f"{n.temp_c - c:+.0f}" for n in (head, worker)
     ]
+    since = ""
+    if at is not None and now is not None and now - at > INLET_STALE:
+        local = at.astimezone(NEW_YORK)
+        when = f"{local:%H:%M}"
+        if local.date() != now.astimezone(NEW_YORK).date():
+            when = f"{local:%b} {local.day} {when}"
+        age = _age((now - at).total_seconds() / 60)
+        since = f", unchanged for {age} (since {when})"
+        if now - at > INLET_SUSPECT:
+            since += ", possibly stale"
     return (
-        f"**inlet** {ambient_f:.1f} °F ({c:.1f} °C); GPUs {' / '.join(rise)} °C over it"
+        f"**inlet** {ambient_f:.1f} °F ({c:.1f} °C){since};"
+        f" GPUs {' / '.join(rise)} °C over it"
     )
 
 
@@ -1429,6 +1459,7 @@ def render(
     log_age_min: float | None = None,
     ambient_f: float | None = None,
     rewrites: RewriteShare | None = None,
+    ambient_at: dt.datetime | None = None,
 ) -> str:
     """The heartbeat body, in the operator's field order. Pure."""
     hw, ww = outlet.get("wall_w"), outlet.get("worker_wall_w")
@@ -1449,7 +1480,7 @@ def render(
             f" (head/worker), RoCE {'/'.join(_f(r, '{}') for r in roce)} ACTIVE,"
             f" RTT {_f(rtt_ms, '{:.2f}')} ms"
         ),
-        inlet_line(ambient_f, head, worker),
+        inlet_line(ambient_f, head, worker, ambient_at, now),
         power_reason(head, worker, occupant, state.get("single_node"), now),
     ]
     extra = []
@@ -1551,10 +1582,11 @@ def gather(
         logger.warning("outlet read failed: %s", e)
         outlet = {}
     try:
-        ambient_f = dgx_metrics.inlet_air_f()
+        inlet = dgx_metrics.inlet_air()
     except Exception as e:  # noqa: BLE001 -- a silent sensor must not stop the post
         logger.warning("inlet sensor read failed: %s", e)
-        ambient_f = None
+        inlet = None
+    ambient_f, ambient_at = (None, None) if inlet is None else inlet
     serving = None
     if state.get("serving_model"):
         try:
@@ -1600,6 +1632,7 @@ def gather(
         prs=hb.format_prs(hb.read_prs(), now),
         log_age_min=hb.log_age(state, now),  # a log on the head; not the client's
         ambient_f=ambient_f,
+        ambient_at=ambient_at,
         rewrites=read_rewrite_share(CLIPS_LOG, now),
     )
     return body, {k: merged.get(k) for k in book_keys}

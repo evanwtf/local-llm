@@ -7,6 +7,8 @@ line cannot silently change shape.
 
 from __future__ import annotations
 
+import datetime as dt
+import logging
 import pathlib
 import sys
 
@@ -160,5 +162,94 @@ def test_ambient_reading_parses_with_the_outlet_parser():
 
 
 def test_inlet_window_outlasts_a_steady_room():
-    """The sensor records only on change; 30 min read n/a on a steady room."""
-    assert dm.INLET_WINDOW == "2h"
+    """The sensor records only on change; 30 min read n/a on a steady room on
+    2026-10-03, and 2 h read n/a on 2026-12-02 (#1616)."""
+    assert dm.INLET_WINDOW == "24h"
+
+
+# A real gcx table for the 24 h last() inlet query, captured 2026-12-02T12:42-0500.
+# The room held 68 °F from 10:15:18 EST; gcx gives an integer and names the
+# time column "Time", not "_time".
+STEADY = """{
+  "columns": [
+    "Time",
+    "value",
+    "domain",
+    "entity_id"
+  ],
+  "rows": [
+    [
+      "2026-12-02T15:15:18Z",
+      68,
+      "sensor",
+      "evan_s_pws_inside_temperature"
+    ]
+  ]
+}
+"""
+# The same query over 2 h at the same moment: the window held no point.
+EMPTY = '{\n  "columns": [],\n  "rows": []\n}\n'
+
+
+def test_last_point_reads_the_value_and_its_time():
+    assert dm.last_point(STEADY) == (
+        68.0,
+        dt.datetime(2026, 12, 2, 15, 15, 18, tzinfo=dt.UTC),
+    )
+
+
+def test_last_point_empty_or_bad_is_none():
+    assert dm.last_point(EMPTY) is None
+    assert dm.last_point("") is None
+    assert dm.last_point('{"columns":["value"],"rows":[[68]]}') is None
+    assert dm.last_point('{"columns":["Time","value"],"rows":[["x",68]]}') is None
+    naive = '{"columns":["Time","value"],"rows":[["2026-12-02T15:15:18",68]]}'
+    assert dm.last_point(naive) is None
+
+
+def test_last_point_matches_the_time_column_without_case():
+    at = dt.datetime(2026, 12, 2, 15, 15, 18, tzinfo=dt.UTC)
+    for name in ("time", "_time", "TIME"):
+        table = f'{{"columns":["{name}","value"],"rows":[["2026-12-02T15:15:18Z",68]]}}'
+        assert dm.last_point(table) == (68.0, at), name
+
+
+def test_last_point_takes_the_latest_row_not_the_first():
+    """Two series in the window (a tag change) give two last() rows."""
+    table = (
+        '{"columns":["Time","value","entity_id"],"rows":['
+        '["2026-12-01T20:00:00Z",71,"old_name"],'
+        '["2026-12-02T15:15:18Z",68,"evan_s_pws_inside_temperature"]]}'
+    )
+    assert dm.last_point(table) == (
+        68.0,
+        dt.datetime(2026, 12, 2, 15, 15, 18, tzinfo=dt.UTC),
+    )
+
+
+def test_last_point_warns_when_a_value_has_no_readable_time(caplog):
+    """Else the heartbeat says "no reading in 24 h" while a reading exists."""
+    with caplog.at_level(logging.WARNING, logger="dgx_metrics"):
+        assert dm.last_point('{"columns":["When","value"],"rows":[["x",68]]}') is None
+    assert "1 Influx row(s) have a value but no readable time" in caplog.text
+
+
+def test_last_point_does_not_warn_on_an_empty_window(caplog):
+    with caplog.at_level(logging.WARNING, logger="dgx_metrics"):
+        assert dm.last_point(EMPTY) is None
+    assert caplog.text == ""
+
+
+def test_inlet_air_reads_last_over_the_window(monkeypatch):
+    seen: list[str] = []
+
+    def fake(flux: str) -> str:
+        seen.append(flux)
+        return STEADY
+
+    monkeypatch.setattr(dm, "flux_query", fake)
+    assert dm.inlet_air() == (
+        68.0,
+        dt.datetime(2026, 12, 2, 15, 15, 18, tzinfo=dt.UTC),
+    )
+    assert seen == [dm.sensor_flux(dm.AMBIENT_ENTITY, "°F", "24h", "last")]
