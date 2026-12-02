@@ -40,6 +40,7 @@ The LAN is never emitted; only the metric values are meant for the PUBLIC repo.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import logging
 import os
@@ -76,8 +77,13 @@ WORKER_OUTLET_ENTITY = "dgx_2_current_consumption"
 AMBIENT_ENTITY = "evan_s_pws_inside_temperature"
 #: How far back to look for its last sample. Home Assistant records the sensor
 #: only when the value changes, so a steady room goes quiet: on 2026-10-03 it
-#: sat at 74.3 F with no sample for 34 min, and a 30 min window read n/a.
-INLET_WINDOW = "2h"
+#: sat at 74.3 F with no sample for 34 min, and a 30 min window read n/a. On
+#: 2026-12-02 it held 68.0 F for over 2 h and a 2 h window read n/a (#1616).
+#: The reader gets the point's time too, so a quiet room shows its age.
+INLET_WINDOW = "24h"
+#: The time column of a gcx Influx table: gcx renames Flux's `_time` to `Time`
+#: (real output, 2026-12-02).
+TIME_COLUMN = "Time"
 
 
 def _gcx_env() -> dict[str, str]:
@@ -201,9 +207,28 @@ def wall_power(window: str) -> dict[str, float | None]:
     }
 
 
-def inlet_air_f() -> float | None:
-    """The inlet air in °F: the last sample in INLET_WINDOW, or None."""
-    return outlet_value(
+def last_point(gcx_json: str) -> tuple[float, dt.datetime] | None:
+    """The `value` and `Time` cells of the first row of a gcx Influx table, as
+    a float and an aware datetime, or None if either is missing or bad."""
+    value = outlet_value(gcx_json)
+    if value is None:
+        return None
+    try:
+        table = json.loads(gcx_json)
+        columns = table["columns"]
+        raw = table["rows"][0][columns.index(TIME_COLUMN)]
+        at = dt.datetime.fromisoformat(raw)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+    if at.tzinfo is None:
+        return None
+    return value, at
+
+
+def inlet_air() -> tuple[float, dt.datetime] | None:
+    """The inlet air in °F and the time of its last sample in INLET_WINDOW, or
+    None. The sample can be hours old: the sensor records only on change."""
+    return last_point(
         flux_query(sensor_flux(AMBIENT_ENTITY, "°F", INLET_WINDOW, "last"))
     )
 

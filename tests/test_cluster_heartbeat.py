@@ -302,7 +302,49 @@ def test_render_gives_the_inlet_and_each_gpu_rise_over_it():
 
 def test_render_inlet_is_na_when_the_sensor_is_silent():
     body = render({"updated": NOW.isoformat()})
-    assert "**inlet** n/a" in body
+    assert "  **inlet** n/a (the PWS indoor sensor gave no reading in 24 h)\n" in body
+
+
+def test_inlet_line_fresh_point_has_no_time():
+    """NOW is 09:40 EDT; a point 10 min old reads as before."""
+    at = NOW - dt.timedelta(minutes=10)
+    line = hb.inlet_line(68.0, node(51), node(44), at, NOW)
+    assert line == "**inlet** 68.0 °F (20.0 °C); GPUs +40 / +40 °C over it"
+
+
+def test_inlet_line_old_point_gives_the_time_of_its_last_change():
+    """#1616: the room held 68.0 °F for over 2 h and the line read n/a. A
+    steady room is a reading, so the line keeps the value and gives its age."""
+    at = NOW - dt.timedelta(hours=2, minutes=17)  # 07:23 EDT, given in UTC
+    line = hb.inlet_line(68.0, node(51), node(44), at.astimezone(dt.UTC), NOW)
+    assert line == (
+        "**inlet** 68.0 °F (20.0 °C), unchanged since 07:23; GPUs +40 / +40 °C over it"
+    )
+
+
+def test_inlet_line_stale_cutoff_is_30_min():
+    fresh = hb.inlet_line(68.0, node(51), node(44), NOW - hb.INLET_STALE, NOW)
+    old = hb.inlet_line(
+        68.0, node(51), node(44), NOW - hb.INLET_STALE - dt.timedelta(seconds=1), NOW
+    )
+    assert "unchanged" not in fresh
+    assert ", unchanged since 09:09;" in old
+
+
+def test_render_passes_the_inlet_time():
+    body = hb.render(
+        NOW,
+        node(51),
+        node(44),
+        0.43,
+        {},
+        "x",
+        {"updated": NOW.isoformat()},
+        None,
+        ambient_f=68.0,
+        ambient_at=NOW - dt.timedelta(hours=3),
+    )
+    assert "**inlet** 68.0 °F (20.0 °C), unchanged since 06:40;" in body
 
 
 # --- half a cluster is not an idle cluster (review) --------------------------
@@ -764,7 +806,7 @@ def test_gather_survives_a_naive_clips_row(tmp_path, monkeypatch):
         raise RuntimeError("no gcx in tests")
 
     fake.wall_power = boom  # type: ignore[attr-defined]
-    fake.inlet_air_f = boom  # type: ignore[attr-defined]
+    fake.inlet_air = boom  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
     body, _ = hb.gather("peer", "rtt", {"issue": 1})
     assert "**Units:**" in body and "Rewrites failing" not in body
@@ -1225,7 +1267,7 @@ def test_gather_wires_both_claims_into_the_units_line(monkeypatch, tmp_path):
         raise RuntimeError("no gcx in tests")
 
     fake.wall_power = boom  # type: ignore[attr-defined]
-    fake.inlet_air_f = boom  # type: ignore[attr-defined]
+    fake.inlet_air = boom  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
     body, _ = hb.gather("peer", "rtt", {"issue": 1})
     assert len(seen) == 2 and all("machine_claim.py status --json" in c for c in seen)
@@ -1670,7 +1712,7 @@ def test_gather_wires_both_ready_reads_into_the_units_line(monkeypatch, tmp_path
         raise RuntimeError("no gcx in tests")
 
     fake.wall_power = boom  # type: ignore[attr-defined]
-    fake.inlet_air_f = boom  # type: ignore[attr-defined]
+    fake.inlet_air = boom  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
     body, _ = hb.gather("peer", "rtt", {"issue": 1})
     port, _model = hb.clip_log.fastwan_server()
@@ -1964,7 +2006,7 @@ def test_gather_drops_a_stop_once_every_named_unit_is_active(monkeypatch, tmp_pa
         raise RuntimeError("no gcx in tests")
 
     fake.wall_power = boom  # type: ignore[attr-defined]
-    fake.inlet_air_f = boom  # type: ignore[attr-defined]
+    fake.inlet_air = boom  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
     # The key as --set writes it today, and a start after it.
     real_now = dt.datetime.now().astimezone()
