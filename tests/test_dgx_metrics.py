@@ -8,6 +8,7 @@ line cannot silently change shape.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import pathlib
 import sys
 
@@ -204,6 +205,39 @@ def test_last_point_empty_or_bad_is_none():
     assert dm.last_point('{"columns":["Time","value"],"rows":[["x",68]]}') is None
     naive = '{"columns":["Time","value"],"rows":[["2026-12-02T15:15:18",68]]}'
     assert dm.last_point(naive) is None
+
+
+def test_last_point_matches_the_time_column_without_case():
+    at = dt.datetime(2026, 12, 2, 15, 15, 18, tzinfo=dt.UTC)
+    for name in ("time", "_time", "TIME"):
+        table = f'{{"columns":["{name}","value"],"rows":[["2026-12-02T15:15:18Z",68]]}}'
+        assert dm.last_point(table) == (68.0, at), name
+
+
+def test_last_point_takes_the_latest_row_not_the_first():
+    """Two series in the window (a tag change) give two last() rows."""
+    table = (
+        '{"columns":["Time","value","entity_id"],"rows":['
+        '["2026-12-01T20:00:00Z",71,"old_name"],'
+        '["2026-12-02T15:15:18Z",68,"evan_s_pws_inside_temperature"]]}'
+    )
+    assert dm.last_point(table) == (
+        68.0,
+        dt.datetime(2026, 12, 2, 15, 15, 18, tzinfo=dt.UTC),
+    )
+
+
+def test_last_point_warns_when_a_value_has_no_readable_time(caplog):
+    """Else the heartbeat says "no reading in 24 h" while a reading exists."""
+    with caplog.at_level(logging.WARNING, logger="dgx_metrics"):
+        assert dm.last_point('{"columns":["When","value"],"rows":[["x",68]]}') is None
+    assert "1 Influx row(s) have a value but no readable time" in caplog.text
+
+
+def test_last_point_does_not_warn_on_an_empty_window(caplog):
+    with caplog.at_level(logging.WARNING, logger="dgx_metrics"):
+        assert dm.last_point(EMPTY) is None
+    assert caplog.text == ""
 
 
 def test_inlet_air_reads_last_over_the_window(monkeypatch):

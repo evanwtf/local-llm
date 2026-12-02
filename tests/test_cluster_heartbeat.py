@@ -318,7 +318,8 @@ def test_inlet_line_old_point_gives_the_time_of_its_last_change():
     at = NOW - dt.timedelta(hours=2, minutes=17)  # 07:23 EDT, given in UTC
     line = hb.inlet_line(68.0, node(51), node(44), at.astimezone(dt.UTC), NOW)
     assert line == (
-        "**inlet** 68.0 °F (20.0 °C), unchanged since 07:23; GPUs +40 / +40 °C over it"
+        "**inlet** 68.0 °F (20.0 °C), unchanged for 2 h 17 min (since 07:23);"
+        " GPUs +40 / +40 °C over it"
     )
 
 
@@ -328,7 +329,36 @@ def test_inlet_line_stale_cutoff_is_30_min():
         68.0, node(51), node(44), NOW - hb.INLET_STALE - dt.timedelta(seconds=1), NOW
     )
     assert "unchanged" not in fresh
-    assert ", unchanged since 09:09;" in old
+    assert ", unchanged for 30 min (since 09:09);" in old
+
+
+def test_inlet_line_gives_the_date_of_a_point_from_yesterday():
+    """Review of #1616: at 01:00, "since 23:00" reads as a time later today."""
+    now = dt.datetime(2026, 12, 2, 1, 0, tzinfo=hb.NEW_YORK)
+    at = dt.datetime(2026, 12, 1, 23, 0, tzinfo=hb.NEW_YORK)
+    line = hb.inlet_line(68.0, node(51), node(44), at, now)
+    assert ", unchanged for 2 h (since Dec 1 23:00);" in line
+
+
+def test_inlet_line_flags_a_point_from_yesterday_afternoon_as_possibly_stale():
+    now = dt.datetime(2026, 12, 2, 12, 0, tzinfo=hb.NEW_YORK)
+    at = dt.datetime(2026, 12, 1, 14, 0, tzinfo=hb.NEW_YORK)
+    line = hb.inlet_line(68.0, node(51), node(44), at, now)
+    assert line == (
+        "**inlet** 68.0 °F (20.0 °C), unchanged for 22 h (since Dec 1 14:00),"
+        " possibly stale; GPUs +40 / +40 °C over it"
+    )
+
+
+def test_inlet_line_possibly_stale_cutoff_is_6_h():
+    """A dead sensor also writes nothing. Over 30 days no steady stretch
+    passed 4.68 h, so past 6 h the line says the point may be stale."""
+    at6 = NOW - hb.INLET_SUSPECT
+    at6_1 = NOW - hb.INLET_SUSPECT - dt.timedelta(minutes=1)
+    six = hb.inlet_line(68.0, node(51), node(44), at6, NOW)
+    over = hb.inlet_line(68.0, node(51), node(44), at6_1, NOW)
+    assert ", unchanged for 6 h (since 03:40); GPUs" in six
+    assert ", unchanged for 6 h 1 min (since 03:39), possibly stale; GPUs" in over
 
 
 def test_render_passes_the_inlet_time():
@@ -344,7 +374,7 @@ def test_render_passes_the_inlet_time():
         ambient_f=68.0,
         ambient_at=NOW - dt.timedelta(hours=3),
     )
-    assert "**inlet** 68.0 °F (20.0 °C), unchanged since 06:40;" in body
+    assert "**inlet** 68.0 °F (20.0 °C), unchanged for 3 h (since 06:40);" in body
 
 
 # --- half a cluster is not an idle cluster (review) --------------------------

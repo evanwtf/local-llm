@@ -1400,10 +1400,14 @@ def pair_idle(outlet: dict, head: Node, worker: Node) -> bool | None:
     return gpus_idle(head, worker)
 
 
-#: A sample older than this gets its time on the inlet line. Home Assistant
-#: records the sensor only on change, so an old sample means a steady room,
-#: not a dead sensor (#1616).
+#: A sample older than this gets its age and time on the inlet line. Home
+#: Assistant records the sensor only on change, so an old sample can be a
+#: steady room or a dead sensor; the line cannot tell which (#1616).
 INLET_STALE = dt.timedelta(minutes=30)
+#: A sample older than this is flagged "possibly stale". Over 30 days to
+#: 2026-12-02 (8,906 points) the longest steady stretch was 4.68 h: seven
+#: went over 2 h, one over 4 h, none over 6 h.
+INLET_SUSPECT = dt.timedelta(hours=6)
 
 
 def inlet_line(
@@ -1417,7 +1421,9 @@ def inlet_line(
     means something different with 20 °C air than with 30 °C air (operator,
     2026-10-03: the PWS indoor sensor sits at the front of the DGX, "presumably
     the inlet"). `at` is the time of the sample; when it is older than
-    INLET_STALE at `now`, the line gives its New York time."""
+    INLET_STALE at `now`, the line gives its age and New York time, with the
+    date when it is not today's; past INLET_SUSPECT it adds "possibly
+    stale"."""
     if ambient_f is None:
         return "**inlet** n/a (the PWS indoor sensor gave no reading in 24 h)"
     c = (ambient_f - 32) * 5 / 9
@@ -1426,7 +1432,14 @@ def inlet_line(
     ]
     since = ""
     if at is not None and now is not None and now - at > INLET_STALE:
-        since = f", unchanged since {at.astimezone(NEW_YORK):%H:%M}"
+        local = at.astimezone(NEW_YORK)
+        when = f"{local:%H:%M}"
+        if local.date() != now.astimezone(NEW_YORK).date():
+            when = f"{local:%b} {local.day} {when}"
+        age = _age((now - at).total_seconds() / 60)
+        since = f", unchanged for {age} (since {when})"
+        if now - at > INLET_SUSPECT:
+            since += ", possibly stale"
     return (
         f"**inlet** {ambient_f:.1f} °F ({c:.1f} °C){since};"
         f" GPUs {' / '.join(rise)} °C over it"

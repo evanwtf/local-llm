@@ -81,9 +81,10 @@ AMBIENT_ENTITY = "evan_s_pws_inside_temperature"
 #: 2026-12-02 it held 68.0 F for over 2 h and a 2 h window read n/a (#1616).
 #: The reader gets the point's time too, so a quiet room shows its age.
 INLET_WINDOW = "24h"
-#: The time column of a gcx Influx table: gcx renames Flux's `_time` to `Time`
-#: (real output, 2026-12-02).
-TIME_COLUMN = "Time"
+#: The time column of a gcx Influx table, matched without case: gcx renames
+#: Flux's `_time` to `Time` (real output, 2026-12-02), and a raw Flux table
+#: calls it `_time`.
+TIME_COLUMNS = ("time", "_time")
 
 
 def _gcx_env() -> dict[str, str]:
@@ -208,21 +209,44 @@ def wall_power(window: str) -> dict[str, float | None]:
 
 
 def last_point(gcx_json: str) -> tuple[float, dt.datetime] | None:
-    """The `value` and `Time` cells of the first row of a gcx Influx table, as
-    a float and an aware datetime, or None if either is missing or bad."""
-    value = outlet_value(gcx_json)
-    if value is None:
-        return None
+    """The latest (value, time) row of a gcx Influx table, as a float and an
+    aware datetime, or None if no row has both. A 24 h window can hold two
+    series (a tag change), so the first row is not always the latest."""
     try:
         table = json.loads(gcx_json)
-        columns = table["columns"]
-        raw = table["rows"][0][columns.index(TIME_COLUMN)]
-        at = dt.datetime.fromisoformat(raw)
-    except (KeyError, IndexError, TypeError, ValueError):
+    except ValueError:
         return None
-    if at.tzinfo is None:
+    if not isinstance(table, dict):
         return None
-    return value, at
+    columns = table.get("columns") or []
+    rows = table.get("rows") or []
+    if not rows or "value" not in columns:
+        return None
+    vi = columns.index("value")
+    lowered = [str(c).lower() for c in columns]
+    ti = next((lowered.index(n) for n in TIME_COLUMNS if n in lowered), None)
+    points: list[tuple[float, dt.datetime]] = []
+    untimed = 0
+    for row in rows:
+        try:
+            value = float(row[vi])
+        except (IndexError, TypeError, ValueError):
+            continue
+        try:
+            at = dt.datetime.fromisoformat(row[ti])  # ti None: TypeError
+        except (IndexError, TypeError, ValueError):
+            at = None
+        if at is None or at.tzinfo is None:
+            untimed += 1
+            continue
+        points.append((value, at))
+    if untimed:
+        logger.warning(
+            "%d Influx row(s) have a value but no readable time; columns %s",
+            untimed,
+            columns,
+        )
+    return max(points, key=lambda p: p[1]) if points else None
 
 
 def inlet_air() -> tuple[float, dt.datetime] | None:
