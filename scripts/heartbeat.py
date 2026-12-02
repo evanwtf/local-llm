@@ -10,8 +10,9 @@ The operator reads one heartbeat every 30 minutes from each machine
     4. free disk, in GB and as a percentage
     5. open PRs
     6. the next task (`next`: a string, or a list rendered as numbered lines)
-    7. what needs the operator's hands (`needs_you`: a list, numbered; #1614)
-    8. questions for the operator
+    7. what needs the operator (`needs_you`: a list, numbered; #1614): an
+       action the operator takes outside chat (a gate, a token, `sudo`)
+    8. questions for the operator: a decision the operator answers in chat
 
 GPU utilization is not in it. It reads 96% while a model loads and 0% mid-trial
 (the operator, 2026-09-30: "a nearly useless metric -- power (W) at the outlet
@@ -288,7 +289,8 @@ def flags(
             " It may be stuck."
         )
     reason = str(state.get("task") or "").strip().lower().removeprefix("idle")
-    if not busy and not state.get("questions") and not reason.strip(" :-—"):
+    asked = state.get("questions") or state.get("needs_you")
+    if not busy and not asked and not reason.strip(" :-—"):
         out.append(
             "**Idle, no reason:** nothing is running, nothing is asked, and the"
             " task gives no reason. Launch the next task, ask the operator, or"
@@ -708,10 +710,8 @@ def render(
     lines.append(f"- **Disk:** {disk}")
     lines.append(f"- **PRs:** {prs}")
     lines += numbered_field("Next", state.get("next"), "not recorded")
-    lines += numbered_field("Needs you", list(state.get("needs_you") or []), "none")
-    lines += numbered_field(
-        "Questions for you", list(state.get("questions") or []), "none"
-    )
+    lines += numbered_field("Needs you", state.get("needs_you"), "none")
+    lines += numbered_field("Questions for you", state.get("questions"), "none")
     return "\n".join(lines)
 
 
@@ -725,6 +725,26 @@ def numbered_field(label: str, value: Any, empty: str) -> list[str]:
             return [f"- **{label}:** {empty}"]
         return [f"- **{label}:**"] + [f"  {i}. {v}" for i, v in enumerate(items, 1)]
     return [f"- **{label}:** {value or empty}"]
+
+
+#: State keys the heartbeat numbers: each takes a list of strings (`next` may
+#: also be one string). A dict or a null item rendered as garbage (#1614).
+NUMBERED_KEYS = {"next": True, "needs_you": False, "questions": False}
+
+
+def check_numbered_keys(updates: dict[str, Any]) -> None:
+    """Raise ValueError when a numbered key in a --set has the wrong shape."""
+    for key, string_ok in NUMBERED_KEYS.items():
+        if key not in updates or updates[key] is None:
+            continue
+        value = updates[key]
+        if string_ok and isinstance(value, str):
+            continue
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            shape = (
+                "a string or a list of strings" if string_ok else "a list of strings"
+            )
+            raise ValueError(f"--set: {key} takes {shape}, not {value!r}")
 
 
 def disk_path(kind: str) -> pathlib.Path:
@@ -818,6 +838,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         updates = json.loads(args.set)
         if not isinstance(updates, dict):
             ap.error("--set takes a JSON object")
+        try:
+            check_numbered_keys(updates)
+        except ValueError as e:
+            ap.error(str(e))
         # `--tick --set` must record the tick too. It once returned here first,
         # so the M5 Max's 07:41 tick was dropped and the watchdog fired at
         # 08:00 on a loop that had run (2026-09-30, #860).

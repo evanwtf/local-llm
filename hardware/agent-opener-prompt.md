@@ -349,7 +349,7 @@ A red `main` or a PR left BEHIND gets fixed as on any tick (§3c).
 1. Write the state file, so the heartbeat has something true to say:
 
    ```sh
-   uv run python scripts/heartbeat.py --set '{"issue": N, "task": "...", "next": "...", "notes": ["what steps 1-9 found and fixed"], "questions": []}'
+   uv run python scripts/heartbeat.py --set '{"issue": N, "task": "...", "next": ["..."], "notes": ["what steps 1-9 found and fixed"], "needs_you": [], "questions": []}'
    ```
 
 2. Read `AGENTS.md`, `docs/agent-workflow.md`, `docs/peer_agents.md`,
@@ -467,16 +467,20 @@ Do these in order, every tick:
      non-GPU work (a PR, a sweep, an issue audit), and write why the GPU is
      idle and until when in `task` ("idle: weekly cap on Ollama until 08:18
      (#762)");
-   - an item needs the operator → add the question to `questions`, and take
-     the next item that does not. A question never stops the loop.
+   - an item needs the operator → add it to `needs_you` (an action the
+     operator takes outside chat: a gate, a token, `sudo`) or to `questions`
+     (a decision the operator answers in chat, such as a GPU go), and take
+     the next item that does not. Neither stops the loop. Remove an item
+     from both lists once the operator acts on it.
 6. **The flags.** Act on every flag the preview printed (§3, "Waiting without
    stalling"). A flag is an instruction, not a report.
 7. **The state.** Write what is true now with `heartbeat.py --set`. Rewrite
    `task` in full every tick (issue, model slug, N/M trials, start time),
    even when you changed only another key: the heartbeat prints `task`
    verbatim, and a stale one names the previous task. Also `started_at` and `eta` (when this task started, and
-   when it should finish; an idle task's `eta` is when the idle ends), `next`,
-   `notes` (what changed, counts read from the log), `questions`, and for a
+   when it should finish; an idle task's `eta` is when the idle ends), `next`
+   (a list when it holds more than one item),
+   `notes` (what changed, counts read from the log), `needs_you`, `questions`, and for a
    wait, `expect_by` and `log`. Clear `expect_by` when the wait ends. Change
    `started_at` only when the task changes.
 8. **The heartbeat, when it is due.** Run
@@ -535,7 +539,7 @@ The heartbeat flags, and what each tick does about them:
 | **Overdue** | `expect_by` has passed | diagnose the wait (above) |
 | **Quiet log** | the job's `log` has not been written for 20 minutes | read its last lines; is the process alive? |
 | **Stale state** | `task` was not updated for 45 minutes | update it with what is true now |
-| **Idle, no reason** | nothing runs, nothing is asked, and `task` gives no reason | launch the next item, ask a question, or write the reason |
+| **Idle, no reason** | nothing runs, `questions` and `needs_you` are empty, and `task` gives no reason | launch the next item, ask a question, or write the reason |
 | **Loop expiring** | the loop job is six days old | arm a new `/loop`, then delete the old job |
 | **Unit down** (the DGX cluster) | an always-loaded unit (the head's video unit (FastWan #1559 or A14B #1592, whichever is enabled), and the rewrite LLM on the worker; `cluster_heartbeat.current`) is failed, inactive or not installed; or it is `activating` and is in auto-restart, has restarted automatically, or has been activating for over 15 minutes. An `active` unit never warns here (see **Unit not answering**); the **Units:** line shows its restarts | read its journal; tell the operator; start it only on the operator's word (`scripts/videogen/README.md`). **No video unit enabled on the head**, or **both video units enabled**, is its own warning (#1592): tell the operator. **Exception (#1574):** an `inactive` unit does not warn while a holder other than the unit has its node's claim (`machine_claim.py status --json` reads `held`, and the lock's `service` is not the unit) and the claim's `started` is less than 24 h old. The **Units:** line then reads "stopped (node held 3 h 20 min by <what>)". A two-node batch holds the claims only while its trials run, so the warning still shows from the stop through the server load, between batches, and after the last batch. Past 24 h a **Unit stopped** warning asks you to check that the run is alive. A `failed` unit always warns, and names the other holder: after a power loss the claims outlive the run and refuse the unit's start. A free node, a stale lock, the unit's own claim, a claim with no `started`, or a claim the heartbeat could not read still warns. **Operator stop (#1579):** while the `units_stopped` state key names an `inactive` unit and its `until` has not passed, the unit reads "stopped by the operator: <reason>, until <HH:MM>" with no ⚠; this takes precedence over the claim text. Set the key only on the operator's word, with the reason quoting it (the `--set` line is in "The heartbeat, on this machine"). Past `until`, a short **Operator stop ended** warning asks you to start the unit or extend the stop. The key never covers a `failed` unit, a unit that stopped with an error, or a unit that started again after the key was set |
 | **Unit not answering** (the DGX cluster) | an always-loaded unit is `active`, it became active more than 20 minutes ago (`ActiveEnterTimestamp`), and its server did not answer this tick. Answering means `GET http://127.0.0.1:<port>/v1/models` returns HTTP 200 and lists the unit's model, and `GET /health` returns HTTP 200 (the head's video unit (FastWan #1559 or A14B #1592, whichever is enabled): its arm block's port and `served_model_name`, FastWan :8040 from `fastwan-t2v`, A14B :8041 from `wan-t2v-4step`; the rewrite LLM: :8030, `qwen3.6-35b-a3b-nvfp4`). Answering does not prove the engine can generate: no request runs the model. The warning names why: no reply in 3 s, no connection, an HTTP code, another model on the port, or a failed health check. Inside the 20 minutes the server may still load the model (the #1566 unit took 537 s), and the **Units:** line reads "not answering yet (3 min)" with no ⚠. A read that is missing or garbled, a unit with no `ActiveEnterTimestamp`, or an arms file that cannot be read is "readiness unknown", never a warning | read its journal; check `nvidia-smi` and the port; tell the operator; restart it only on the operator's word (`scripts/videogen/README.md`) |
@@ -601,11 +605,11 @@ The script reads every field fresh and puts them in the operator's order:
 5. **PRs:** every open PR, with its merge state and auto-merge.
 6. **Next:** the next task, and why it is next. Write `next` as a list when
    it holds more than one item; the script numbers it.
-7. **Needs you:** each action that only the operator can take (a GPU go, a
-   gate, a token, a `sudo` step), numbered, with its issue; or "none". Keep
+7. **Needs you:** each action the operator takes outside chat (a gate, a
+   token, a `sudo` step), numbered, with its issue; or "none". Keep
    these out of `next` (#1614).
-8. **Questions for you:** each decision the operator must make, numbered, with
-   its issue; or "none".
+8. **Questions for you:** each decision the operator answers in chat (a
+   download, a GPU go), numbered, with its issue; or "none".
 
 The output ends with a signature line, `-- heartbeat <hash> · scripts/...`.
 The hash covers the body. **A Stop hook checks it:** `scripts/heartbeat_gate.py`

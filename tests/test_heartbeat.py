@@ -107,6 +107,58 @@ def test_a_string_next_stays_on_one_line_and_needs_you_says_none() -> None:
     assert "- **Next:** #737\n- **Needs you:** none\n" in body
 
 
+def test_a_string_needs_you_or_question_is_one_item_not_one_per_letter() -> None:
+    """The review of #1614: list("accept the gate") printed 15 one-letter lines."""
+    body = hb.render(
+        NOW,
+        "x",
+        BUSY | {"needs_you": "accept the gate", "questions": "approve #451?"},
+        sensors=[],
+        disk="d",
+        prs="p",
+        alerts=[],
+    )
+    assert "- **Needs you:** accept the gate\n" in body
+    assert body.endswith("- **Questions for you:** approve #451?")
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"needs_you": "accept the gate"},
+        {"needs_you": [{"issue": 1412}]},
+        {"questions": ["ok", None]},
+        {"next": {"a": 1}},
+        {"next": ["ok", 3]},
+    ],
+)
+def test_set_refuses_a_numbered_key_of_the_wrong_shape(
+    tmp_path: pathlib.Path, updates: dict[str, object]
+) -> None:
+    import json
+
+    p = tmp_path / "hb.json"
+    with pytest.raises(SystemExit) as e:
+        hb.main(["--state", str(p), "--set", json.dumps(updates)])
+    assert e.value.code == 2
+    assert not p.exists()
+
+
+def test_set_takes_the_numbered_keys_in_their_good_shapes(
+    tmp_path: pathlib.Path,
+) -> None:
+    import json
+
+    p = tmp_path / "hb.json"
+    good = {"next": "#737", "needs_you": ["#1412: gate"], "questions": []}
+    assert hb.main(["--state", str(p), "--set", json.dumps(good)]) == 0
+    assert hb.main(["--state", str(p), "--set", '{"next": ["a", "b"]}']) == 0
+    s = hb.read_state(p)
+    assert s["next"] == ["a", "b"] and s["needs_you"] == ["#1412: gate"]
+    # null clears a key, as for every other key
+    assert hb.main(["--state", str(p), "--set", '{"needs_you": null}']) == 0
+
+
 def test_empty_items_are_dropped_and_an_empty_list_reads_as_empty() -> None:
     assert hb.numbered_field("Next", [], "not recorded") == ["- **Next:** not recorded"]
     assert hb.numbered_field("Needs you", ["", "  ", "#1"], "none") == [
@@ -286,6 +338,9 @@ def test_idle_needs_a_reason_or_a_question() -> None:
     assert any("Idle, no reason" in f for f in bare)
     asked = {"task": "idle", "updated": ago(1), "questions": ["approve #451?"]} | TIMED
     assert hb.flags(asked, NOW, gpu_idle=True, log_age_min=None) == []
+    # an item in needs_you is shown to the operator too, so it is a reason (#1614)
+    needed = {"task": "idle", "updated": ago(1), "needs_you": ["#1412: gate"]} | TIMED
+    assert hb.flags(needed, NOW, gpu_idle=True, log_age_min=None) == []
 
 
 def test_loop_expiry_warning() -> None:
