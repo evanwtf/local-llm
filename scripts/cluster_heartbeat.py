@@ -1627,6 +1627,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         updates = json.loads(args.set)
         if not isinstance(updates, dict):
             ap.error("--set takes a JSON object")
+        try:
+            hb.check_numbered_keys(updates)
+        except ValueError as e:
+            ap.error(str(e))
         if updates.get("units_stopped") is not None:
             now = dt.datetime.now().astimezone()
             try:

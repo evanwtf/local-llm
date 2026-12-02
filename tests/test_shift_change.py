@@ -105,6 +105,7 @@ def test_the_heartbeat_lists_the_operators_fields_in_order() -> None:
         "**Disk:**",
         "**PRs:**",
         "**Next:**",
+        "**Needs you:**",
         "**Questions for you:**",
     ]
     positions = [hb.index(f) for f in fields]
@@ -134,6 +135,7 @@ def test_the_script_renders_the_same_order_the_opener_states() -> None:
         "Disk",
         "PRs",
         "Next",
+        "Needs you",  # the operator's own actions, apart from next (#1614)
         "Questions for you",
     ]
 

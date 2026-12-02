@@ -162,6 +162,7 @@ def test_render_opens_with_the_time_and_names_both_nodes():
         "- **Disk:**",
         "- **PRs:**",
         "- **Next:** x",
+        "- **Needs you:** none",
         "- **Questions for you:**",
     ]
     positions = [body.index(o) for o in order]
@@ -1740,6 +1741,15 @@ def test_set_refuses_a_bad_stop_and_writes_nothing(tmp_path):
     bad = json.dumps({"units_stopped": STOP | {"units": ["nope.service"]}})
     with pytest.raises(SystemExit) as e:
         hb.main(["--state", str(state), "--set", bad])
+    assert e.value.code == 2
+    assert not state.exists()
+
+
+def test_set_refuses_a_string_needs_you_and_writes_nothing(tmp_path):
+    """The cluster's --set checks the numbered keys too (#1614)."""
+    state = tmp_path / "hb.json"
+    with pytest.raises(SystemExit) as e:
+        hb.main(["--state", str(state), "--set", '{"needs_you": "a gate"}'])
     assert e.value.code == 2
     assert not state.exists()
 
