@@ -969,37 +969,18 @@ def test_the_hyperflare_entry_in_tasks_toml_passes():
     """The entry recorded beside the #1459 backend, as the client writes it."""
     name = "glm53ffp4hyperflaredual2xrc"
     backend = tomllib.loads(mod.TASKS_FILE.read_text())["backend"][name]
-    entry = {
-        "options": {"chat_template_kwargs": {"reasoning_effort": "low"}},
-        "limit": {"context": 262144, "output": 32768},
-    }
-    config = json.dumps(
-        {
-            "provider": {
-                "flare8888": {
-                    "options": {"baseURL": "http://head.example:8888/v1"},
-                    "models": {"glm-5.3-flash-hyperflare": entry},
-                }
-            }
+
+    def config(options: dict) -> str:
+        entry = {"options": options, "limit": {"context": 262144, "output": 32768}}
+        provider = {
+            "options": {"baseURL": "http://head.example:8888/v1"},
+            "models": {"glm-5.3-flash-hyperflare": entry},
         }
-    )
-    assert mod.check_opencode_provider(name, backend, config, _PATH) is None
-    entry["options"] = {}
-    why = mod.check_opencode_provider(
-        name,
-        backend,
-        json.dumps(
-            {
-                "provider": {
-                    "flare8888": {
-                        "options": {"baseURL": "http://head.example:8888/v1"},
-                        "models": {"glm-5.3-flash-hyperflare": entry},
-                    }
-                }
-            }
-        ),
-        _PATH,
-    )
+        return json.dumps({"provider": {"flare8888": provider}})
+
+    low = config({"chat_template_kwargs": {"reasoning_effort": "low"}})
+    assert mod.check_opencode_provider(name, backend, low, _PATH) is None
+    why = mod.check_opencode_provider(name, backend, config({}), _PATH)
     assert why is not None and "sends none" in why
 
 
