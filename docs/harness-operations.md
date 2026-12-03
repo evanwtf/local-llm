@@ -124,6 +124,14 @@ Historical multi-client rows stay valid.
   With nobody to ask, agents read, and once destructively edited, repositories
   outside the trial checkout. Always set `permission.external_directory`, and
   check `workspace_escapes` on every row.
+- **A backend states who owns the reasoning effort with `client_effort`.**
+  `"unset"`: the server owns it, and the OpenCode entry must send none (#1503).
+  `"low"`: the model's `options` in the OpenCode entry must send
+  `reasoningEffort` (or `chat_template_kwargs.reasoning_effort`) `low`, and no
+  place may name another value (#1529). The provider's `options` do not count,
+  and `chatTemplateKwargs` is refused: OpenCode sends it unchanged and the
+  server ignores it. `client_container.py` refuses a batch whose entry disagrees,
+  and each OpenCode row records the value as `client_effort`.
 
 ### Where OpenCode works (#67, #1086)
 
@@ -343,9 +351,9 @@ grep -c '"schema_valid": false' benchmarks/agent/results.jsonl
 **A new row carries `env.server_argv`, or `env.server_argv_missing` with the
 reason (#213).** The pooling guard in `results.py` reads the argv, and a row
 without one pools as unknown. For an engine whose argv the harness reads
-(`run.ARGV_ENGINES`: vLLM, SGLang, TensorFold, llama.cpp, TandemLLM, ds4), a
-missing argv means the reader missed the server, so `run.py` refuses, and so
-does `scripts/server_facts.py` for remote facts. Both take
+(`run.ARGV_ENGINES`: vLLM, SGLang, TensorFold, llama.cpp, TandemLLM, ds4,
+Hyperflare), a missing argv means the reader missed the server, so `run.py`
+refuses, and so does `scripts/server_facts.py` for remote facts. Both take
 `--no-argv-reason TEXT` to write the rows anyway with that reason. Any other
 engine, and a hosted backend, record their own reason.
 

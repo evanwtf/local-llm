@@ -2296,6 +2296,79 @@ def test_llamacpp_argv_is_none_when_no_server_is_on_the_port():
     assert run.llamacpp_argv(LLAMA_PS, 8023) is None
 
 
+# --- #1529 item 1: Hyperflare rows record the `flare run` argv on their port --
+#
+# The head line is the #1459 launch recorded beside the backend in tasks.toml
+# (cargo build, `--port 8888`); the worker rank serves no HTTP and has no
+# `--port`. The other lines name flare without serving.
+
+FLARE_HEAD = (
+    "/opt/u/hyperflare-inference-1459/flare-cli/target/release/flare run "
+    "/opt/u/models/hiroshiya--GLM-5.3-Flash-HYPERFLARE-GB10-TP2-0f14c1c5e4/"
+    "glm-5.3-flash-hyperflare-gb10-tp2.safetensors --rank 0 "
+    "--rendezvous 10.0.0.1:29800 --gpus 0 --host 0.0.0.0 --port 8888 "
+    "--served-model-name glm-5.3-flash-hyperflare"
+)
+FLARE_PS = (
+    "sshd\n"
+    "systemd-run --user --unit=flare-rank0 "
+    "/opt/u/hyperflare-inference-1459/flare-cli/target/release/flare run /m "
+    "--port 8888\n"
+    "/opt/u/hyperflare-inference-1459/flare-cli/target/release/flare run "
+    "--rank 1 --rendezvous 10.0.0.1:29800 --gpus 0\n"
+    "/usr/bin/cloudflared tunnel run --port 8888\n"
+    "/opt/u/hyperflare-inference-1459/flare-cli/target/release/flare download "
+    "x --port 8888\n"
+    f"{FLARE_HEAD}\n"
+)
+
+
+def test_hyperflare_argv_is_the_flare_run_process_on_the_port():
+    assert run.hyperflare_argv(FLARE_PS, 8888) == FLARE_HEAD
+
+
+def test_hyperflare_argv_accepts_the_equals_spelling():
+    ps = "/usr/bin/flare run /m.safetensors --port=8889\n"
+    assert run.hyperflare_argv(ps, 8889) == ps.strip()
+
+
+def test_hyperflare_argv_needs_an_explicit_port():
+    """`flare run` without --port takes server.port from the host config,
+    else 8000 (flare-cli/src/cli.rs `port` at d4a30dc0), so no default is
+    guessed: the worker rank and a bare server match nothing."""
+    ps = "/usr/bin/flare run /m.safetensors\n"
+    assert run.hyperflare_argv(ps, 8000) is None
+    assert run.hyperflare_argv(ps, 8888) is None
+
+
+def test_hyperflare_argv_is_none_when_no_server_is_on_the_port():
+    assert run.hyperflare_argv(FLARE_PS, 8893) is None
+
+
+def _flare(port):
+    return {"base_url": f"http://127.0.0.1:{port}", "engine": "hyperflare"}
+
+
+def test_capture_versions_reads_the_hyperflare_argv(monkeypatch):
+    _no_identity(monkeypatch)
+    monkeypatch.setattr(run.preflight, "_capture", lambda cmd: FLARE_PS)
+    argv: dict[str, str] = {}
+    env = run.capture_versions(
+        {"base_commit": "abc"},
+        {"hf": {**_flare(8888), "model": "glm-5.3-flash-hyperflare"}},
+        allow_unstamped=True,
+        argv_by_backend=argv,
+    )
+    assert argv["hf"] == FLARE_HEAD
+    assert env["server_argv"] == FLARE_HEAD
+
+
+def test_a_hyperflare_row_without_argv_refuses():
+    env_for: dict[str, dict] = {"hf": {}}
+    gaps = run.argv_gaps(env_for, {"hf": _flare(8888)}, None)
+    assert len(gaps) == 1 and "hyperflare" in gaps[0]
+
+
 def test_llamacpp_port_maps_the_claude_code_shim_to_its_upstream():
     assert run.llamacpp_port({"a": {"base_url": "http://127.0.0.1:8020"}}) == 8020
     assert run.llamacpp_port({"a": {"base_url": "http://127.0.0.1:11500"}}) == 8020
@@ -3364,6 +3437,70 @@ def test_a_watched_trial_stamps_the_floor_it_used(
     assert row["idle_floor_watts"] == want
 
 
+# --- #1529 item 3: an OpenCode row records the effort its client sends ------
+
+
+@pytest.mark.parametrize(
+    ("client", "backend", "want"),
+    [
+        ("opencode", {"client_effort": "low"}, "low"),
+        ("opencode", {"client_effort": "unset"}, "unset"),
+        ("opencode", {}, None),
+        # The effort lives in OpenCode's config; another client never reads it.
+        ("claude", {"client_effort": "low"}, None),
+        ("agent", {"client_effort": "low"}, None),
+    ],
+)
+def test_row_client_effort(client, backend, want):
+    assert run.row_client_effort(client, backend) == want
+
+
+def test_an_opencode_trial_stamps_the_client_effort(tmp_path, monkeypatch):
+    repo, commit = _oracle_repo(tmp_path)
+    monkeypatch.setitem(
+        run.CLIENTS,
+        "opencode",
+        (
+            lambda task, backend, worktree=None: ["sh", "-c", SOLVE],
+            lambda _out, **_: {},
+        ),
+    )
+    # 1.x: no session export, which the stub client cannot produce.
+    monkeypatch.setattr(run, "opencode_major", lambda major=None: 1)
+    row = run.one_trial(
+        {"repo": str(repo), "base_commit": commit},
+        {
+            "name": "seam",
+            "file": "mod.py",
+            "symbol": "target_fn",
+            "tests": [],
+            "test_command": "python3 tests/check.py",
+        },
+        "seam",
+        {"model": "stub", "context_tokens": 1, "client_effort": "low"},
+        trial=1,
+        workdir=tmp_path / "work",
+        timeout=60,
+        dry_run=False,
+        client="opencode",
+        solutions=tmp_path / "solutions",
+        gates=False,
+        sandbox=False,
+        prepare_env_first=False,
+    )
+    assert row["client_effort"] == "low"
+
+
+def test_an_agent_trial_has_no_client_effort(tmp_path, monkeypatch):
+    row = _agent_trial(
+        tmp_path,
+        monkeypatch,
+        SOLVE,
+        backend={"model": "stub", "context_tokens": 1, "client_effort": "low"},
+    )
+    assert "client_effort" not in row
+
+
 # --- #1453: a backend with an engine signal stamps the engine-rule floor -----
 
 
@@ -4041,6 +4178,7 @@ def test_the_argv_engines_match_server_facts():
         "llama.cpp",
         "tandemllm",
         "ds4",
+        "hyperflare",
     }
 
 

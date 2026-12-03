@@ -58,12 +58,12 @@ def check_current(
 
 
 #: Engines whose launch argv `run.capture_versions` reads on the server (#213):
-#: vLLM, SGLang and TensorFold from their containers or processes, llama.cpp and
-#: ds4 from the process on the backend's port, TandemLLM from its checkout.
-#: Facts for one of these without a `server_argv` mean the reader missed the
-#: server, so they refuse unless someone states why.
+#: vLLM, SGLang and TensorFold from their containers or processes, llama.cpp,
+#: ds4 and Hyperflare (#1529) from the process on the backend's port, TandemLLM
+#: from its checkout. Facts for one of these without a `server_argv` mean the
+#: reader missed the server, so they refuse unless someone states why.
 ARGV_ENGINES = frozenset(
-    {"vllm", "tensorfold", "sglang", "llama.cpp", "tandemllm", "ds4"}
+    {"vllm", "tensorfold", "sglang", "llama.cpp", "tandemllm", "ds4", "hyperflare"}
 )
 
 

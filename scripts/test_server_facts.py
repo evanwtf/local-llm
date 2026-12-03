@@ -265,6 +265,7 @@ def test_the_engines_with_an_argv_reader():
         "llama.cpp",
         "tandemllm",
         "ds4",
+        "hyperflare",
     }
 
 

@@ -132,6 +132,12 @@ OPTIONAL: dict[str, type | tuple[type, ...]] = {
     "partial_input_tokens": int,
     "partial_output_tokens": int,
     "partial_reasoning_tokens": int,
+    # #1529 item 3. The backend's `client_effort` on an OpenCode row: "low"
+    # when the client sends reasoning effort low on every request, "unset"
+    # when the server owns the effort (#1503). client_container.py refuses a
+    # batch whose OpenCode entry disagrees, so the value is what the client
+    # sent. Absent on other clients and on every row before it.
+    "client_effort": str,
 }
 
 
@@ -808,6 +814,20 @@ GRAPH_VALUE_FLAGS: frozenset[str] = frozenset(
         # #1309: TensorFold's prompt-plus-reply window. A row served with a
         # different window ran a different arm, so the two never pool.
         "--context",
+        # #1529 item 1: Hyperflare's `flare run` serving options
+        # (flare-cli/src/cli.rs `RunArgs` and `ServingOptions` at d4a30dc0):
+        # KV limit, memory, concurrency, drafts and verification, host prefix
+        # cache, scheduler. A relaunch with any of them changed is a new arm.
+        "--kv-cache-limit",
+        "--memory-limit",
+        "--max-concurrency",
+        "--mtp-draft-tokens",
+        "--mtp-verification-token-budget",
+        "--mtp-max-verification-token-budget",
+        "--mtp-adaptive-verification-alpha",
+        "--prefix-cache-memory",
+        "--prefix-cache-disk-limit",
+        "--scheduler-policy",
     }
 )
 
@@ -835,6 +855,12 @@ GRAPH_BOOLEAN_PREFIXES: tuple[str, ...] = (
     # #1309: TensorFold's serial decoding (no MTP or drafter drafts). Its rows
     # come from a different arm from the default drafting, so they never pool.
     "--no-drafts",
+    # #1529 item 1: Hyperflare's draft switches. `--mtp-adaptive-verification`
+    # is also the prefix of a value flag above; value flags are read first.
+    "--history-drafts",
+    "--no-history-drafts",
+    "--mtp-adaptive-verification",
+    "--no-mtp-adaptive-verification",
 )
 
 

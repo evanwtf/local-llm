@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import pwd
+import re
 import tomllib
 
 import client_container as mod
@@ -885,15 +886,156 @@ def test_client_effort_unset_refuses_an_entry_that_sends_an_effort(
 
 
 def test_an_unknown_client_effort_value_is_refused():
-    backend = dict(_NOEFFORT, client_effort="low")
+    backend = dict(_NOEFFORT, client_effort="turbo")
     why = mod.check_opencode_provider("b", backend, _effort_config({}), _PATH)
-    assert why is not None and "client_effort 'low'" in why
+    assert why is not None and "client_effort 'turbo'" in why
 
 
 def test_a_backend_without_client_effort_may_send_an_effort():
     backend = {k: v for k, v in _NOEFFORT.items() if k != "client_effort"}
     config = _effort_config({"options": {"reasoningEffort": "low"}})
     assert mod.check_opencode_provider("b", backend, config, _PATH) is None
+
+
+# --- #1529 item 3: a backend whose client sends the effort ------------------
+
+_LOW = dict(_NOEFFORT, client_effort="low")
+
+
+@pytest.mark.parametrize(
+    ("model", "provider_options"),
+    [
+        # The TensorFold MiaAI entry (hardware/.../howto.md).
+        ({"options": {"reasoningEffort": "low"}}, None),
+        # The Hyperflare entry (tasks.toml, #1459).
+        ({"options": {"chat_template_kwargs": {"reasoning_effort": "low"}}}, None),
+        ({"options": {"reasoning_effort": "low"}}, None),
+        # A provider-level low that agrees with the model's is allowed.
+        ({"options": {"reasoningEffort": "low"}}, {"reasoningEffort": "low"}),
+    ],
+)
+def test_client_effort_low_passes_an_entry_that_sends_low(model, provider_options):
+    config = _effort_config(model, provider_options)
+    assert mod.check_opencode_provider("b", _LOW, config, _PATH) is None
+
+
+def test_client_effort_low_refuses_an_entry_that_sends_none():
+    """The #1459 smoke: with the field omitted the model wrote 121/97/105
+    reasoning tokens, against 24/25/24 at low."""
+    config = _effort_config({"limit": {"context": 262144, "output": 32768}})
+    why = mod.check_opencode_provider("b", _LOW, config, _PATH)
+    assert why is not None
+    assert 'client_effort = "low"' in why and "sends none" in why
+
+
+@pytest.mark.parametrize(
+    ("model", "provider_options", "found"),
+    [
+        ({"options": {"reasoningEffort": "high"}}, None, "'high'"),
+        (
+            {"options": {"chat_template_kwargs": {"reasoning_effort": "max"}}},
+            None,
+            "'max'",
+        ),
+        # Two places that disagree: the model's low and the provider's high.
+        (
+            {"options": {"reasoningEffort": "low"}},
+            {"chat_template_kwargs": {"reasoning_effort": "high"}},
+            "'high'",
+        ),
+        # A model-level key OpenCode does not send, beside a real low.
+        (
+            {"reasoningEffort": "high", "options": {"reasoningEffort": "low"}},
+            None,
+            "'high'",
+        ),
+    ],
+)
+def test_client_effort_low_refuses_any_other_effort(model, provider_options, found):
+    config = _effort_config(model, provider_options)
+    why = mod.check_opencode_provider("b", _LOW, config, _PATH)
+    assert why is not None
+    assert found in why and "client_effort" in why
+
+
+@pytest.mark.parametrize(
+    ("model", "provider_options"),
+    [
+        # `reasoningEffort` on the model itself is not an OpenCode model field.
+        ({"reasoningEffort": "low"}, None),
+        # OpenCode 2.x turns provider `options` into provider settings; an
+        # effort there is probably dropped before the request.
+        ({}, {"reasoningEffort": "low"}),
+        ({}, {"chat_template_kwargs": {"reasoning_effort": "low"}}),
+    ],
+)
+def test_client_effort_low_needs_the_effort_in_model_options(model, provider_options):
+    config = _effort_config(model, provider_options)
+    why = mod.check_opencode_provider("b", _LOW, config, _PATH)
+    assert why is not None and "sends none" in why
+
+
+@pytest.mark.parametrize(
+    ("model", "provider_options"),
+    [
+        ({"options": {"chatTemplateKwargs": {"reasoning_effort": "low"}}}, None),
+        (
+            {"options": {"reasoningEffort": "low"}},
+            {"chatTemplateKwargs": {"reasoning_effort": "low"}},
+        ),
+    ],
+)
+def test_client_effort_low_refuses_camel_case_template_kwargs(model, provider_options):
+    """OpenCode sends an unknown option unchanged, and flare and vLLM read
+    only `chat_template_kwargs`, so the camel-case form never sets the effort."""
+    config = _effort_config(model, provider_options)
+    why = mod.check_opencode_provider("b", _LOW, config, _PATH)
+    assert why is not None
+    assert "chatTemplateKwargs" in why and "server ignores it" in why
+
+
+def test_the_hyperflare_entry_in_tasks_toml_passes():
+    """The entry recorded beside the #1459 backend, as the client writes it."""
+    name = "glm53ffp4hyperflaredual2xrc"
+    backend = tomllib.loads(mod.TASKS_FILE.read_text())["backend"][name]
+
+    def config(options: dict) -> str:
+        entry = {"options": options, "limit": {"context": 262144, "output": 32768}}
+        provider = {
+            "options": {"baseURL": "http://head.example:8888/v1"},
+            "models": {"glm-5.3-flash-hyperflare": entry},
+        }
+        return json.dumps({"provider": {"flare8888": provider}})
+
+    low = config({"chat_template_kwargs": {"reasoning_effort": "low"}})
+    assert mod.check_opencode_provider(name, backend, low, _PATH) is None
+    why = mod.check_opencode_provider(name, backend, config({}), _PATH)
+    assert why is not None and "sends none" in why
+
+
+#: How a backend description says the client sends low on each request.
+_SENDS_LOW = re.compile(
+    r"reasoning_effort low sent (per request )?by the client"
+    r"|the client also sends low"
+)
+
+
+def test_every_arm_whose_client_sends_low_declares_it():
+    """#1529 item 3: an arm that says its client sends low declares
+    client_effort = "low", so preflight checks the entry and rows record it.
+    A new arm that copies the sentence without the key fails here."""
+    backends = tomllib.loads(mod.TASKS_FILE.read_text())["backend"]
+    says = {
+        n for n, b in backends.items() if _SENDS_LOW.search(b.get("description", ""))
+    }
+    for name in (
+        "glm53ffp4hyperflaredual2xrc",
+        "glm53fexl3tfmiaaidual2xrc",
+        "glm53fnvfp4sparkglmdual2xrc",
+    ):
+        assert name in says
+    missing = sorted(n for n in says if backends[n].get("client_effort") != "low")
+    assert not missing, missing
 
 
 def test_every_declared_client_effort_is_a_known_value():

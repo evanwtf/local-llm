@@ -1051,3 +1051,56 @@ def test_the_lock_file_is_a_sibling_and_is_gitignored(tmp_path):
         ["git", "-C", str(repo), "check-ignore", "-q", probe], check=False
     )
     assert r.returncode == 0, f"{probe} is not ignored; it would be committed"
+
+
+# --- #1529 item 1: Hyperflare serving flags keep relaunches apart ------------
+
+_FLARE_BASE = "/usr/bin/flare run /m.safetensors --rank 0 --gpus 0 --port 8888"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "--kv-cache-limit context",
+        "--memory-limit 0.8",
+        "--max-concurrency 2",
+        "--mtp-draft-tokens 3",
+        "--mtp-verification-token-budget 8",
+        "--mtp-max-verification-token-budget 16",
+        "--mtp-adaptive-verification-alpha 0.5",
+        "--prefix-cache-memory 32GiB",
+        "--prefix-cache-disk-limit 100GiB",
+        "--scheduler-policy throughput",
+        "--history-drafts",
+        "--no-history-drafts",
+        "--mtp-adaptive-verification",
+        "--no-mtp-adaptive-verification",
+    ],
+)
+def test_a_flare_relaunch_with_other_serving_flags_does_not_pool(extra):
+    """The issue's case: the same backend name relaunched with another KV
+    limit, host prefix cache or number of drafts. Flag names from
+    flare-cli/src/cli.rs `RunArgs` and `ServingOptions` at d4a30dc0."""
+    changed = {"env": {"server_argv": f"{_FLARE_BASE} {extra}"}}
+    default = {"env": {"server_argv": _FLARE_BASE}}
+    assert not server_argv_compatible(changed, default)
+
+
+def test_flare_rows_pool_across_rank_paths_and_port():
+    a = {"env": {"server_argv": _FLARE_BASE + " --mtp-draft-tokens 5"}}
+    b = {
+        "env": {
+            "server_argv": "/opt/u/flare-cli/target/release/flare run /n "
+            "--rank 0 --gpus 0 --port 8889 --mtp-draft-tokens 5"
+        }
+    }
+    assert server_argv_compatible(a, b)
+
+
+# --- #1529 item 3: the client's per-request effort is on the row -------------
+
+
+def test_client_effort_is_an_optional_string():
+    assert validate(good_row()) == []
+    assert validate(good_row(client_effort="low")) == []
+    assert any("client_effort" in v for v in validate(good_row(client_effort=1)))
