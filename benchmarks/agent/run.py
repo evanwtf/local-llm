@@ -2707,6 +2707,17 @@ def agent_env(backend, worktree=None):
 # and are recorded, not equated: see RESULTS.md.
 
 
+def row_client_effort(client, backend):
+    """The backend's `client_effort` for an OpenCode row, else None (#1529).
+
+    The value lives in OpenCode's config, which `client_container.py` checks
+    against the backend before the batch, so another client never sent it.
+    """
+    if client != "opencode":
+        return None
+    return backend.get("client_effort")
+
+
 def claude_argv(task, backend, worktree=None):
     argv = [
         "claude",
@@ -5880,6 +5891,9 @@ def one_trial(
         target_layout=target_layout,
         batch=batch,
     )
+
+    if (effort := row_client_effort(client, backend)) is not None:
+        result["client_effort"] = effort
 
     # A previous run killed mid-flight leaves its directory behind. Clear it so
     # one aborted run cannot block every later attempt at the same cell.

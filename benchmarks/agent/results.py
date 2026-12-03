@@ -132,6 +132,12 @@ OPTIONAL: dict[str, type | tuple[type, ...]] = {
     "partial_input_tokens": int,
     "partial_output_tokens": int,
     "partial_reasoning_tokens": int,
+    # #1529 item 3. The backend's `client_effort` on an OpenCode row: "low"
+    # when the client sends reasoning effort low on every request, "unset"
+    # when the server owns the effort (#1503). client_container.py refuses a
+    # batch whose OpenCode entry disagrees, so the value is what the client
+    # sent. Absent on other clients and on every row before it.
+    "client_effort": str,
 }
 
 

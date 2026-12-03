@@ -3437,6 +3437,70 @@ def test_a_watched_trial_stamps_the_floor_it_used(
     assert row["idle_floor_watts"] == want
 
 
+# --- #1529 item 3: an OpenCode row records the effort its client sends ------
+
+
+@pytest.mark.parametrize(
+    ("client", "backend", "want"),
+    [
+        ("opencode", {"client_effort": "low"}, "low"),
+        ("opencode", {"client_effort": "unset"}, "unset"),
+        ("opencode", {}, None),
+        # The effort lives in OpenCode's config; another client never reads it.
+        ("claude", {"client_effort": "low"}, None),
+        ("agent", {"client_effort": "low"}, None),
+    ],
+)
+def test_row_client_effort(client, backend, want):
+    assert run.row_client_effort(client, backend) == want
+
+
+def test_an_opencode_trial_stamps_the_client_effort(tmp_path, monkeypatch):
+    repo, commit = _oracle_repo(tmp_path)
+    monkeypatch.setitem(
+        run.CLIENTS,
+        "opencode",
+        (
+            lambda task, backend, worktree=None: ["sh", "-c", SOLVE],
+            lambda _out, **_: {},
+        ),
+    )
+    # 1.x: no session export, which the stub client cannot produce.
+    monkeypatch.setattr(run, "opencode_major", lambda major=None: 1)
+    row = run.one_trial(
+        {"repo": str(repo), "base_commit": commit},
+        {
+            "name": "seam",
+            "file": "mod.py",
+            "symbol": "target_fn",
+            "tests": [],
+            "test_command": "python3 tests/check.py",
+        },
+        "seam",
+        {"model": "stub", "context_tokens": 1, "client_effort": "low"},
+        trial=1,
+        workdir=tmp_path / "work",
+        timeout=60,
+        dry_run=False,
+        client="opencode",
+        solutions=tmp_path / "solutions",
+        gates=False,
+        sandbox=False,
+        prepare_env_first=False,
+    )
+    assert row["client_effort"] == "low"
+
+
+def test_an_agent_trial_has_no_client_effort(tmp_path, monkeypatch):
+    row = _agent_trial(
+        tmp_path,
+        monkeypatch,
+        SOLVE,
+        backend={"model": "stub", "context_tokens": 1, "client_effort": "low"},
+    )
+    assert "client_effort" not in row
+
+
 # --- #1453: a backend with an engine signal stamps the engine-rule floor -----
 
 

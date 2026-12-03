@@ -1095,3 +1095,12 @@ def test_flare_rows_pool_across_rank_paths_and_port():
         }
     }
     assert server_argv_compatible(a, b)
+
+
+# --- #1529 item 3: the client's per-request effort is on the row -------------
+
+
+def test_client_effort_is_an_optional_string():
+    assert validate(good_row()) == []
+    assert validate(good_row(client_effort="low")) == []
+    assert any("client_effort" in v for v in validate(good_row(client_effort=1)))
