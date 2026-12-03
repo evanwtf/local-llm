@@ -908,9 +908,9 @@ _LOW = dict(_NOEFFORT, client_effort="low")
         ({"options": {"reasoningEffort": "low"}}, None),
         # The Hyperflare entry (tasks.toml, #1459).
         ({"options": {"chat_template_kwargs": {"reasoning_effort": "low"}}}, None),
-        ({"options": {"chatTemplateKwargs": {"reasoning_effort": "low"}}}, None),
-        ({}, {"reasoningEffort": "low"}),
-        ({}, {"chat_template_kwargs": {"reasoning_effort": "low"}}),
+        ({"options": {"reasoning_effort": "low"}}, None),
+        # A provider-level low that agrees with the model's is allowed.
+        ({"options": {"reasoningEffort": "low"}}, {"reasoningEffort": "low"}),
     ],
 )
 def test_client_effort_low_passes_an_entry_that_sends_low(model, provider_options):
@@ -957,12 +957,40 @@ def test_client_effort_low_refuses_any_other_effort(model, provider_options, fou
     assert found in why and "client_effort" in why
 
 
-def test_client_effort_low_needs_the_effort_in_options():
-    """OpenCode sends a model's `options` and the provider's `options`; a
-    `reasoningEffort` on the model itself is not one of its fields."""
-    config = _effort_config({"reasoningEffort": "low"})
+@pytest.mark.parametrize(
+    ("model", "provider_options"),
+    [
+        # `reasoningEffort` on the model itself is not an OpenCode model field.
+        ({"reasoningEffort": "low"}, None),
+        # OpenCode 2.x turns provider `options` into provider settings; an
+        # effort there is probably dropped before the request.
+        ({}, {"reasoningEffort": "low"}),
+        ({}, {"chat_template_kwargs": {"reasoning_effort": "low"}}),
+    ],
+)
+def test_client_effort_low_needs_the_effort_in_model_options(model, provider_options):
+    config = _effort_config(model, provider_options)
     why = mod.check_opencode_provider("b", _LOW, config, _PATH)
     assert why is not None and "sends none" in why
+
+
+@pytest.mark.parametrize(
+    ("model", "provider_options"),
+    [
+        ({"options": {"chatTemplateKwargs": {"reasoning_effort": "low"}}}, None),
+        (
+            {"options": {"reasoningEffort": "low"}},
+            {"chatTemplateKwargs": {"reasoning_effort": "low"}},
+        ),
+    ],
+)
+def test_client_effort_low_refuses_camel_case_template_kwargs(model, provider_options):
+    """OpenCode sends an unknown option unchanged, and flare and vLLM read
+    only `chat_template_kwargs`, so the camel-case form never sets the effort."""
+    config = _effort_config(model, provider_options)
+    why = mod.check_opencode_provider("b", _LOW, config, _PATH)
+    assert why is not None
+    assert "chatTemplateKwargs" in why and "server ignores it" in why
 
 
 def test_the_hyperflare_entry_in_tasks_toml_passes():

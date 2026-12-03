@@ -177,18 +177,26 @@ def _port(url: str) -> int | None:
 CLIENT_EFFORT_UNSET = "unset"
 CLIENT_EFFORT_VALUES = frozenset({CLIENT_EFFORT_UNSET, "low"})
 
-#: The keys that carry an effort value directly, and the template-kwargs keys
-#: that carry one as `reasoning_effort` inside them.
+#: The keys that carry an effort value directly, and the template-kwargs key
+#: that carries one as `reasoning_effort` inside it. These are the two forms on
+#: record: `"reasoningEffort": "low"` (the TensorFold MiaAI entry,
+#: hardware/Cortex-X925-128GB-GB10-x2/howto.md) and
+#: `chat_template_kwargs.reasoning_effort` (the Hyperflare entry, tasks.toml).
 _EFFORT_VALUE_KEYS = ("reasoningEffort", "reasoning_effort")
-_TEMPLATE_KWARGS_KEYS = ("chat_template_kwargs", "chatTemplateKwargs")
+_TEMPLATE_KWARGS_KEY = "chat_template_kwargs"
+#: OpenCode sends an unknown model option into the request body unchanged, so
+#: this camel-case spelling reaches the server as a literal `chatTemplateKwargs`
+#: field, which flare (helios decode.rs reads only `chat_template_kwargs`) and
+#: vLLM ignore. It never carries an effort.
+_IGNORED_TEMPLATE_KWARGS_KEY = "chatTemplateKwargs"
 
 
 def _efforts_in(block: dict[str, Any]) -> list[tuple[str, object]]:
-    """(key, value) for each reasoning effort one config block sends."""
+    """(key, value) for each reasoning effort one config block names."""
     found: list[tuple[str, object]] = [
         (k, block[k]) for k in _EFFORT_VALUE_KEYS if k in block
     ]
-    for k in _TEMPLATE_KWARGS_KEYS:
+    for k in (_TEMPLATE_KWARGS_KEY, _IGNORED_TEMPLATE_KWARGS_KEY):
         kwargs = block.get(k)
         if isinstance(kwargs, dict) and "reasoning_effort" in kwargs:
             found.append((f"{k}.reasoning_effort", kwargs["reasoning_effort"]))
@@ -200,16 +208,26 @@ def _client_sends_refusal(
 ) -> str | None:
     """None if the entry sends `value` and no other effort, else the refusal.
 
-    OpenCode sends the model's `options` and the provider's `options` with
-    each request, so at least one of them must carry the value. Every effort
-    found anywhere must equal it: two places that disagree leave the sent
-    value to OpenCode's merge order.
+    Only the model's `options` reach the request body: OpenCode 2.x turns the
+    provider's `options` into provider settings (base URL, key, timeouts), so
+    an effort there is probably dropped and does not count as sent. Every
+    place that names an effort must still agree with `value`, so a stray
+    effort cannot win by OpenCode's merge order. `chatTemplateKwargs` is
+    refused by name: the server ignores it.
     """
-    carried = False
+    sent = False
     for where, block in places:
         if not isinstance(block, dict):
             continue
         for key, got in _efforts_in(block):
+            if key.startswith(_IGNORED_TEMPLATE_KWARGS_KEY):
+                return (
+                    f'preflight: backend {name!r} sets client_effort = "{value}", '
+                    f"but OpenCode model {model!r} names the effort in "
+                    f"{_IGNORED_TEMPLATE_KWARGS_KEY} in its {where}. OpenCode "
+                    "sends it unchanged and the server ignores it; use "
+                    f"{_TEMPLATE_KWARGS_KEY} in the model's options (#1529)"
+                )
             if got != value:
                 return (
                     f'preflight: backend {name!r} sets client_effort = "{value}", '
@@ -217,15 +235,16 @@ def _client_sends_refusal(
                     f"{where}. Set it to {value!r}, or the rows record an effort "
                     "the trials never ran (#1529)"
                 )
-            carried = carried or where != "model"
-    if carried:
+            sent = sent or where == "model options"
+    if sent:
         return None
     return (
         f'preflight: backend {name!r} sets client_effort = "{value}", but '
         f"OpenCode model {model!r} sends none. Put "
         f'"reasoningEffort": "{value}" (or chat_template_kwargs.reasoning_effort) '
-        "in the model's options, or the server runs its own default effort "
-        "(#1529)"
+        "in the model's options; an effort on the model itself or in the "
+        "provider's options does not reach the request, so the server runs its "
+        "own default effort (#1529)"
     )
 
 

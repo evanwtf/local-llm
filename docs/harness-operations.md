@@ -126,9 +126,11 @@ Historical multi-client rows stay valid.
   check `workspace_escapes` on every row.
 - **A backend states who owns the reasoning effort with `client_effort`.**
   `"unset"`: the server owns it, and the OpenCode entry must send none (#1503).
-  `"low"`: the OpenCode entry must send `reasoningEffort` (or
-  `chat_template_kwargs.reasoning_effort`) `low` in its options, and no other
-  value (#1529). `client_container.py` refuses a batch whose entry disagrees,
+  `"low"`: the model's `options` in the OpenCode entry must send
+  `reasoningEffort` (or `chat_template_kwargs.reasoning_effort`) `low`, and no
+  place may name another value (#1529). The provider's `options` do not count,
+  and `chatTemplateKwargs` is refused: OpenCode sends it unchanged and the
+  server ignores it. `client_container.py` refuses a batch whose entry disagrees,
   and each OpenCode row records the value as `client_effort`.
 
 ### Where OpenCode works (#67, #1086)
