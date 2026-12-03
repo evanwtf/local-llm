@@ -148,7 +148,7 @@ def _video_spec(arm: str) -> AlwaysLoaded:
 
 
 #: The head's video units (#1559, #1592). At most one is enabled; the
-#: heartbeat reports the enabled one (`current`).
+#: heartbeat reports the enabled one, or both as off when none is (`current`).
 VIDEO_SPECS = tuple(_video_spec(arm) for arm in clip_log.VIDEO_UNITS)
 #: The rewrite LLM on the worker (#1566).
 REWRITE_SPEC = AlwaysLoaded(
@@ -166,6 +166,13 @@ REWRITE_SPEC = AlwaysLoaded(
 ALWAYS_LOADED = (*VIDEO_SPECS, REWRITE_SPEC)
 #: `systemctl show -p UnitFileState` values that start the unit at boot.
 ENABLED = frozenset({"enabled", "enabled-runtime"})
+#: The UnitFileState values that mean the operator took the unit off
+#: (#1620). An allowlist: `static`, `bad` and any other value read as before.
+OFF = frozenset({"disabled", "masked", "masked-runtime"})
+#: The ActiveState values of a unit that is off: stopped, or stopping
+#: during `systemctl --user disable --now`. A `failed` unit is not off: it
+#: warns, so a crash of a disabled unit is not silent.
+OFF_ACTIVE = frozenset({"inactive", "deactivating"})
 
 
 def _enabled(spec: AlwaysLoaded, head: Node) -> bool | None:
@@ -187,28 +194,34 @@ def enabled_video(head: Node) -> tuple[AlwaysLoaded, ...] | None:
 
 def current(head: Node) -> tuple[AlwaysLoaded, ...]:
     """The units the heartbeat reports: the enabled video unit and the
-    rewrite LLM. Both video units when both are enabled, none when none is.
-    When the enable state is not read, the default arm's unit
-    (clip_log.VIDEO_ARM), which then reads as before: unknown or its state.
+    rewrite LLM. Both video units when both are enabled, and both (each
+    `off`) when none is. When the enable state is not read, the default
+    arm's unit (clip_log.VIDEO_ARM), which then reads as before: unknown or
+    its state.
     """
     video = enabled_video(head)
     if video is None:
         video = (_video_spec(clip_log.VIDEO_ARM),)
+    elif not video:
+        video = VIDEO_SPECS
     return (*video, REWRITE_SPEC)
 
 
+def off(spec: AlwaysLoaded, n: Node) -> str | None:
+    """The unit's UnitFileState (one of OFF) when it is off on purpose,
+    else None: read, installed, in OFF, and in OFF_ACTIVE. Any other unit,
+    disabled or not, reads and warns as usual."""
+    u = _unit_state(spec, n)
+    # The enabled state is the operator's intent: disabled is off, not down (#1620).
+    if u is None or u.load == "not-found" or u.enabled not in OFF:
+        return None
+    return u.enabled if u.active in OFF_ACTIVE else None
+
+
 def video_alerts(head: Node) -> list[str]:
-    """A warning when no video unit, or both, are enabled on the head."""
+    """A warning when both video units are enabled on the head. None
+    enabled is the operator's choice, not a warning (#1620)."""
     video = enabled_video(head)
-    names = " or ".join(f"{s.unit} (#{s.issue})" for s in VIDEO_SPECS)
-    if video == ():
-        return [
-            (
-                "**No video unit enabled on the head:** make_clip.py refuses,"
-                f" so no clip can be made. Enable one of {names}, on the"
-                " operator's word (scripts/videogen/README.md)."
-            )
-        ]
     if video is not None and len(video) > 1:
         return [
             (
@@ -243,7 +256,8 @@ UNIT_PROPS = (
     # Why the unit last stopped or failed: `start-limit-hit` after its starts
     # were refused (#1574), `exit-code`, `signal`, ...
     "Result",
-    # enabled or disabled: picks the head's video unit (#1592).
+    # enabled or disabled: picks the head's video unit (#1592), and a
+    # disabled unit reads "off", not down (#1620).
     "UnitFileState",
 )
 #: Seconds for each `systemctl --user show`: a hung user bus must not use up
@@ -949,12 +963,17 @@ def stop_over(stop: OperatorStop | None, head: Node, worker: Node) -> bool:
     (`current`), was read `active` and became active after the key was set
     (`ActiveEnterTimestamp` after `set_at`): the operator's stop is over. A
     key set while the units still run is not dropped at once. A named video
-    unit that is not the head's enabled one does not count (#1592).
+    unit that is not the head's enabled one (#1592), or a unit that is `off`
+    (#1620), does not count.
     """
     if stop is None:
         return False
     nodes = _nodes(head, worker)
-    named = [s for s in current(head) if s.unit in stop.units]
+    named = [
+        s
+        for s in current(head)
+        if s.unit in stop.units and off(s, nodes[s.node]) is None
+    ]
     if not named:
         return False
     for spec in named:
@@ -978,11 +997,21 @@ def units_line(
     operator stopped (`stop`, #1579) says so; this text takes precedence
     over the other holder's claim (#1574)."""
     nodes = _nodes(head, worker)
-    parts = []
+    parts: list[str] = []
+    #: Off units, one entry per node and state: "head FastWan (#1559) and
+    #: A14B (#1592) off (disabled)". The key's index in `parts`, and names.
+    offs: dict[tuple[str, str], tuple[int, list[str]]] = {}
     for spec in current(head):
         n = nodes[spec.node]
         u = _unit_state(spec, n)
         text = unit_text(u, now)
+        if (state := off(spec, n)) is not None:
+            key = (spec.node, state)
+            if key not in offs:
+                offs[key] = (len(parts), [])
+                parts.append("")
+            offs[key][1].append(f"{spec.name} (#{spec.issue})")
+            continue
         if stop is not None and stop.applies(spec, u):
             if stop.ended(now):
                 parts.append(
@@ -1004,6 +1033,8 @@ def units_line(
         if down and (other := other_holder(spec, n, now)) is not None:
             part += f" ({other.phrase()})"
         parts.append(part)
+    for (node, state), (i, names) in offs.items():
+        parts[i] = f"{node} {' and '.join(names)} off ({state})"
     line = "**Units:** " + " · ".join(parts)
     if rewrites is not None and rewrites.attempts:
         line += (
@@ -1016,7 +1047,8 @@ def units_line(
 def unit_alerts(
     head: Node, worker: Node, now: dt.datetime, stop: OperatorStop | None = None
 ) -> list[str]:
-    """One warning per always-loaded unit that is down (`unit_down`).
+    """One warning per always-loaded unit that is down (`unit_down`). A
+    unit that is `off` (not enabled) never warns (#1620).
 
     An `inactive` unit the operator stopped (`stop`, #1579) does not warn
     until the stop's `until`; past it, a short warning asks to start the
@@ -1043,7 +1075,7 @@ def unit_alerts(
                 " (scripts/videogen/README.md)."
             )
             continue
-        if not unit_down(u, now):
+        if not unit_down(u, now) or off(spec, n) is not None:
             continue
         if stop is not None and stop.applies(spec, u):
             if stop.ended(now):
@@ -1097,11 +1129,14 @@ def quiet_units(head: Node, worker: Node, now: dt.datetime) -> dict[str, str]:
 def not_serving(head: Node, worker: Node, now: dt.datetime) -> dict[str, str]:
     """Each node's always-loaded units that were read and are not active,
     as "its rewrite LLM (#1566) has failed", and its active units that load
-    or do not answer (#1575). An unread unit is left out."""
+    or do not answer (#1575). An unread unit, and an `off` one (#1620), is
+    left out."""
     nodes = _nodes(head, worker)
     out: dict[str, list[str]] = {}
     for spec in current(head):
         u = _unit_state(spec, nodes[spec.node])
+        if off(spec, nodes[spec.node]) is not None:
+            continue
         if u is not None and u.active != "active":
             out.setdefault(spec.node, []).append(
                 f"its {spec.name} (#{spec.issue}) {_unit_verb(u, now)}"
