@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import pwd
+import re
 import tomllib
 
 import client_container as mod
@@ -1013,9 +1014,9 @@ def test_the_hyperflare_entry_in_tasks_toml_passes():
 
 
 #: How a backend description says the client sends low on each request.
-_SENDS_LOW = (
-    "reasoning_effort low sent per request by the client",
-    "the client also sends low",
+_SENDS_LOW = re.compile(
+    r"reasoning_effort low sent (per request )?by the client"
+    r"|the client also sends low"
 )
 
 
@@ -1025,9 +1026,7 @@ def test_every_arm_whose_client_sends_low_declares_it():
     A new arm that copies the sentence without the key fails here."""
     backends = tomllib.loads(mod.TASKS_FILE.read_text())["backend"]
     says = {
-        n
-        for n, b in backends.items()
-        if any(p in b.get("description", "") for p in _SENDS_LOW)
+        n for n, b in backends.items() if _SENDS_LOW.search(b.get("description", ""))
     }
     for name in (
         "glm53ffp4hyperflaredual2xrc",
