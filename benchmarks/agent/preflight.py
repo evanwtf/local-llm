@@ -40,6 +40,7 @@ import logging
 import os
 import pathlib
 import platform
+import re
 import subprocess
 import sys
 import time
@@ -82,8 +83,9 @@ logger = logging.getLogger(__name__)
 # `flare` is NVIDIA Hyperflare's native server (`flare run`), one rank per node
 # (#1459); a cargo build names it `flare-cli/target/release/flare`, the Debian
 # package `/usr/bin/flare`. On 2026-11-27 both ranks held a GLM model while
-# machine_state said "no model server is resident". It is matched by exact
-# name and the `run` subcommand (`flare_server`), never by substring: a
+# machine_state said "no model server is resident". An orbit rank runs the
+# cached `flare-<24 hex>` binary. It is matched by exact name and the `run`
+# subcommand (`flare_server`), never by substring: a
 # substring counted `cloudflared`, a cargo `build-script-build` in a
 # hyperflare-inference tree, a Python in a Hyperflare venv and `flare download`
 # as servers (#1529 item 2).
@@ -100,21 +102,26 @@ INFERENCE = (
     "flare",
 )
 
-#: `flare` global options that take a value as the next token, so the
-#: subcommand can follow them (flare-cli/src/cli.rs `struct Cli` and the
-#: orbit arguments at d4a30dc0). `--plain` takes none.
-FLARE_GLOBAL_VALUE_OPTIONS = frozenset(
-    {"--config", "--core-cache", "--orbit-file", "--key-file"}
-)
+#: The global options of flare's top-level CLI that take a value as the next
+#: token, so the subcommand can follow them. `--config` is the only one
+#: (flare-cli/src/cli.rs `struct Cli` at d4a30dc0); the other `global = true`
+#: options belong to the `models` and `orbit` subcommands.
+FLARE_GLOBAL_VALUE_OPTIONS = frozenset({"--config"})
+
+#: The executable names of a Hyperflare server: `flare`, or the cached binary
+#: that `flare orbit run --executable X` starts on a peer rank,
+#: `flare-<24 hex>` (`binary_name_from_digest` in flare-cli/src/core_cache.rs
+#: at d4a30dc0: the first 12 digest bytes). Such a rank holds the model.
+FLARE_EXECUTABLE = re.compile(r"flare(-[0-9a-f]{24})?")
 
 
 def flare_server(tokens: Sequence[str]) -> bool:
     """True if this argv is `flare run`, the Hyperflare server (#1529).
 
-    The executable's name must be `flare` exactly, and its subcommand `run`,
-    after any global options.
+    The executable's name must match `FLARE_EXECUTABLE` exactly, and its
+    subcommand must be `run`, after the global options.
     """
-    if not tokens or pathlib.PurePath(tokens[0]).name != "flare":
+    if not tokens or not FLARE_EXECUTABLE.fullmatch(pathlib.PurePath(tokens[0]).name):
         return False
     rest = list(tokens[1:])
     while rest and rest[0].startswith("-"):
