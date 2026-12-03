@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import os
 import pathlib
 import shlex
+import subprocess
 import sys
+from collections.abc import Sequence
 
 import pytest
 
@@ -98,6 +101,11 @@ def _worker_free(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test reaches the worker over ssh; it reads free unless a test says not."""
     monkeypatch.setattr(t.worker_claim, "runner", lambda argv, timeout: (0, _FREE, ""))
 
+    def no_node(argv: object, timeout: float) -> tuple[int, str, str]:
+        raise AssertionError(f"a test reached a node for the key check: {argv}")
+
+    monkeypatch.setattr(t, "runner", no_node)
+
 
 def _worker_held(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     calls: list[list[str]] = []
@@ -121,3 +129,216 @@ def test_start_refuses_while_the_worker_is_claimed_and_touches_no_node(
     assert t.main([*argv, "--name", "glm"]) == 1
     assert ran == []
     assert checked[0][-2] == t.WORKER_IP
+
+
+# --- #1512: TensorFold v1.3.8 ranks on two hosts prove a shared key ----------
+#
+# The fake runner runs the real preflight shell line with sh, against a fake
+# home under tmp_path. No test reaches a node over ssh, and no test reads a
+# key's contents: the files below hold filler bytes.
+
+
+#: GNU `stat -c` and `timeout`: macOS has neither in this form.
+gnu_shell = pytest.mark.skipif(
+    sys.platform == "darwin", reason="GNU stat -c and timeout"
+)
+
+
+def _home_with_key(tmp_path: pathlib.Path, size: int = 48, mode: int = 0o600) -> str:
+    key = tmp_path / t.RANK_SECRET_REL
+    key.parent.mkdir(parents=True)
+    key.write_bytes(b"x" * size)
+    key.chmod(mode)
+    return str(tmp_path)
+
+
+def _local_runner(
+    homes: dict[str, str], seen: list[list[str]] | None = None
+) -> t.worker_claim.Runner:
+    """Run the host's shell line locally with HOME set to that host's fake home."""
+    real_run = subprocess.run  # bound now: a test may patch subprocess.run later
+
+    def run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
+        if seen is not None:
+            seen.append(list(argv))
+        host = argv[-2] if argv[0] == "ssh" else "head"
+        r = real_run(
+            ["sh", "-c", argv[-1]],
+            capture_output=True,
+            text=True,
+            env={"HOME": homes[host], "PATH": os.environ["PATH"]},
+            check=False,
+        )
+        return r.returncode, r.stdout, r.stderr
+
+    return run
+
+
+@gnu_shell
+def test_preflight_refuses_a_missing_key(tmp_path: pathlib.Path) -> None:
+    home = str(tmp_path)
+    why = t.rank_secret_refusal(_local_runner({"head": home, t.WORKER_IP: home}))
+    assert why is not None
+    assert t.RANK_SECRET_REL in why
+    assert "head" in why
+    assert "No such file" in why
+
+
+@gnu_shell
+def test_preflight_refuses_a_key_that_others_can_read(tmp_path: pathlib.Path) -> None:
+    home = _home_with_key(tmp_path, mode=0o640)
+    why = t.rank_secret_refusal(_local_runner({"head": home, t.WORKER_IP: home}))
+    assert why is not None
+    assert "640" in why
+    assert "600" in why  # names the rule
+
+
+@gnu_shell
+def test_preflight_refuses_a_key_shorter_than_32_bytes(tmp_path: pathlib.Path) -> None:
+    home = _home_with_key(tmp_path, size=31)
+    why = t.rank_secret_refusal(_local_runner({"head": home, t.WORKER_IP: home}))
+    assert why is not None
+    assert "31 bytes" in why
+
+
+@gnu_shell
+def test_preflight_refuses_a_key_longer_than_4096_bytes(tmp_path: pathlib.Path) -> None:
+    home = _home_with_key(tmp_path, size=4097)
+    why = t.rank_secret_refusal(_local_runner({"head": home, t.WORKER_IP: home}))
+    assert why is not None
+    assert "4097 bytes" in why
+
+
+@gnu_shell
+def test_preflight_refuses_a_key_that_is_not_a_regular_file(
+    tmp_path: pathlib.Path,
+) -> None:
+    key = tmp_path / t.RANK_SECRET_REL
+    key.mkdir(parents=True, mode=0o700)
+    home = str(tmp_path)
+    why = t.rank_secret_refusal(_local_runner({"head": home, t.WORKER_IP: home}))
+    assert why is not None
+    assert "not a regular file" in why
+
+
+@gnu_shell
+def test_preflight_refuses_when_only_the_worker_key_is_bad(
+    tmp_path: pathlib.Path,
+) -> None:
+    good = _home_with_key(tmp_path / "head")
+    (tmp_path / "worker").mkdir()
+    seen: list[list[str]] = []
+    run = _local_runner({"head": good, t.WORKER_IP: str(tmp_path / "worker")}, seen)
+    why = t.rank_secret_refusal(run)
+    assert why is not None
+    assert t.WORKER_IP in why
+    # The worker check goes over the launcher's own ssh path.
+    assert seen[1][:4] == ["ssh", "-n", "-o", "BatchMode=yes"]
+
+
+@gnu_shell
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read any file")
+def test_preflight_refuses_a_key_the_rank_user_cannot_read(
+    tmp_path: pathlib.Path,
+) -> None:
+    # Stands in for a root-owned mode-600 file: stat passes, open fails.
+    home = _home_with_key(tmp_path, mode=0o200)
+    why = t.rank_secret_refusal(_local_runner({"head": home, t.WORKER_IP: home}))
+    assert why is not None
+    assert "cannot read it" in why
+
+
+def test_a_refusal_prints_no_home_path() -> None:
+    # A home path names a user; stat's error carries the full path.
+    err = "stat: cannot statx '/Users/someone/.config/tensorfold/rank.key': No such"
+    why = str(t.key_problem(1, "", err, via_ssh=False))
+    assert "someone" not in why
+    assert "~/.config/tensorfold/rank.key" in why
+
+
+def test_preflight_says_when_ssh_or_the_timeout_failed() -> None:
+    def run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
+        if argv[0] != "ssh":
+            return 0, "8180 48\n", ""
+        return 255, "", "ssh: connect to host: No route"
+
+    why = t.rank_secret_refusal(run)
+    assert why is not None and "ssh failed (exit 255" in why
+    assert t.key_problem(124, "", "no answer in 20 s", via_ssh=True) is not None
+    assert "timed out" in str(t.key_problem(124, "", "x", via_ssh=True))
+
+
+@gnu_shell
+def test_preflight_follows_a_symlink_to_a_good_key(tmp_path: pathlib.Path) -> None:
+    real = tmp_path / "store" / "k"
+    real.parent.mkdir()
+    real.write_bytes(b"x" * 48)
+    real.chmod(0o600)
+    link = tmp_path / "home" / t.RANK_SECRET_REL
+    link.parent.mkdir(parents=True)
+    link.symlink_to(real)
+    home = str(tmp_path / "home")
+    assert (
+        t.rank_secret_refusal(_local_runner({"head": home, t.WORKER_IP: home})) is None
+    )
+
+
+@gnu_shell
+def test_preflight_passes_a_good_key_on_both_hosts(tmp_path: pathlib.Path) -> None:
+    home = _home_with_key(tmp_path)
+    assert (
+        t.rank_secret_refusal(_local_runner({"head": home, t.WORKER_IP: home})) is None
+    )
+
+
+def test_preflight_never_reads_the_key_contents() -> None:
+    # Metadata only: the shell line runs stat, never cat, head, od or a hash.
+    cmd = t.rank_secret_check_command()
+    assert shlex.split(cmd.replace('"$HOME"/', "HOME/"))[:2] == ["stat", "-L"]
+    assert "test -r" in cmd  # an access check, not an open
+    for word in ("cat ", "head ", "od ", "sum", "xxd", "base64", "<"):
+        assert word not in cmd
+
+
+@gnu_shell
+def test_start_refuses_a_bad_key_and_touches_no_node(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    home = str(tmp_path)  # no key at all
+    monkeypatch.setattr(t, "runner", _local_runner({"head": home, t.WORKER_IP: home}))
+    ran: list[object] = []
+    monkeypatch.setattr(t.subprocess, "run", lambda *a, **kw: ran.append(a))
+    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+    argv = ["start", "--binary", "/b", "--nccl-dir", "/n", "--model", "/m"]
+    assert t.main([*argv, "--name", "glm"]) == 1
+    assert ran == []
+
+
+def test_both_ranks_name_the_key_file() -> None:
+    for rank in (0, 1):
+        assert _env(_cmd(rank))[t.RANK_SECRET_ENV] == "$HOME/" + t.RANK_SECRET_REL
+
+
+@gnu_shell
+def test_the_key_path_expands_to_the_rank_hosts_own_home(
+    tmp_path: pathlib.Path,
+) -> None:
+    # Model the worker: ssh hands the line to the remote shell, which runs
+    # `sh -c '<rank command>'` (detached). The inner sh must expand $HOME on
+    # that host, and the value must be absolute.
+    out = tmp_path / "seen"
+    fake = tmp_path / "tf"
+    fake.write_text(f'#!/bin/sh\nprintf %s "$TF_RANK_SECRET_FILE" > {out}\n')
+    fake.chmod(0o755)
+    line = t.rank_command(
+        rank=1, binary=str(fake), nccl_dir="/n", model="/m", serve_args=[]
+    )
+    worker_home = tmp_path / "worker-home"
+    subprocess.run(
+        ["sh", "-c", f"sh -c {shlex.quote(line)}"],
+        env={"HOME": str(worker_home), "PATH": os.environ["PATH"]},
+        check=True,
+    )
+    seen = out.read_text()
+    assert seen == f"{worker_home}/{t.RANK_SECRET_REL}"
+    assert seen.startswith("/")
