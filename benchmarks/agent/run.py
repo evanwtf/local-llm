@@ -1747,12 +1747,12 @@ def llamacpp_port(backends):
 
 
 #: Engines whose launch argv `capture_versions` reads (#213): vLLM, SGLang and
-#: TensorFold from their containers or processes, llama.cpp and ds4 from the
-#: process on the backend's port, TandemLLM from its checkout. The same set as
-#: `scripts/server_facts.ARGV_ENGINES`, which applies the rule to remote facts;
-#: a test keeps the two equal.
+#: TensorFold from their containers or processes, llama.cpp, ds4 and Hyperflare
+#: from the process on the backend's port, TandemLLM from its checkout. The
+#: same set as `scripts/server_facts.ARGV_ENGINES`, which applies the rule to
+#: remote facts; a test keeps the two equal.
 ARGV_ENGINES = frozenset(
-    {"vllm", "tensorfold", "sglang", "llama.cpp", "tandemllm", "ds4"}
+    {"vllm", "tensorfold", "sglang", "llama.cpp", "tandemllm", "ds4", "hyperflare"}
 )
 
 
@@ -1813,6 +1813,42 @@ def llamacpp_argv(ps_text, port):
         if str(listens) == str(port):
             return " ".join(parts)
     return None
+
+
+def hyperflare_argv(ps_text, port):
+    """The argv of the `flare run` serving `port`, or None (#1529 item 1).
+
+    Modeled on `llamacpp_argv`. The process must be `flare run` itself
+    (`preflight.flare_server`): `flare download`, cloudflared and a wrapper
+    such as systemd-run do not count. The port must be explicit: without
+    --port, flare takes server.port from the host config, else 8000
+    (flare-cli/src/cli.rs `port` at d4a30dc0), so no default is guessed. The
+    worker rank has no --port and serves no HTTP, so it never matches.
+    """
+    for line in ps_text.splitlines():
+        parts = line.split()
+        if not preflight.flare_server(parts):
+            continue
+        listens = None
+        for i, tok in enumerate(parts):
+            if tok == "--port" and i + 1 < len(parts):
+                listens = parts[i + 1]
+            elif tok.startswith("--port="):
+                listens = tok.removeprefix("--port=")
+        if listens is not None and str(listens) == str(port):
+            return " ".join(parts)
+    return None
+
+
+def hyperflare_ports(backends):
+    """Backend name -> port, for each backend that declares Hyperflare."""
+    ports = {}
+    for name, b in backends.items():
+        if str(b.get("engine") or "").lower() != "hyperflare":
+            continue
+        if (port := urlparse(b.get("base_url") or "").port) is not None:
+            ports[name] = port
+    return ports
 
 
 def metal_ceiling_mb():
@@ -2026,6 +2062,15 @@ def capture_versions(
         for name, b in backends.items():
             lport = llamacpp_server_port(b)
             if lport is not None and (own := llamacpp_argv(ps_text, lport)):
+                argv_by_backend.setdefault(name, own)
+    # #1529 item 1: Hyperflare's `flare run` on the backend's port. Without it
+    # rows carried `server_argv_missing`, and a relaunch with other serving
+    # flags (KV limit, prefix cache, drafts) pooled with the first rows.
+    if flare_ports := hyperflare_ports(backends):
+        ps_text = preflight._capture(["ps", "ax", "-o", "command="])
+        for name, fport in flare_ports.items():
+            if own := hyperflare_argv(ps_text, fport):
+                env.setdefault("server_argv", own)
                 argv_by_backend.setdefault(name, own)
     # vLLM is a wheel, not a checkout, so there is no commit to pin and the
     # ~/git/<engine> shape the two blocks above rely on does not exist. What
