@@ -1103,6 +1103,46 @@ def test_the_hyperflare_server_binary_is_a_server():
     assert [p.short for p in got] == ["flare", "flare"]
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Cloudflare's tunnel daemon: "flare" is a substring of its name.
+        "/usr/bin/cloudflared tunnel run --token-file /etc/cf.token",
+        # A cargo build script inside a Hyperflare checkout.
+        (
+            "/opt/u/hyperflare-inference-1459/target/release/build/"
+            "flare-core-1a2b3c/build-script-build"
+        ),
+        # A Python from a Hyperflare venv.
+        "/opt/u/hyperflare-inference/.venv/bin/python3 -m pytest -q",
+        # The real CLI, but a download, not a server.
+        (
+            "/opt/u/hyperflare-inference/flare-cli/target/release/flare download "
+            "hiroshiya/GLM-5.3-Flash-HYPERFLARE-GB10-TP2"
+        ),
+    ],
+)
+def test_a_process_that_only_names_flare_is_not_a_server(command):
+    """#1529 item 2: the marker matched the executable path by substring, so
+    each of these counted as a model server on a sample `ps`."""
+    ps = f"  PID    RSS  ELAPSED COMMAND\n4242 9000000 05:10 {command}\n"
+    assert preflight.parse_ps(ps) == []
+
+
+def test_flare_global_options_before_run_still_mean_a_server():
+    """`flare --config PATH run ...`: clap takes the global options before the
+    subcommand (flare-cli/src/cli.rs `struct Cli` at d4a30dc0)."""
+    ps = (
+        "  PID    RSS  ELAPSED COMMAND\n"
+        "4243 9000000 05:10 /usr/bin/flare --config /etc/flare.toml --plain run "
+        "/m.safetensors --port 8888\n"
+        "4244 9000000 05:10 /usr/bin/flare --core-cache=/c doctor\n"
+    )
+    got = preflight.parse_ps(ps)
+    assert [p.pid for p in got] == [4243]
+    assert [p.short for p in got] == ["flare"]
+
+
 def test_python_hosted_servers_are_found_by_module_or_script():
     got = preflight.parse_ps(PY_SERVERS_PS)
     assert [p.pid for p in got] == [51001, 51002, 51003, 51004]

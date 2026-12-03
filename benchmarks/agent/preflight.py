@@ -82,7 +82,11 @@ logger = logging.getLogger(__name__)
 # `flare` is NVIDIA Hyperflare's native server (`flare run`), one rank per node
 # (#1459); a cargo build names it `flare-cli/target/release/flare`, the Debian
 # package `/usr/bin/flare`. On 2026-11-27 both ranks held a GLM model while
-# machine_state said "no model server is resident".
+# machine_state said "no model server is resident". It is matched by exact
+# name and the `run` subcommand (`flare_server`), never by substring: a
+# substring counted `cloudflared`, a cargo `build-script-build` in a
+# hyperflare-inference tree, a Python in a Hyperflare venv and `flare download`
+# as servers (#1529 item 2).
 INFERENCE = (
     "llama-server",
     "ollama",
@@ -95,6 +99,42 @@ INFERENCE = (
     "tensorfold-native",
     "flare",
 )
+
+#: `flare` global options that take a value as the next token, so the
+#: subcommand can follow them (flare-cli/src/cli.rs `struct Cli` and the
+#: orbit arguments at d4a30dc0). `--plain` takes none.
+FLARE_GLOBAL_VALUE_OPTIONS = frozenset(
+    {"--config", "--core-cache", "--orbit-file", "--key-file"}
+)
+
+
+def flare_server(tokens: Sequence[str]) -> bool:
+    """True if this argv is `flare run`, the Hyperflare server (#1529).
+
+    The executable's name must be `flare` exactly, and its subcommand `run`,
+    after any global options.
+    """
+    if not tokens or pathlib.PurePath(tokens[0]).name != "flare":
+        return False
+    rest = list(tokens[1:])
+    while rest and rest[0].startswith("-"):
+        option = rest.pop(0)
+        if option in FLARE_GLOBAL_VALUE_OPTIONS and rest:
+            rest.pop(0)
+    return bool(rest) and rest[0] == "run"
+
+
+def _marker_matches(marker: str, command: str) -> bool:
+    """The executable carries `marker`, by substring; `flare` must be exactly
+    `flare run` (#1529 item 2). Hyperflare's CLI does many jobs; only `run`
+    serves."""
+    tokens = command.split()
+    if not tokens:
+        return False
+    if marker == "flare":
+        return flare_server(tokens)
+    return marker in tokens[0]
+
 
 # Engines that run as a Python program. Their executable is `python3`, so the
 # executable match above never saw them: vLLM, SGLang and TensorFold were all
@@ -549,9 +589,8 @@ def parse_ps(text: str, markers: Sequence[str] = INFERENCE) -> list[Proc]:
         # arguments, and matching those made this tool report the shell that
         # invoked it. That is the same self-match NEXT.md records for
         # `pgrep -f run.py`, and it is worth not rediscovering twice.
-        binary = command.split()[0] if command.split() else ""
         engine = python_server(command) if python_hosted else None
-        if engine is None and not any(marker in binary for marker in markers):
+        if engine is None and not any(_marker_matches(m, command) for m in markers):
             continue
         try:
             procs.append(
