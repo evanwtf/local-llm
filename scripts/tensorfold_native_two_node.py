@@ -20,6 +20,10 @@ wrong, and each cost a failed start on 2026-10-24 (#1095):
         -- --port 8888 --name GLM-5.3-Flash-EXL3 --context 262144 --parallel 4
     uv run python scripts/tensorfold_native_two_node.py stop --name glm
 
+From v1.3.8 (#1512), ranks on two hosts prove a shared key first. Each rank
+gets `TF_RANK_SECRET_FILE=~/.config/tensorfold/rank.key` on its own host, and
+`start` refuses unless that file passes TensorFold's rule on both nodes.
+
 The binary, the NCCL copy and the checkpoint must sit at the same paths on
 both nodes. Each rank runs under `timeout`, so a forgotten server stops itself.
 """
@@ -30,6 +34,7 @@ import argparse
 import logging
 import pathlib
 import shlex
+import stat
 import subprocess
 import sys
 import time
@@ -53,10 +58,33 @@ COMM_PORT = 29591
 RANK0_HEAD_START_S = 5
 #: Seconds a rank may live before `timeout` stops it.
 LIFETIME_S = 14400
+#: TensorFold v1.3.8 (ashhart/TensorFold#3041) makes ranks on two hosts prove a
+#: shared key before any protocol byte. Without it a rank that reaches another
+#: host refuses to start (#1512). The path is relative to each host's home; the
+#: operator installs the same key on both nodes.
+RANK_SECRET_REL = ".config/tensorfold/rank.key"
+RANK_SECRET_ENV = "TF_RANK_SECRET_FILE"
+#: TensorFold's rule for the key file (docs/environment.md at v1.3.8).
+RANK_SECRET_RULE = (
+    "TensorFold needs a regular file (a symlink to one is followed) that only "
+    "its owner can read or write (chmod 600) and the rank's user can read, "
+    "at least 32 bytes after trailing whitespace is trimmed, and at most 4096 "
+    "bytes"
+)
+#: A metadata check sees the raw size only. TensorFold trims trailing
+#: whitespace first, so a padded short key passes here and fails at the rank.
+RANK_SECRET_MIN_BYTES = 32
+RANK_SECRET_MAX_BYTES = 4096
+#: Seconds the key check may take on one host.
+KEY_CHECK_TIMEOUT_S = 20
 
 
 def rank_env(rank: int, nccl_dir: str) -> dict[str, str]:
-    """The environment one rank needs. Both ranks name rank 0's address."""
+    """The environment one rank needs. Both ranks name rank 0's address.
+
+    A value that starts with `$HOME/` is expanded by the rank host's shell
+    (see `_assign`); every other value is literal.
+    """
     return {
         "TENSORFOLD_NO_UPDATE_CHECK": "1",
         "HF_HUB_OFFLINE": "1",
@@ -67,17 +95,90 @@ def rank_env(rank: int, nccl_dir: str) -> dict[str, str]:
         "NCCL_SOCKET_IFNAME": IFACES,
         "NCCL_IB_HCA": IB_HCAS,
         "NCCL_IB_GID_INDEX": str(IB_GID_INDEX),
+        RANK_SECRET_ENV: "$HOME/" + RANK_SECRET_REL,
     }
+
+
+def _assign(key: str, value: str) -> str:
+    # "$HOME" stays outside the quotes for the rank host's own sh -c, so each
+    # rank gets an absolute path under its own home.
+    if value.startswith("$HOME/"):
+        return f'{key}="$HOME"/{shlex.quote(value.removeprefix("$HOME/"))}'
+    return f"{key}={shlex.quote(value)}"
 
 
 def rank_command(
     *, rank: int, binary: str, nccl_dir: str, model: str, serve_args: list[str]
 ) -> str:
     """The shell line for one rank. Rank 0 listens on every address."""
-    env = " ".join(f"{k}={shlex.quote(v)}" for k, v in rank_env(rank, nccl_dir).items())
+    env = " ".join(_assign(k, v) for k, v in rank_env(rank, nccl_dir).items())
     host = "0.0.0.0" if rank == 0 else "127.0.0.1"
     argv = [binary, "serve", model, *serve_args, "--host", host]
     return f"{env} timeout {LIFETIME_S} {shlex.join(argv)}"
+
+
+#: The runner the key check uses (stdin closed, timeout and OSError mapped).
+#: Tests replace it.
+runner: worker_claim.Runner = worker_claim._run
+
+#: The check's own exit status when the rank's user cannot read the key.
+UNREADABLE_EXIT = 3
+
+
+def rank_secret_check_command() -> str:
+    """The shell line that reads the key's metadata on one host, never its bytes.
+
+    `stat -L` follows a symlink, as TensorFold does. It prints the raw mode in
+    hex and the size. `test -r` checks access only: a root-owned file passes
+    `stat` but the rank cannot open it.
+    """
+    key = f'"$HOME"/{shlex.quote(RANK_SECRET_REL)}'
+    return (
+        f'stat -L -c "%f %s" {key} && {{ test -r {key} || '
+        f'{{ echo "this host\'s user cannot read it" >&2; exit {UNREADABLE_EXIT}; }}; }}'
+    )
+
+
+def key_problem(status: int, out: str, err: str, *, via_ssh: bool) -> str | None:
+    """What is wrong with the key, from the check's result; None when it is good."""
+    detail = worker_claim.scrub(err.strip()) or f"exit {status}"
+    if status == 124:
+        return f"the check timed out ({detail})"
+    if status == 255:
+        what = "ssh" if via_ssh else "the check"
+        return f"{what} failed (exit 255: {detail})"
+    if status:
+        return f"key file not usable ({detail})"
+    try:
+        raw_mode, raw_size = out.split()
+        mode, size = int(raw_mode, 16), int(raw_size)
+    except ValueError:
+        return f"unreadable stat output {out.strip()!r}"
+    if not stat.S_ISREG(mode):
+        return "not a regular file"
+    perm = stat.S_IMODE(mode)
+    if perm & 0o077 or not perm & stat.S_IRUSR:
+        return f"mode {perm:o}"
+    if not RANK_SECRET_MIN_BYTES <= size <= RANK_SECRET_MAX_BYTES:
+        return f"{size} bytes"
+    return None
+
+
+def rank_secret_refusal(run: worker_claim.Runner | None = None) -> str | None:
+    """Check the key on the head and on the worker; the reason to refuse, or None."""
+    run = run or runner
+    cmd = rank_secret_check_command()
+    checks = (
+        ("head", ["sh", "-c", cmd]),
+        (WORKER_IP, ["ssh", "-n", "-o", "BatchMode=yes", WORKER_IP, cmd]),
+    )
+    for host, argv in checks:
+        result = run(argv, KEY_CHECK_TIMEOUT_S)
+        if problem := key_problem(*result, via_ssh=argv[0] == "ssh"):
+            return (
+                f"~/{RANK_SECRET_REL} on {host}: {problem}. {RANK_SECRET_RULE} (#1512)"
+            )
+    return None
 
 
 def pid_file(name: str, rank: int) -> str:
@@ -97,6 +198,10 @@ def start(args: argparse.Namespace) -> int:
     # means rank 1 would share its GPU memory.
     if held := worker_claim.refusal(WORKER_IP):
         logger.error("rank 1 refuses: %s", held)
+        return 1
+    # #1512: both ranks need the shared key; refuse before either starts.
+    if bad_key := rank_secret_refusal():
+        logger.error("refusing to start: %s", bad_key)
         return 1
     common = {
         "binary": args.binary,

@@ -203,6 +203,17 @@ The constants across the recipes:
   took 9 min 7 s from launch to a live API.
 - Memory is the first thing to check (gotchas 1 and 16).
 
+**TensorFold v1.3.8 and later: the rank key (#1512).** Ranks on two hosts prove
+a shared key before they talk. The key lives at `~/.config/tensorfold/rank.key`
+on both nodes, with the same contents: a regular file, mode 600, at least 32
+bytes after trailing whitespace is trimmed, and at most 4096 bytes. The
+operator creates it from 1Password item `local-llm-tensorfold-rank-secret`;
+agents never create or write it. `scripts/tensorfold_native_two_node.py start`
+checks its metadata on both nodes first. A key that differs between the nodes
+passes that check; rank 0's log then shows the refusal ("a different key").
+TensorFold's key is the SHA-256 of the trimmed file, so never compute, log or
+compare a plain SHA-256 of `rank.key`.
+
 ## Layer 7: serving to a client
 
 - **Only the head serves the API.** A client pointed at the worker fails in a
