@@ -166,6 +166,13 @@ REWRITE_SPEC = AlwaysLoaded(
 ALWAYS_LOADED = (*VIDEO_SPECS, REWRITE_SPEC)
 #: `systemctl show -p UnitFileState` values that start the unit at boot.
 ENABLED = frozenset({"enabled", "enabled-runtime"})
+#: The UnitFileState values that mean the operator took the unit off
+#: (#1620). An allowlist: `static`, `bad` and any other value read as before.
+OFF = frozenset({"disabled", "masked", "masked-runtime"})
+#: The ActiveState values of a unit that is off: stopped, or stopping
+#: during `systemctl --user disable --now`. A `failed` unit is not off: it
+#: warns, so a crash of a disabled unit is not silent.
+OFF_ACTIVE = frozenset({"inactive", "deactivating"})
 
 
 def _enabled(spec: AlwaysLoaded, head: Node) -> bool | None:
@@ -201,24 +208,14 @@ def current(head: Node) -> tuple[AlwaysLoaded, ...]:
 
 
 def off(spec: AlwaysLoaded, n: Node) -> str | None:
-    """The unit's UnitFileState ("disabled", "masked") when it is off on
-    purpose, else None: read, installed, not enabled, and `inactive` or
-    `failed`. A disabled unit that runs or starts was started by hand, so
-    its state counts as usual."""
+    """The unit's UnitFileState (one of OFF) when it is off on purpose,
+    else None: read, installed, in OFF, and in OFF_ACTIVE. Any other unit,
+    disabled or not, reads and warns as usual."""
     u = _unit_state(spec, n)
     # The enabled state is the operator's intent: disabled is off, not down (#1620).
-    if u is None or u.load == "not-found" or not u.enabled or u.enabled in ENABLED:
+    if u is None or u.load == "not-found" or u.enabled not in OFF:
         return None
-    return u.enabled if u.active in ("inactive", "failed") else None
-
-
-def _off_text(spec: AlwaysLoaded, n: Node) -> str | None:
-    """`off`'s words for the Units line: "disabled", "disabled, failed"."""
-    state = off(spec, n)
-    u = n.units.get(spec.unit)
-    if state is None or u is None:
-        return None
-    return state + (", failed" if u.active == "failed" else "")
+    return u.enabled if u.active in OFF_ACTIVE else None
 
 
 def video_alerts(head: Node) -> list[str]:
@@ -966,12 +963,17 @@ def stop_over(stop: OperatorStop | None, head: Node, worker: Node) -> bool:
     (`current`), was read `active` and became active after the key was set
     (`ActiveEnterTimestamp` after `set_at`): the operator's stop is over. A
     key set while the units still run is not dropped at once. A named video
-    unit that is not the head's enabled one does not count (#1592).
+    unit that is not the head's enabled one (#1592), or a unit that is `off`
+    (#1620), does not count.
     """
     if stop is None:
         return False
     nodes = _nodes(head, worker)
-    named = [s for s in current(head) if s.unit in stop.units]
+    named = [
+        s
+        for s in current(head)
+        if s.unit in stop.units and off(s, nodes[s.node]) is None
+    ]
     if not named:
         return False
     for spec in named:
@@ -1003,7 +1005,7 @@ def units_line(
         n = nodes[spec.node]
         u = _unit_state(spec, n)
         text = unit_text(u, now)
-        if (state := _off_text(spec, n)) is not None:
+        if (state := off(spec, n)) is not None:
             key = (spec.node, state)
             if key not in offs:
                 offs[key] = (len(parts), [])

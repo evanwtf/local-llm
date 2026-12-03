@@ -571,25 +571,104 @@ def test_disabled_and_inactive_units_do_not_warn():
     )
     assert hb.unit_alerts(head, worker, NOW) == []
     body = hb.render(NOW, head, worker, 0.43, {}, "x", {"issue": 1}, None)
-    assert "⚠" not in body.split("**Units:**")[1].split("\n")[0]
     assert "Unit down" not in body and "No video unit" not in body
 
 
-def test_a_disabled_failed_unit_is_off_and_says_failed():
+def test_a_disabled_unit_that_failed_still_warns():
+    """M1 of the #1620 review: a crash of a disabled unit must not be silent."""
     head, worker = all_off("failed")
-    line = hb.units_line(head, worker, NOW)
-    assert "worker rewrite LLM (#1566) off (disabled, failed)" in line
-    assert "**" not in line.removeprefix("**Units:**")
-    assert hb.unit_alerts(head, worker, NOW) == []
+    assert "worker rewrite LLM (#1566) **failed**" in hb.units_line(head, worker, NOW)
+    [alert] = hb.unit_alerts(head, worker, NOW)
+    assert alert.startswith("**Unit down:** worker rewrite LLM (#1566) has failed")
+    worker = with_unit(
+        node(5),
+        unit_probe(
+            REWRITE,
+            "failed",
+            "failed",
+            Result="start-limit-hit",
+            UnitFileState="disabled",
+        ),
+    )
+    [alert] = hb.unit_alerts(head, worker, NOW)
+    assert "has failed: start refused (start-limit-hit)" in alert
 
 
-def test_a_masked_unit_is_off_too():
+@pytest.mark.parametrize(
+    ("load", "state"),
+    [("masked", "masked"), ("masked", "masked-runtime"), ("loaded", "disabled")],
+)
+def test_the_off_states_are_an_allowlist(load, state):
     head = video_head(("active", "enabled"), ("inactive", "disabled"))
     worker = with_unit(
-        node(5), unit_probe(REWRITE, "inactive", "dead", UnitFileState="masked")
+        node(5),
+        unit_probe(REWRITE, "inactive", "dead", LoadState=load, UnitFileState=state),
     )
-    assert "worker rewrite LLM (#1566) off (masked)" in hb.units_line(head, worker, NOW)
+    assert f"worker rewrite LLM (#1566) off ({state})" in hb.units_line(
+        head, worker, NOW
+    )
     assert hb.unit_alerts(head, worker, NOW) == []
+
+
+@pytest.mark.parametrize("state", ["static", "bad", "indirect", "generated", "linked"])
+def test_any_other_unit_file_state_still_warns(state):
+    """M2 of the #1620 review: an unknown state is not the operator's intent."""
+    head = video_head(("active", "enabled"), ("inactive", "disabled"))
+    worker = with_unit(
+        node(5), unit_probe(REWRITE, "inactive", "dead", UnitFileState=state)
+    )
+    assert "worker rewrite LLM (#1566) **inactive**" in hb.units_line(head, worker, NOW)
+    assert len(hb.unit_alerts(head, worker, NOW)) == 1
+
+
+def test_a_disabled_unit_that_stops_reads_off():
+    """`disable --now` passes through `deactivating`: off, not down."""
+    head, _ = all_off()
+    worker = with_unit(
+        node(5),
+        unit_probe(REWRITE, "deactivating", "stop-sigterm", UnitFileState="disabled"),
+    )
+    assert "worker rewrite LLM (#1566) off (disabled)" in hb.units_line(
+        head, worker, NOW
+    )
+    assert hb.unit_alerts(head, worker, NOW) == []
+    enabled = with_unit(
+        node(5),
+        unit_probe(REWRITE, "deactivating", "stop-sigterm", UnitFileState="enabled"),
+    )
+    assert len(hb.unit_alerts(head, enabled, NOW)) == 1
+
+
+def test_a_disabled_video_unit_started_by_hand_reads_as_usual():
+    """None enabled, but FastWan runs (started by hand): it shows and serves;
+    the stopped A14B stays off."""
+    head = video_head(("active", "disabled"), ("inactive", "disabled"))
+    worker = with_unit(node(5), unit_probe(REWRITE, "active"))
+    assert hb.units_line(head, worker, NOW) == (
+        "**Units:** head FastWan (#1559) active, readiness unknown"
+        " · head A14B (#1592) off (disabled)"
+        " · worker rewrite LLM (#1566) active, readiness unknown."
+    )
+    assert hb.serves(head, worker, NOW)["head"] == "FastWan (#1559)"
+    assert hb.unit_alerts(head, worker, NOW) == []
+    # Its crash warns.
+    head = video_head(("failed", "disabled"), ("inactive", "disabled"))
+    [alert] = hb.unit_alerts(head, worker, NOW)
+    assert alert.startswith("**Unit down:** head FastWan (#1559) has failed")
+
+
+def test_an_off_unit_does_not_hold_an_operator_stop_open():
+    """L1 of the #1620 review: none enabled, a stop names FastWan and the
+    rewrite LLM; the stop is over once the rewrite LLM is active again."""
+    stop = op_stop(units=[FASTWAN, REWRITE])
+    head = video_head(("inactive", "disabled"), ("inactive", "disabled"))
+    up = with_unit(
+        node(5), unit_probe(REWRITE, "active", ActiveEnterTimestamp=f"@{NOW_S}")
+    )
+    assert hb.stop_over(stop, head, up) is True
+    # Every named unit off: nothing to end the stop.
+    head, worker = all_off()
+    assert hb.stop_over(stop, head, worker) is False
 
 
 def test_an_enabled_inactive_unit_still_warns():

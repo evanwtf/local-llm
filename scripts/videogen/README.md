@@ -542,8 +542,11 @@ operator stops the FastWan unit.**
   refuses and names both units and `--arm`. `--arm` names an arm; it still
   refuses unless that arm's unit holds the claim. The heartbeat reports the
   video unit that is enabled, with its readiness. With both enabled, it
-  warns. With none enabled, it reads "off (disabled)" and does not warn: a
-  disabled unit is off on the operator's word (#1620). `rewrite_ab.py` always uses FastWan: its A/Bs ran on it.
+  warns. With none enabled, each stopped video unit reads "off (disabled)"
+  and does not warn: a disabled unit is off on the operator's word (#1620).
+  Take a unit off with `systemctl --user disable --now <unit>`; if it then
+  reads `failed`, run `systemctl --user reset-failed <unit>`, or it warns.
+  `rewrite_ab.py` always uses FastWan: its A/Bs ran on it.
 
 The weights are on the head (the operator copied them on 2026-11-29; the
 sha256 of all 161 files matched the worker). Before the first start, check
