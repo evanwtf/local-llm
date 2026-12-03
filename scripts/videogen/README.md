@@ -541,8 +541,9 @@ operator stops the FastWan unit.**
   whose unit holds the head's claim: FastWan or A14B. With neither, it
   refuses and names both units and `--arm`. `--arm` names an arm; it still
   refuses unless that arm's unit holds the claim. The heartbeat reports the
-  video unit that is enabled, with its readiness. With none enabled, or
-  both, it warns. `rewrite_ab.py` always uses FastWan: its A/Bs ran on it.
+  video unit that is enabled, with its readiness. With both enabled, it
+  warns. With none enabled, it reads "off (disabled)" and does not warn: a
+  disabled unit is off on the operator's word (#1620). `rewrite_ab.py` always uses FastWan: its A/Bs ran on it.
 
 The weights are on the head (the operator copied them on 2026-11-29; the
 sha256 of all 161 files matched the worker). Before the first start, check
@@ -625,7 +626,7 @@ uv run python scripts/videogen/make_clip.py "a corgi in sunglasses surfs a wave 
 
 Between step 1 and the end of step 2, make_clip refuses: no video unit
 holds the claim. The heartbeat then shows the enabled unit as `activating`
-or `failed`. It warns when no video unit is enabled, or both are.
+or `failed`. It warns when both video units are enabled.
 
 **Stop the A14B unit only when the operator asks**, as for the FastWan unit.
 A two-node run needs it stopped too.
