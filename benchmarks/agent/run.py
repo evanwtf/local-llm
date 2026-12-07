@@ -42,6 +42,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
+from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
 from urllib.parse import urlparse
 
@@ -6652,6 +6653,38 @@ def _idle_floor_arg(text):
         raise argparse.ArgumentTypeError(str(e)) from e
 
 
+def _series_run_arg(text: str) -> int:
+    """argparse type for --series-run: a positive 1-based integer (#1473)."""
+    try:
+        n = int(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(
+            f"--series-run must be a positive integer, got {text!r}"
+        ) from e
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"--series-run must be >= 1, got {n}")
+    return n
+
+
+def is_first_run(
+    series_run: int | None,
+    history: Sequence[Mapping[str, Any]],
+    backend: str,
+    task_names: Sequence[str],
+) -> bool:
+    """Whether an early-stop abort belongs to run 1 of a series (#1473).
+
+    When ``--series-run N`` is given, ``first_run`` is explicitly ``N == 1`` so
+    restoring the client ledger between runs never marks run 2 as a first run.
+    Without the flag, infer from prior rows in ``history`` as before.
+    """
+    if series_run is not None:
+        return series_run == 1
+    return not any(
+        r.get("backend") == backend and r.get("task") in task_names for r in history
+    )
+
+
 def build_parser():
     """The CLI parser, extracted so a test can introspect its choices. #319
     added a reader engine to DraftProbe.SOURCES but not to --draft-log-engine,
@@ -6914,6 +6947,16 @@ def build_parser():
         help="the batch id (e.g. 0906-1716) to stamp on every row, so a "
         "read-out can select one batch exactly instead of approximating "
         "'the rows from this run' by time (#175).",
+    )
+    p.add_argument(
+        "--series-run",
+        type=_series_run_arg,
+        default=None,
+        metavar="N",
+        help="1-based run number within a multi-run series (#1473). Written "
+        "into early-stop abort records (screening-aborts.jsonl), where "
+        "first_run is N == 1 instead of inferring from a client ledger that "
+        "may have been restored between runs.",
     )
     # #366. Kill a trial that is burning the clock while the GPU sits at idle
     # power (the client stuck not calling the model), before it rides the full
@@ -8005,10 +8048,8 @@ def main():
                             done, lead, task_names, cb_planned_per_backend, args.timeout
                         )
                         if stop:
-                            first_run = not any(
-                                r.get("backend") == bname
-                                and r.get("task") in task_names
-                                for r in history
+                            first_run = is_first_run(
+                                args.series_run, history, bname, task_names
                             )
                             screening.write_abort(
                                 args.results.with_name("screening-aborts.jsonl"),
@@ -8021,6 +8062,7 @@ def main():
                                 reason=why,
                                 first_run=first_run,
                                 when=results.now(),
+                                series_run=args.series_run,
                             )
                             logger.error(
                                 "EARLY STOP (%s, %s): %s (#762)", bname, client, why

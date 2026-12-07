@@ -4895,3 +4895,25 @@ def test_local_agent_env_strips_harness_uv_overrides_and_keeps_image_dirs(
     assert env["UV_PYTHON_INSTALL_DIR"] == "/opt/uv/python"
     assert env["UV_INSTALL_DIR"] == "/opt/uv/bin"
     assert env["UV_CACHE_DIR"] == "/tmp/uv-cache"
+
+
+def test_series_run_flag_controls_first_run_independently_of_ledger():
+    """#1473: --series-run N determines first_run (N == 1) even when the client
+    ledger was restored between runs."""
+    parser = run.build_parser()
+    assert parser.parse_args([]).series_run is None
+    assert parser.parse_args(["--series-run", "2"]).series_run == 2
+    for bad in ("0", "-1", "abc"):
+        with pytest.raises(SystemExit) as exc:
+            parser.parse_args(["--series-run", bad])
+        assert exc.value.code == 2
+
+    # Run 2 with an empty (restored) ledger is NOT a first run.
+    assert run.is_first_run(2, [], "b", ["t1"]) is False
+    # Run 1 is explicitly a first run even if history has rows.
+    assert run.is_first_run(1, [{"backend": "b", "task": "t1"}], "b", ["t1"]) is True
+    # Without --series-run, infer from ledger history as before.
+    assert run.is_first_run(None, [], "b", ["t1"]) is True
+    assert (
+        run.is_first_run(None, [{"backend": "b", "task": "t1"}], "b", ["t1"]) is False
+    )
