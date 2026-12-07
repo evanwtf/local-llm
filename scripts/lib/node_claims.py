@@ -118,12 +118,15 @@ def check_earlyoom(
     )
 
 
-def _claim_command(action: str, what: str | None = None) -> str:
+def _claim_command(action: str, what: str | None = None, *, quiet: bool = False) -> str:
     """The remote shell command for `machine_claim.py <action>`.
 
     The identity goes with it: the node has none of the client's environment,
     and `machine_claim.py` refuses an unidentified claim and releases a
     session claim only for the agent that took it.
+
+    `quiet=True` marks the claim as a timed measurement (#1607), so the engine
+    host's `conftest.py` refuses to run pytest while the remote batch runs.
     """
     agent, model, effort = agent_identity.identity()
     ident = " ".join(
@@ -134,10 +137,11 @@ def _claim_command(action: str, what: str | None = None) -> str:
             (agent_identity.EFFORT_VAR, effort),
         )
     )
+    quiet_flag = " --quiet" if quiet and action == "acquire" else ""
     tail = f" --what {shlex.quote(what)}" if what is not None else ""
     return (
         f"{FIND_UV}cd {REMOTE_REPO} && {ident} "
-        f'"$UV" run python scripts/machine_claim.py {action}{tail}'
+        f'"$UV" run python scripts/machine_claim.py {action}{quiet_flag}{tail}'
     )
 
 
@@ -202,7 +206,8 @@ def held(
         for role, host in targets:
             pending = (role, host)
             status, out = run(
-                [*SSH, host, _claim_command("acquire", what)], CLAIM_TIMEOUT_S
+                [*SSH, host, _claim_command("acquire", what, quiet=True)],
+                CLAIM_TIMEOUT_S,
             )
             if status != 0:
                 raise ClaimError(

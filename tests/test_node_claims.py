@@ -87,7 +87,7 @@ def test_the_acquire_command_carries_the_identity_and_the_intent() -> None:
         '$HOME/.local/bin/uv" >&2; exit 127; }; '
         "cd ~/git/local-llm && LOCAL_LLM_AGENT=claude LOCAL_LLM_MODEL=opus "
         'LOCAL_LLM_EFFORT=medium "$UV" run python scripts/machine_claim.py '
-        f"acquire --what 'two-node batch b (#680) [batch {token.group(1)}]'"
+        f"acquire --quiet --what 'two-node batch b (#680) [batch {token.group(1)}]'"
     )
     assert seen[1][-1].endswith("scripts/machine_claim.py release")
 

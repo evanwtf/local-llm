@@ -59,6 +59,29 @@ LOCK_PATH = pathlib.Path.home() / ".local-llm-bench" / "run-lock.json"
 OVERRIDE_ENV = "LOCAL_LLM_ALLOW_TESTS_DURING_RUN"
 
 
+def _service_claim_module():
+    """Load `scripts/lib/service_claim.py` without touching `sys.path`.
+
+    Shared by `machine_claim` (for `start_key`, #1607) and
+    `_isolate_service_claim` (#1559). Loaded by file path and registered under
+    its import name so `scripts/lib` never shadows other modules on `sys.path`.
+    """
+    module = sys.modules.get("service_claim")
+    if module is None:
+        path = pathlib.Path(__file__).parent / "scripts" / "lib" / "service_claim.py"
+        spec = importlib.util.spec_from_file_location("service_claim", path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["service_claim"] = module
+        spec.loader.exec_module(module)
+    return module
+
+
+def _start_key(pid: int) -> str | None:
+    """The process's start time (`ps -o lstart=`), or None if it is gone."""
+    return _service_claim_module().start_key(pid)
+
+
 def _pid_alive(pid: int) -> bool:
     """Whether a pid exists. Signal 0 checks without delivering anything."""
     try:
@@ -93,32 +116,69 @@ def machine_claim(
     if lock.get("hostname") != host:
         return None
     if lock.get("session_claim"):
-        # A session claim (#275), such as the always-loaded FastWan service
-        # (#1559), records the pid of the CLI that wrote it. That CLI exits at
-        # once and its pid can be reused days later, so judging the claim by it
-        # would block the suite on an unrelated process. This guard is for a
-        # benchmark's run lock, which a live process holds.
+        # A plain session claim (#275) records only the exited CLI's `pid`,
+        # which can be reused days later, so it must never block on `pid`.
+        # Two kinds of session claim DO guard a live measurement (#1607):
+        # 1. A claim bound to a live process via `holder_pid` + `holder_start`
+        #    (`machine_claim.py acquire --pid N [--service UNIT]`), confirmed
+        #    by matching the process's start time so a reused pid never blocks.
+        # 2. A `quiet` session claim with no `holder_pid`, taken by a remote
+        #    client for a timed batch (`node_claims.py`, #680 / #1607), where
+        #    no local engine pid is known and `quiet` explicitly forbids
+        #    CPU-heavy work on this host.
+        holder_pid = lock.get("holder_pid")
+        holder_start = lock.get("holder_start")
+        if holder_pid is not None:
+            if (
+                isinstance(holder_pid, int)
+                and not isinstance(holder_pid, bool)
+                and holder_pid > 0
+                and isinstance(holder_start, str)
+                and holder_start
+                and _start_key(holder_pid) == holder_start
+            ):
+                return lock
+            return None
+        if lock.get("quiet") is True:
+            return lock
         return None
     pid = lock.get("pid")
-    if not isinstance(pid, int) or not _pid_alive(pid):
+    if not isinstance(pid, int) or isinstance(pid, bool) or not _pid_alive(pid):
         return None
     return lock
 
 
 def refusal_message(lock: dict[str, object]) -> str:
     """Say what is running, since when, and how to proceed anyway."""
-    return (
-        "REFUSING to run tests: a measurement holds this machine.\n"
-        f"  what:    {lock.get('what', 'unspecified work')}\n"
-        f"  pid:     {lock.get('pid')}\n"
-        f"  started: {lock.get('started', 'unknown')}\n"
-        f"  lock:    {LOCK_PATH}\n"
-        "A test suite inside a paired comparison lands on some arms and not "
-        "others, and that cannot be separated from the effect afterwards. "
-        "Three runs were voided this way on 2026-09-06.\n"
-        f"Wait for the run, or set {OVERRIDE_ENV}=1 and accept that anything "
-        "measured while it runs is not publishable."
+    lines = [
+        "REFUSING to run tests: a measurement holds this machine.",
+        f"  what:    {lock.get('what', 'unspecified work')}",
+    ]
+    if lock.get("service"):
+        lines.append(f"  service: {lock['service']}")
+    holder_pid = lock.get("holder_pid")
+    if holder_pid is not None:
+        lines.append(f"  pid:     {holder_pid}")
+    elif lock.get("session_claim"):
+        lines.append(f"  agent:   {lock.get('agent', 'unidentified')}")
+    else:
+        lines.append(f"  pid:     {lock.get('pid')}")
+    lines.extend(
+        [
+            f"  started: {lock.get('started', 'unknown')}",
+            f"  lock:    {LOCK_PATH}",
+            (
+                "A test suite inside a paired comparison lands on some arms and not "
+                "others, and that cannot be separated from the effect afterwards. "
+                "Three runs were voided this way on 2026-09-06."
+            ),
+            (
+                f"Wait for the run, or set {OVERRIDE_ENV}=1 and accept that anything "
+                "measured while it runs is not publishable."
+            ),
+        ]
     )
+    return "\n".join(lines)
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
@@ -339,14 +399,7 @@ def _isolate_service_claim(tmp_path, monkeypatch):
     under its import name, so `sys.path` is not reordered (scripts/lib holds
     names such as `batch` that would shadow others).
     """
-    module = sys.modules.get("service_claim")
-    if module is None:
-        path = pathlib.Path(__file__).parent / "scripts" / "lib" / "service_claim.py"
-        spec = importlib.util.spec_from_file_location("service_claim", path)
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["service_claim"] = module
-        spec.loader.exec_module(module)
+    module = _service_claim_module()
     monkeypatch.setattr(module, "LOCK_PATH", tmp_path / "service-claim.json")
 
 
