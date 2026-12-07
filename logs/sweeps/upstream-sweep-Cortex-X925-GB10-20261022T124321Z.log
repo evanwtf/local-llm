@@ -254,4 +254,4 @@
 2026-10-22T08:43:49-0400 INFO [1b51f27@Cortex-X925-GB10 none pld=n/a]    PR #106 Key JIT extension builds by source hash
 2026-10-22T08:43:49-0400 INFO [1b51f27@Cortex-X925-GB10 none pld=n/a]    PR #105 Default to image v29: v28 rebuilt from a clean checkout
 2026-10-22T08:43:49-0400 INFO [1b51f27@Cortex-X925-GB10 none pld=n/a] 
-2026-10-22T08:43:49-0400 INFO [1b51f27@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/.claude/worktrees/sw1022/logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261022T124321Z.log
+2026-10-22T08:43:49-0400 INFO [1b51f27@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261022T124321Z.log

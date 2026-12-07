@@ -279,7 +279,7 @@ def main() -> int:
         logger.info(json.dumps({"directory": name, "facts": facts}, indent=2))
     else:
         logger.info(name)
-    logger.info("log: %s", log_file)
+    logger.info("log: %s", provenance.display_path(log_file))
     return 0
 
 

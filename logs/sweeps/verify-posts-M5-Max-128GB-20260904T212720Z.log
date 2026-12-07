@@ -34,4 +34,4 @@
 2026-09-04 17:27:22,383 INFO [eea3a1b@M5-Max-128GB]   **Verified** 2026-09-04: post exists, authored by @TheDavidTai, posted Fri Sep 04 13:18:47 +0000 2026.
 2026-09-04 17:27:22,383 INFO [eea3a1b@M5-Max-128GB]   **Verified** 2026-09-04: post exists, authored by @ddalcu, posted Thu Sep 03 23:40:14 +0000 2026.
 2026-09-04 17:27:22,383 INFO [eea3a1b@M5-Max-128GB]   **Verified** 2026-09-04: post exists, authored by @ddalcu, posted Thu Sep 03 23:54:52 +0000 2026.
-2026-09-04 17:27:22,383 INFO [eea3a1b@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260904T212720Z.log
+2026-09-04 17:27:22,383 INFO [eea3a1b@M5-Max-128GB] log: logs/sweeps/verify-posts-M5-Max-128GB-20260904T212720Z.log

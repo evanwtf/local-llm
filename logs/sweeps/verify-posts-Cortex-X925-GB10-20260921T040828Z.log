@@ -15,4 +15,4 @@
     "source": "fxtwitter"
   }
 ]
-2026-09-21T00:08:28-0400 INFO [300c189@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/verify-posts-Cortex-X925-GB10-20260921T040828Z.log
+2026-09-21T00:08:28-0400 INFO [300c189@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/verify-posts-Cortex-X925-GB10-20260921T040828Z.log

@@ -161,4 +161,4 @@
     "source": "fxtwitter"
   }
 ]
-2026-09-06 00:31:02,698 INFO [ef24ebd@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260906T043100Z.log
+2026-09-06 00:31:02,698 INFO [ef24ebd@M5-Max-128GB] log: logs/sweeps/verify-posts-M5-Max-128GB-20260906T043100Z.log

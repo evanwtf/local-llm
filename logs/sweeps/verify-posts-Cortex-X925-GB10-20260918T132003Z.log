@@ -6,4 +6,4 @@
 2026-09-18T09:20:03-0400 INFO [8a99020@Cortex-X925-GB10 none pld=n/a] Verified 1: 1 confirmed, 0 not.
 2026-09-18T09:20:03-0400 INFO [8a99020@Cortex-X925-GB10 none pld=n/a] Paste onto the issue:
 2026-09-18T09:20:03-0400 INFO [8a99020@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-09-18: post exists, authored by @yume_arasaki, posted Thu Sep 17 23:51:17 +0000 2026.
-2026-09-18T09:20:03-0400 INFO [8a99020@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/verify-posts-Cortex-X925-GB10-20260918T132003Z.log
+2026-09-18T09:20:03-0400 INFO [8a99020@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/verify-posts-Cortex-X925-GB10-20260918T132003Z.log

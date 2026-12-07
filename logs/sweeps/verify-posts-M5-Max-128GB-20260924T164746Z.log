@@ -15,4 +15,4 @@
 2026-09-24T12:47:48-0400 INFO [4142043@M5-Max-128GB none pld=n/a]   **Verified** 2026-09-24: post exists, authored by @Beamsters1, posted Thu Sep 24 01:07:58 +0000 2026.
 2026-09-24T12:47:48-0400 INFO [4142043@M5-Max-128GB none pld=n/a]   **Verified** 2026-09-24: post exists, authored by @Beamsters1, posted Thu Sep 24 13:09:24 +0000 2026.
 2026-09-24T12:47:48-0400 INFO [4142043@M5-Max-128GB none pld=n/a]   **Verified** 2026-09-24: post exists, authored by @ivanfioravanti, posted Thu Sep 24 14:50:55 +0000 2026.
-2026-09-24T12:47:48-0400 INFO [4142043@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260924T164746Z.log
+2026-09-24T12:47:48-0400 INFO [4142043@M5-Max-128GB none pld=n/a] log: logs/sweeps/verify-posts-M5-Max-128GB-20260924T164746Z.log

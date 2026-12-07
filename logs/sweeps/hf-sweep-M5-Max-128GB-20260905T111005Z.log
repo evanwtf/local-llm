@@ -93,4 +93,4 @@
 2026-09-05 07:10:06,325 INFO [cb25103@M5-Max-128GB] 22 result(s) hidden as unloadable on Metal (NVFP4/FP8/ROCm/AWQ/GPTQ/EXL). Re-run with --all to see them.
 2026-09-05 07:10:06,326 INFO [cb25103@M5-Max-128GB] 
 Legend:  (blank) loads here   ? unclassified, check it   x hidden
-2026-09-05 07:10:06,326 INFO [cb25103@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/hf-sweep-M5-Max-128GB-20260905T111005Z.log
+2026-09-05 07:10:06,326 INFO [cb25103@M5-Max-128GB] log: logs/sweeps/hf-sweep-M5-Max-128GB-20260905T111005Z.log

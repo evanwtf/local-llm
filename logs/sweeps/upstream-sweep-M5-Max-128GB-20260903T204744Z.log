@@ -123,4 +123,4 @@
 2026-09-03 16:47:57,133 INFO [757fa1b@M5-Max-128GB] == sudoingX/qwen38-mtp -- 61 paired baseline-vs-MTP runs, disciplined method (#19, #39)
 2026-09-03 16:47:57,133 INFO [757fa1b@M5-Max-128GB]    (quiet)
 2026-09-03 16:47:57,133 INFO [757fa1b@M5-Max-128GB] 
-2026-09-03 16:47:57,133 INFO [757fa1b@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260903T204744Z.log
+2026-09-03 16:47:57,133 INFO [757fa1b@M5-Max-128GB] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260903T204744Z.log

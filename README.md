@@ -5,7 +5,7 @@
 [![latest release](https://img.shields.io/github/v/release/evanwtf/local-llm?sort=semver)](https://github.com/evanwtf/local-llm/releases)
 [![last commit](https://img.shields.io/github/last-commit/evanwtf/local-llm)](https://github.com/evanwtf/local-llm/commits/main)
 [![commit activity](https://img.shields.io/github/commit-activity/w/evanwtf/local-llm)](https://github.com/evanwtf/local-llm/pulse)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)](pyproject.toml)
 [![License: MIT](https://img.shields.io/github/license/evanwtf/local-llm)](LICENSE)
 
 Find and document the best **model + engine + harness** combination for running

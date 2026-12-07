@@ -254,4 +254,4 @@
 2026-09-29T06:28:12-0400 INFO [3a495da@M5-Max-128GB none pld=n/a]    PR #860 Benchmarks
 2026-09-29T06:28:12-0400 INFO [3a495da@M5-Max-128GB none pld=n/a]    PR #871 Single Responsibility Encodable Blocks
 2026-09-29T06:28:12-0400 INFO [3a495da@M5-Max-128GB none pld=n/a] 
-2026-09-29T06:28:12-0400 INFO [3a495da@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260929T102744Z.log
+2026-09-29T06:28:12-0400 INFO [3a495da@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260929T102744Z.log

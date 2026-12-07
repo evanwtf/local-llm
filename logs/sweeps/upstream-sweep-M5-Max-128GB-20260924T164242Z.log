@@ -246,4 +246,4 @@
 2026-09-24T12:43:13-0400 INFO [4142043@M5-Max-128GB none pld=n/a]    PR #796 Big refactor (metal4 gone out of control)
 2026-09-24T12:43:13-0400 INFO [4142043@M5-Max-128GB none pld=n/a]    PR #856 Model format 0.16.1 (qkvg + reasoning config)
 2026-09-24T12:43:13-0400 INFO [4142043@M5-Max-128GB none pld=n/a] 
-2026-09-24T12:43:13-0400 INFO [4142043@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260924T164242Z.log
+2026-09-24T12:43:13-0400 INFO [4142043@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260924T164242Z.log

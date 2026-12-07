@@ -161,4 +161,4 @@
 2026-09-05 08:08:12,705 INFO [772f847@M5-Max-128GB]    Fix tool calls result block parsing (#802)
 2026-09-05 08:08:12,705 INFO [772f847@M5-Max-128GB]    Fix all readmes (#801)
 2026-09-05 08:08:12,705 INFO [772f847@M5-Max-128GB] 
-2026-09-05 08:08:12,705 INFO [772f847@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260905T120800Z.log
+2026-09-05 08:08:12,705 INFO [772f847@M5-Max-128GB] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260905T120800Z.log

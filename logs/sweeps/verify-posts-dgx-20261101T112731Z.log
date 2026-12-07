@@ -29,4 +29,4 @@
 2026-11-01T06:27:33-0500 INFO [d04cb6b-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-11-01: post exists, authored by @wei_wang, posted Sun Nov 01 01:04:01 +0000 2026.
 2026-11-01T06:27:33-0500 INFO [d04cb6b-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-11-01: post exists, authored by @jayleaton, posted Sun Nov 01 00:21:00 +0000 2026.
 2026-11-01T06:27:33-0500 INFO [d04cb6b-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-11-01: post exists, authored by @jayleaton, posted Sun Nov 01 10:29:38 +0000 2026.
-2026-11-01T06:27:33-0500 INFO [d04cb6b-dirty@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/verify-posts-Cortex-X925-GB10-20261101T112731Z.log
+2026-11-01T06:27:33-0500 INFO [d04cb6b-dirty@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/verify-posts-Cortex-X925-GB10-20261101T112731Z.log

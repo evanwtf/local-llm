@@ -221,4 +221,4 @@
 2026-09-10T22:39:05-0400 INFO [c395803@M5-Max-128GB none pld=n/a]    PR #818 Load MXFP4 weight matrices
 2026-09-10T22:39:05-0400 INFO [c395803@M5-Max-128GB none pld=n/a]    PR #814 Dflash v2
 2026-09-10T22:39:05-0400 INFO [c395803@M5-Max-128GB none pld=n/a] 
-2026-09-10T22:39:05-0400 INFO [c395803@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260911T023840Z.log
+2026-09-10T22:39:05-0400 INFO [c395803@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260911T023840Z.log

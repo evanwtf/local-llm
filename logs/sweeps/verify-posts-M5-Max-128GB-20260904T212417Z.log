@@ -155,4 +155,4 @@
 2026-09-04 17:24:25,998 INFO [eea3a1b@M5-Max-128GB]   **Verified** 2026-09-04: post exists, authored by @Spangler3000, posted Fri Sep 04 02:58:29 +0000 2026.
 2026-09-04 17:24:25,998 INFO [eea3a1b@M5-Max-128GB]   **Verified** 2026-09-04: post exists, authored by @rapidmlx, posted Fri Sep 04 17:38:12 +0000 2026.
 2026-09-04 17:24:25,998 INFO [eea3a1b@M5-Max-128GB]   **Verified** 2026-09-04: post exists, authored by @rapidmlx, posted Thu Sep 03 04:57:13 +0000 2026.
-2026-09-04 17:24:25,998 INFO [eea3a1b@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260904T212417Z.log
+2026-09-04 17:24:25,998 INFO [eea3a1b@M5-Max-128GB] log: logs/sweeps/verify-posts-M5-Max-128GB-20260904T212417Z.log

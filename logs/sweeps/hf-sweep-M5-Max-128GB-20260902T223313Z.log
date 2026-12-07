@@ -100,4 +100,4 @@
 2026-09-02 18:33:14,133 INFO [e8642d0@M5-Max-128GB] 37 result(s) hidden as unloadable on Metal (NVFP4/FP8/ROCm/AWQ/GPTQ/EXL). Re-run with --all to see them.
 2026-09-02 18:33:14,134 INFO [e8642d0@M5-Max-128GB] 
 Legend:  (blank) loads here   ? unclassified, check it   x hidden
-2026-09-02 18:33:14,134 INFO [e8642d0@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/hf-sweep-M5-Max-128GB-20260902T223313Z.log
+2026-09-02 18:33:14,134 INFO [e8642d0@M5-Max-128GB] log: logs/sweeps/hf-sweep-M5-Max-128GB-20260902T223313Z.log

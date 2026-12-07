@@ -219,4 +219,4 @@
 2026-10-07T18:33:27-0400 INFO [e2c6dd6@Cortex-X925-GB10 none pld=n/a] == kindlingai/glm-5.3-flash-gx10 -- GLM-5.3-Flash NVFP4 on vLLM, cut by the screen (#896)
 2026-10-07T18:33:27-0400 INFO [e2c6dd6@Cortex-X925-GB10 none pld=n/a]    (quiet)
 2026-10-07T18:33:27-0400 INFO [e2c6dd6@Cortex-X925-GB10 none pld=n/a] 
-2026-10-07T18:33:27-0400 INFO [e2c6dd6@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261007T223304Z.log
+2026-10-07T18:33:27-0400 INFO [e2c6dd6@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261007T223304Z.log

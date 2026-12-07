@@ -650,7 +650,7 @@ def main(argv: list[str] | None = None) -> int:
         for backend, task, n in saturated:
             logger.info("  %s %s: %d/%d", backend, task, n, n)
 
-    logger.info("log: %s", log_file)
+    logger.info("log: %s", provenance.display_path(log_file))
     return 0
 
 

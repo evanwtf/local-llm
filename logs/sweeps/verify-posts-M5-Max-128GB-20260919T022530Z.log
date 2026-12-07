@@ -6,4 +6,4 @@
 2026-09-18T22:25:31-0400 INFO [9cf4a19@M5-Max-128GB mlx-serve/6dea424 pld=on] Verified 1: 1 confirmed, 0 not.
 2026-09-18T22:25:31-0400 INFO [9cf4a19@M5-Max-128GB mlx-serve/6dea424 pld=on] Paste onto the issue:
 2026-09-18T22:25:31-0400 INFO [9cf4a19@M5-Max-128GB mlx-serve/6dea424 pld=on]   **Verified** 2026-09-19: post exists, authored by @inco_ai, posted Sat Sep 19 00:07:09 +0000 2026.
-2026-09-18T22:25:31-0400 INFO [9cf4a19@M5-Max-128GB mlx-serve/6dea424 pld=on] log: /Users/evanhoffman/git/local-llm-wt-499/logs/sweeps/verify-posts-M5-Max-128GB-20260919T022530Z.log
+2026-09-18T22:25:31-0400 INFO [9cf4a19@M5-Max-128GB mlx-serve/6dea424 pld=on] log: logs/sweeps/verify-posts-M5-Max-128GB-20260919T022530Z.log

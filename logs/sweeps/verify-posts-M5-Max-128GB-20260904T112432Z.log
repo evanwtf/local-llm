@@ -7,4 +7,4 @@
 2026-09-04 07:24:32,664 INFO [dcda4b7-dirty@M5-Max-128GB] Verified 1: 1 confirmed, 0 not.
 2026-09-04 07:24:32,664 INFO [dcda4b7-dirty@M5-Max-128GB] Paste onto the issue:
 2026-09-04 07:24:32,664 INFO [dcda4b7-dirty@M5-Max-128GB]   **Verified** 2026-09-04: post exists, authored by @Oluwaphilemon1, posted Fri Sep 04 00:19:40 +0000 2026.
-2026-09-04 07:24:32,664 INFO [dcda4b7-dirty@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260904T112432Z.log
+2026-09-04 07:24:32,664 INFO [dcda4b7-dirty@M5-Max-128GB] log: logs/sweeps/verify-posts-M5-Max-128GB-20260904T112432Z.log

@@ -164,4 +164,4 @@
 2026-09-04 17:18:54,333 INFO [eea3a1b@M5-Max-128GB]    Reuse IOReport Handle (#798)
 2026-09-04 17:18:54,333 INFO [eea3a1b@M5-Max-128GB]    Release 0.5.23
 2026-09-04 17:18:54,333 INFO [eea3a1b@M5-Max-128GB] 
-2026-09-04 17:18:54,333 INFO [eea3a1b@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260904T211841Z.log
+2026-09-04 17:18:54,333 INFO [eea3a1b@M5-Max-128GB] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260904T211841Z.log
