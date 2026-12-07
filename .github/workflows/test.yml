@@ -76,6 +76,13 @@ jobs:
           LOCAL_LLM_STRICT_SKIPS: "1"
         run: uv run --frozen pytest -q -rs
 
+      # #1396: stack_agent_report_191 once mutated stack_agent_report's module
+      # globals without restoring them, failing 14 tests when _191 ran first.
+      # Run the pair in that order so global leakage cannot hide behind file
+      # sort order.
+      - name: Check stack_agent_report_191 isolation (#1396)
+        run: uv run --frozen pytest -q tests/test_stack_agent_report_191.py tests/test_stack_agent_report.py
+
       # #394: the invariant tests keyed on results.default_path() only check the
       # runner's own hardware, so this Linux runner never checks the committed
       # M5 or DGX ledgers -- a machine-local break ships green. This validates

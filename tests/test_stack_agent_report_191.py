@@ -25,6 +25,18 @@ sys.path.insert(
 
 import stack_agent_report_191 as sib
 
+
+@pytest.fixture(autouse=True)
+def _restore_stack_agent_report_globals():
+    """Restore stack_agent_report's module globals after every _191 test (#1396)."""
+    saved = {name: getattr(sib.rep, name) for name in sib._REP_GLOBALS}
+    try:
+        yield
+    finally:
+        for name, value in saved.items():
+            setattr(sib.rep, name, value)
+
+
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "vault" / "stack_agent_ab.sh"
 
 NEW_BACKEND = "qwen38fnmlxserve"
@@ -161,10 +173,24 @@ def run_report(
 
 def test_importing_the_sibling_leaves_138_untouched():
     """configure() runs in main(), not at import, so importing this module
-    must not move stack_agent_report's own defaults. This must run before any
-    test that calls configure(), which mutates rep's globals."""
+    must not move stack_agent_report's own defaults."""
     assert sib.rep.NEW_BACKEND == "qwen38fnds4kimat"  # #138's default, unset env
     assert sib.rep.OLD_BACKEND == "qwen38fnds4shim"
+
+
+def test_main_restores_138_defaults_on_success_and_void(tmp_path, caplog):
+    """#1396: main() must restore stack_agent_report's globals on every exit."""
+    before = {name: getattr(sib.rep, name) for name in sib._REP_GLOBALS}
+    code, _ = run_report(tmp_path, full_rows(), caplog)
+    assert code == 0
+    assert {name: getattr(sib.rep, name) for name in sib._REP_GLOBALS} == before
+
+    # Early VOID exit restores globals too.
+    rc = sib.main(
+        ["--ledger", str(tmp_path / "missing.jsonl"), "--run-dir", str(tmp_path)]
+    )
+    assert rc == 2
+    assert {name: getattr(sib.rep, name) for name in sib._REP_GLOBALS} == before
 
 
 def test_an_unset_environment_is_191():
