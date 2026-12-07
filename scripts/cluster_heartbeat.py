@@ -116,6 +116,10 @@ class AlwaysLoaded:
     #: read when the probe is built: FastWan's comes from the arms file, and
     #: a broken arms file must not stop the heartbeat at import.
     target: Callable[[], tuple[int, str]]
+    #: Minutes after activation before a silent server warns (#1575, #1593).
+    #: Units whose ExecStartPost waits for the load (A14B) use 0: they are
+    #: already loaded when they become `active`, so a hang warns at once.
+    ready_grace_min: float = 20
 
     @property
     def label(self) -> str:
@@ -145,6 +149,7 @@ def _video_spec(arm: str) -> AlwaysLoaded:
         video.issue,
         "make_clip.py refuses, so no clip can be made",
         _video_target(arm),
+        ready_grace_min=0 if arm == clip_log.A14B_ARM else 20,
     )
 
 
@@ -260,6 +265,9 @@ UNIT_PROPS = (
     # Why the unit last stopped or failed: `start-limit-hit` after its starts
     # were refused (#1574), `exit-code`, `signal`, ...
     "Result",
+    # Post-start steps (claim acquire, A14B LoRA check): names a failed
+    # ExecStartPost so a LoRA refusal does not read as a claim conflict (#1593).
+    "ExecStartPost",
     # enabled or disabled: picks the head's video unit (#1592), and a
     # disabled unit reads "off", not down (#1620).
     "UnitFileState",
@@ -431,6 +439,9 @@ class UnitState:
     restarts: int | None = None
     #: systemd's Result: "success", "start-limit-hit", "exit-code", ...
     result: str | None = None
+    #: Short name of the ExecStartPost step that failed (e.g. "lora_check.py"),
+    #: when systemd recorded a non-zero exit or kill on an ExecStartPost (#1593).
+    failed_post: str | None = None
     #: The readiness read of its server (#1575). None: not read, or garbled.
     ready: Ready | None = None
     #: UnitFileState: "enabled", "disabled", "" when not installed. None:
@@ -525,6 +536,40 @@ def _num(s: str) -> float | None:
         return None
 
 
+def _failed_exec_step(value: str) -> str | None:
+    """Short name of a failed `ExecStartPost` entry from `systemctl show`, or None (#1593).
+
+    systemd prints one `{ path=... ; argv[]=... ; ignore_errors=... ; ... ; code=... ; status=... }`
+    line per `ExecStartPost=` command. Returns None when the command never ran
+    (`code=(null)`), succeeded (`code=exited` with `status=0/...`), or has
+    `ignore_errors=yes`.
+    """
+    inner = value.strip()
+    if inner.startswith("{") and inner.endswith("}"):
+        inner = inner[1:-1]
+    fields: dict[str, str] = {}
+    for part in inner.split(" ; "):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            fields[k.strip()] = v.strip()
+    if fields.get("ignore_errors") == "yes":
+        return None
+    code = fields.get("code", "")
+    status = fields.get("status", "")
+    if not code or code == "(null)":
+        return None
+    if code == "exited" and (status == "0" or status.startswith("0/")):
+        return None
+    argv = fields.get("argv[]", "").split()
+    for token in reversed(argv):
+        if token.endswith((".py", ".sh")):
+            return pathlib.Path(token).name
+    path = fields.get("path", "")
+    if path:
+        return pathlib.Path(path).name
+    return pathlib.Path(argv[0]).name if argv else "ExecStartPost"
+
+
 def parse_probe(text: str) -> Node:
     """Parse PROBE's key=value output. Pure; unknown or missing keys stay None.
 
@@ -586,6 +631,19 @@ def parse_probe(text: str) -> Node:
             u.result = value or None
         elif prop == "UnitFileState":
             u.enabled = value
+    # ExecStartPost can appear multiple times per unit (one line per directive),
+    # so parse every line directly instead of taking only the last value in kv.
+    for line in lines:
+        if not line.startswith("unit:") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if not key.endswith(".ExecStartPost"):
+            continue
+        unit = key.removeprefix("unit:").removesuffix(".ExecStartPost")
+        if (step := _failed_exec_step(value)) is not None:
+            u = n.units.setdefault(unit, UnitState())
+            if u.failed_post is None:
+                u.failed_post = step
     return n
 
 
@@ -629,14 +687,16 @@ ANSWERS, LOADING, NOT_ANSWERING, UNKNOWN = (
 )
 
 
-def readiness(u: UnitState | None, now: dt.datetime) -> str | None:
-    """An `active` unit's readiness (#1575); None for any other unit.
+def readiness(
+    u: UnitState | None, now: dt.datetime, grace_min: float = READY_GRACE_MIN
+) -> str | None:
+    """An `active` unit's readiness (#1575, #1593); None for any other unit.
 
     ANSWERS: /v1/models lists the model and /health reads 200. LOADING: it
-    does not answer, and the unit became active READY_GRACE_MIN or less ago.
-    NOT_ANSWERING: it does not answer past the grace; this one warns.
-    UNKNOWN: no read, a garbled one, or no ActiveEnterTimestamp to judge the
-    grace by. Unknown never warns.
+    does not answer, and the unit became active `grace_min` or less ago (when
+    `grace_min > 0`). NOT_ANSWERING: it does not answer past the grace (or at
+    once when `grace_min <= 0`); this one warns. UNKNOWN: no read, a garbled
+    one, or no ActiveEnterTimestamp to judge a non-zero grace by.
     """
     if u is None or u.active != "active":
         return None
@@ -644,15 +704,19 @@ def readiness(u: UnitState | None, now: dt.datetime) -> str | None:
         return UNKNOWN
     if u.ready.answers:
         return ANSWERS
+    if grace_min <= 0:
+        return NOT_ANSWERING
     age = _active_min(u, now)
     if age is None:
         return UNKNOWN
-    return LOADING if age <= READY_GRACE_MIN else NOT_ANSWERING
+    return LOADING if age <= grace_min else NOT_ANSWERING
 
 
-def not_answering(u: UnitState | None, now: dt.datetime) -> bool:
+def not_answering(
+    u: UnitState | None, now: dt.datetime, grace_min: float = READY_GRACE_MIN
+) -> bool:
     """Warn-worthy (#1575): `readiness` is NOT_ANSWERING."""
-    return readiness(u, now) == NOT_ANSWERING
+    return readiness(u, now, grace_min) == NOT_ANSWERING
 
 
 def _unknown_streak(entry: object) -> tuple[int, str] | None:
@@ -695,7 +759,7 @@ def readiness_unknown_updates(
             if prior is not None:
                 out[spec.unit] = {"count": prior[0], "since": prior[1]}
             continue
-        if readiness(u, now) == UNKNOWN:
+        if readiness(u, now, spec.ready_grace_min) == UNKNOWN:
             if prior is not None:
                 out[spec.unit] = {"count": prior[0] + 1, "since": prior[1]}
             else:
@@ -719,7 +783,7 @@ def readiness_unknown_alerts(
     now_ny = now.astimezone(NEW_YORK).date()
     for spec in current(head):
         u = _unit_state(spec, nodes[spec.node])
-        if readiness(u, now) != UNKNOWN:
+        if readiness(u, now, spec.ready_grace_min) != UNKNOWN:
             continue
         streak = _unknown_streak(raw.get(spec.unit))
         if streak is None:
@@ -744,9 +808,11 @@ def readiness_unknown_alerts(
     return out
 
 
-def _readiness(u: UnitState, now: dt.datetime) -> str:
+def _readiness(
+    u: UnitState, now: dt.datetime, grace_min: float = READY_GRACE_MIN
+) -> str:
     """The readiness part of an active unit's text."""
-    state = readiness(u, now)
+    state = readiness(u, now, grace_min)
     if state == ANSWERS and u.ready is not None:
         return f", answers in {_ms(u.ready.seconds)}"
     if state == LOADING:
@@ -759,7 +825,7 @@ def _readiness(u: UnitState, now: dt.datetime) -> str:
 def _quiet(spec: AlwaysLoaded, u: UnitState | None, now: dt.datetime) -> str | None:
     """An active unit that does not answer, in a phrase for the power reason:
     "its rewrite LLM (#1566) is active but may still load (3 min)"."""
-    state = readiness(u, now)
+    state = readiness(u, now, spec.ready_grace_min)
     if state == LOADING and u is not None:
         age = _active_min(u, now) or 0
         return f"its {spec.name} (#{spec.issue}) is active but may still load ({age:.0f} min)"
@@ -768,7 +834,9 @@ def _quiet(spec: AlwaysLoaded, u: UnitState | None, now: dt.datetime) -> str | N
     return None
 
 
-def unit_text(u: UnitState | None, now: dt.datetime) -> str:
+def unit_text(
+    u: UnitState | None, now: dt.datetime, grace_min: float = READY_GRACE_MIN
+) -> str:
     """One unit's state in a few words: "active", "failed", "unknown".
 
     NRestarts counts the automatic restarts since the last manual start, so
@@ -784,13 +852,20 @@ def unit_text(u: UnitState | None, now: dt.datetime) -> str:
         age = _activating_min(u, now)
         return "activating" + ("" if age is None else f" {age:.0f} min") + _restarts(u)
     if u.active == "active":
-        return "active" + _restarts(u) + _readiness(u, now)
+        return "active" + _restarts(u) + _readiness(u, now, grace_min)
     return str(u.active)
 
 
-def _unit_verb(u: UnitState | None, now: dt.datetime) -> str:
+def _unit_verb(
+    u: UnitState | None, now: dt.datetime, grace_min: float = READY_GRACE_MIN
+) -> str:
     """unit_text as a predicate: "has failed", "is inactive"."""
-    text = unit_text(u, now)
+    text = unit_text(u, now, grace_min)
+    if text == "failed" and u is not None and u.failed_post:
+        # #1593: an ExecStartPost step (e.g. A14B's lora_check.py) failed; name
+        # it so it does not read as the #1574 claim refusal.
+        detail = f" ({u.result})" if u.result else ""
+        return f"has failed: ExecStartPost {u.failed_post} failed{detail}"
     if text == "failed" and u is not None and u.result == "start-limit-hit":
         # systemd stopped restarting it: each start failed, often because
         # another holder had the node's claim (#1574).
@@ -1154,7 +1229,7 @@ def units_line(
     for spec in current(head):
         n = nodes[spec.node]
         u = _unit_state(spec, n)
-        text = unit_text(u, now)
+        text = unit_text(u, now, spec.ready_grace_min)
         if (state := off(spec, n)) is not None:
             key = (spec.node, state)
             if key not in offs:
@@ -1178,7 +1253,7 @@ def units_line(
             parts.append(f"{spec.label} {text} ({held.phrase()})")
             continue
         down = unit_down(u, now)
-        bold = down or not_answering(u, now)
+        bold = down or not_answering(u, now, spec.ready_grace_min)
         part = f"{spec.label} " + (f"**{text}**" if bold else text)
         if down and (other := other_holder(spec, n, now)) is not None:
             part += f" ({other.phrase()})"
@@ -1213,7 +1288,11 @@ def unit_alerts(
     for spec in current(head):
         n = nodes[spec.node]
         u = _unit_state(spec, n)
-        if u is not None and u.ready is not None and not_answering(u, now):
+        if (
+            u is not None
+            and u.ready is not None
+            and not_answering(u, now, spec.ready_grace_min)
+        ):
             age = _active_min(u, now)
             where = target(spec)
             port = "" if where is None else f" on :{where[0]}"
@@ -1245,7 +1324,7 @@ def unit_alerts(
         other = other_holder(spec, n, now)
         why = "" if other is None else f" ({other.phrase()})"
         out.append(
-            f"**Unit down:** {spec.label} {_unit_verb(u, now)}{why}:"
+            f"**Unit down:** {spec.label} {_unit_verb(u, now, spec.ready_grace_min)}{why}:"
             f" {spec.down_effect}. Read its journal; start it only on the"
             " operator's word (scripts/videogen/README.md)."
         )
@@ -1289,7 +1368,7 @@ def not_serving(head: Node, worker: Node, now: dt.datetime) -> dict[str, str]:
             continue
         if u is not None and u.active != "active":
             out.setdefault(spec.node, []).append(
-                f"its {spec.name} (#{spec.issue}) {_unit_verb(u, now)}"
+                f"its {spec.name} (#{spec.issue}) {_unit_verb(u, now, spec.ready_grace_min)}"
             )
         elif (q := _quiet(spec, u, now)) is not None:
             out.setdefault(spec.node, []).append(q)
