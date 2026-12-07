@@ -31,9 +31,11 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import pathlib
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -332,8 +334,11 @@ def merge_servers(live: dict, saved: dict) -> dict:
 #: How each engine marks one server instance over HTTP (#948): the kind of
 #: marker and the route that carries it. A `counter` only grows while one
 #: server runs and starts over after a restart. A `start_time` is the server's
-#: own start and must match exactly. An engine listed here refuses a remote
-#: batch whose marker it cannot read, so its server must export metrics
+#: own start and must match exactly. An `uptime` is the server's own monotonic
+#: uptime paired with the wall-clock capture time `at` (#1529 item 4): a
+#: restart either lowers the uptime or shifts the derived start `at - value`
+#: past `UPTIME_TOLERANCE_S`. An engine listed here refuses a remote batch
+#: whose marker it cannot read, so its server must export metrics
 #: (`METRICS_FLAGS`).
 INSTANCE_PROBES: dict[str, tuple[str, str]] = {
     "tensorfold": ("counter", "/health"),  # requests_total, v0.6.0
@@ -362,12 +367,13 @@ INSTANCE_PROBES: dict[str, tuple[str, str]] = {
     # `dec_steps` start at 0 at launch and only grow; every request prefills
     # or decodes at least once, so their sum serves as the counter.
     "exllamav3": ("counter", "/health"),
-    # #1459: NVIDIA Hyperflare v0.3.2 (c0c4f798). /metrics prints
-    # `flare_http_requests_total{api=...}` for every API from launch, zeros
-    # included, and counts each generation or token-count request; the sum
-    # only grows while one server runs. `flare_uptime_seconds` is a gauge, not
-    # a start time. /metrics is always routed; no flag is needed.
-    "hyperflare": ("counter", "/metrics"),
+    # #1459, #1529 item 4: NVIDIA Hyperflare v0.3.2+ (`helios/src/server.rs:614`
+    # at `c0c4f798`) exports `flare_uptime_seconds` ("Seconds since the HTTP
+    # listener started") on /metrics. Pairing it with the capture time `at`
+    # catches a restart even after the new server handles as many requests as
+    # the old one (the counter's weakness). /metrics is always routed; no flag
+    # is needed.
+    "hyperflare": ("uptime", "/metrics"),
 }
 
 #: Engines checked and found to publish no instance marker over HTTP (#948).
@@ -413,6 +419,8 @@ def parse_instance(kind: str, text: str) -> float | None:
     """The instance marker in a server's answer, or None if it is unreadable."""
     if kind == "start_time":
         return _start_time(text)
+    if kind == "uptime":
+        return _uptime(text)
     if kind != "counter":
         return None
     try:
@@ -521,6 +529,40 @@ def _fallback_counter(metrics: str) -> int | None:
     return total if found else None
 
 
+#: Monotonic uptime gauges on /metrics (#1529 item 4). Paired with capture
+#: timestamp `at`, the derived start `at - value` moves on every restart.
+_UPTIME_NAMES = frozenset({"flare_uptime_seconds"})
+
+#: Max shift allowed in `at - uptime` before declaring a restart (#1529 item 4).
+#: Covers whole-second gauge truncation, HTTP round-trip, and minor NTP skew
+#: between the server and client hosts while catching any real server relaunch.
+UPTIME_TOLERANCE_S = 15.0
+
+
+def _uptime(metrics: str) -> float | None:
+    """Monotonic uptime gauge in seconds from a Prometheus page, or None.
+
+    Zero is valid (a server in its first second). Duplicate, absent, negative,
+    or non-finite readings are refused as unreadable.
+    """
+    found: list[float] = []
+    for line in metrics.splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        name, _, value = line.partition(" ")
+        if name.split("{", 1)[0] in _UPTIME_NAMES:
+            try:
+                parsed = float(value.split()[0])
+            except (ValueError, IndexError):
+                return None
+            if not math.isfinite(parsed) or parsed < 0:
+                return None
+            found.append(parsed)
+    if len(found) != 1:
+        return None
+    return found[0]
+
+
 def _start_time(metrics: str) -> float | None:
     """`process_start_time_seconds` from a Prometheus text page, or None.
 
@@ -558,6 +600,7 @@ def read_instance(
     fetch=None,
     timeout: float = 5.0,
     token: str | None = None,
+    now: float | None = None,
 ) -> dict | None:
     """The live instance marker of the server at `base_url`, or None.
 
@@ -595,7 +638,10 @@ def read_instance(
             value = parse_instance(kind, fetch(url, timeout))
         except (OSError, urllib.error.URLError, ValueError):
             value = None
-    return {"engine": engine, "kind": kind, "value": value}
+    record: dict[str, object] = {"engine": engine, "kind": kind, "value": value}
+    if kind == "uptime" and value is not None:
+        record["at"] = round(time.time() if now is None else now, 3)
+    return record
 
 
 def instance_mismatch(saved: dict | None, live: dict | None, engine: str) -> str | None:
@@ -640,6 +686,33 @@ def instance_mismatch(saved: dict | None, live: dict | None, engine: str) -> str
             f"its request counter went from {saved['value']} to {live['value']} "
             "(#948). Run it again on the server and copy the new file to the client."
         )
+    if saved.get("kind") == "uptime":
+        if live["value"] < saved["value"]:
+            return (
+                f"the {engine} server restarted since scripts/server_facts.py ran: "
+                f"its uptime went from {saved['value']:.0f} s to {live['value']:.0f} s "
+                "(#1529). Run it again on the server and copy the new file to the client."
+            )
+        saved_at, live_at = saved.get("at"), live.get("at")
+        if (
+            isinstance(saved_at, bool)
+            or not isinstance(saved_at, (int, float))
+            or isinstance(live_at, bool)
+            or not isinstance(live_at, (int, float))
+        ):
+            return (
+                f"the {engine} uptime marker carries no capture timestamp (#1529); "
+                "run scripts/server_facts.py again on the server and copy the new "
+                "file to the client"
+            )
+        shift = (live_at - live["value"]) - (saved_at - saved["value"])
+        if abs(shift) > UPTIME_TOLERANCE_S:
+            return (
+                f"the {engine} server restarted since scripts/server_facts.py ran: "
+                f"its derived start shifted by {shift:+.0f} s "
+                f"(uptime {saved['value']:.0f} s -> {live['value']:.0f} s, #1529). "
+                "Run it again on the server and copy the new file to the client."
+            )
     return None
 
 
