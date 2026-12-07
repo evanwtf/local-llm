@@ -3502,6 +3502,86 @@ def test_an_agent_trial_has_no_client_effort(tmp_path, monkeypatch):
     assert "client_effort" not in row
 
 
+def test_check_opencode_client_effort_refuses_unverified_bare_metal_config(tmp_path):
+    """#1529: a bare-metal OpenCode batch must check opencode.json before
+    stamping `client_effort` onto rows, not rely on client_container.py alone."""
+    backend = {
+        "model": "glm-5.3-flash-hyperflare",
+        "opencode_model": "vllm8888/glm-5.3-flash-hyperflare",
+        "base_url": "http://127.0.0.1:8888/v1",
+        "context_tokens": 131072,
+        "client_effort": "low",
+    }
+    # Missing config file refuses loudly.
+    why = run.check_opencode_client_effort(
+        {"arm": backend}, ["opencode"], config_path=tmp_path / "missing.json"
+    )
+    assert why is not None and "cannot read" in why
+
+    # Config that omits reasoningEffort refuses.
+    cfg = tmp_path / "opencode.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "provider": {
+                    "vllm8888": {
+                        "options": {"baseURL": "http://127.0.0.1:8888/v1"},
+                        "models": {
+                            "glm-5.3-flash-hyperflare": {
+                                "limit": {"context": 131072, "output": 32768},
+                            }
+                        },
+                    }
+                }
+            }
+        )
+    )
+    why = run.check_opencode_client_effort(
+        {"arm": backend}, ["opencode"], config_path=cfg
+    )
+    assert why is not None and 'client_effort = "low"' in why
+
+    # Config sending reasoningEffort="low" in model options passes.
+    cfg.write_text(
+        json.dumps(
+            {
+                "provider": {
+                    "vllm8888": {
+                        "options": {"baseURL": "http://127.0.0.1:8888/v1"},
+                        "models": {
+                            "glm-5.3-flash-hyperflare": {
+                                "limit": {"context": 131072, "output": 32768},
+                                "options": {"reasoningEffort": "low"},
+                            }
+                        },
+                    }
+                }
+            }
+        )
+    )
+    assert (
+        run.check_opencode_client_effort(
+            {"arm": backend}, ["opencode"], config_path=cfg
+        )
+        is None
+    )
+
+    # Non-opencode clients and backends without client_effort are skipped.
+    assert (
+        run.check_opencode_client_effort(
+            {"arm": backend}, ["claude"], config_path=tmp_path / "missing.json"
+        )
+        is None
+    )
+    plain = {k: v for k, v in backend.items() if k != "client_effort"}
+    assert (
+        run.check_opencode_client_effort(
+            {"arm": plain}, ["opencode"], config_path=tmp_path / "missing.json"
+        )
+        is None
+    )
+
+
 # --- #1453: a backend with an engine signal stamps the engine-rule floor -----
 
 

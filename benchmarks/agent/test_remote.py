@@ -747,37 +747,95 @@ flare_uptime_seconds 228
 """
 
 
-def test_hyperflare_sums_its_request_counter_across_apis():
+def test_hyperflare_reads_its_uptime_marker_and_stamps_capture_time():
     asked = []
 
     def fetch(url, timeout):
         asked.append(url)
         return HYPERFLARE_METRICS
 
-    got = remote.read_instance("http://srv:8888/v1", "hyperflare", fetch)
+    got = remote.read_instance("http://srv:8888/v1", "hyperflare", fetch, now=1000.0)
     assert asked == ["http://srv:8888/metrics"]
-    # 23 chat + 4 messages; the graph-launch counter and uptime gauge are not requests.
-    assert got == {"engine": "hyperflare", "kind": "counter", "value": 27}
+    assert got == {
+        "engine": "hyperflare",
+        "kind": "uptime",
+        "value": 228.0,
+        "at": 1000.0,
+    }
 
 
-def test_a_fresh_hyperflare_server_reads_as_zero_requests():
-    """Hyperflare prints every API's series from launch, so a new server's
-    page carries the counter at 0 rather than no counter at all."""
-    page = "\n".join(
-        f'flare_http_requests_total{{api="{api}"}} 0'
-        for api in ("chat", "completions", "messages", "responses", "count_tokens")
+def test_a_fresh_hyperflare_server_reads_as_zero_uptime():
+    """A server in its first second prints `flare_uptime_seconds 0`, which is a
+    valid reading rather than an absent series."""
+    assert remote.parse_instance("uptime", "flare_uptime_seconds 0\n") == 0.0
+
+
+def test_hyperflare_refuses_when_uptime_series_is_absent():
+    """#1529 item 4: an absent `flare_uptime_seconds` series must refuse rather
+    than fall back or pass, even when other flare series are present."""
+    without_uptime = "\n".join(
+        line
+        for line in HYPERFLARE_METRICS.splitlines()
+        if not line.startswith("flare_uptime_seconds")
     )
-    assert remote.parse_instance("counter", page) == 0
+    assert remote.parse_instance("uptime", without_uptime) is None
+    live = remote.read_instance(
+        "http://srv:8888/v1",
+        "hyperflare",
+        lambda url, timeout: without_uptime,
+        now=1000.0,
+    )
+    assert live == {"engine": "hyperflare", "kind": "uptime", "value": None}
+    saved = {"engine": "hyperflare", "kind": "uptime", "value": 228.0, "at": 1000.0}
+    why = remote.instance_mismatch(saved, live, "hyperflare")
+    assert why is not None and "cannot read" in why
+    with pytest.raises(SystemExit, match="cannot read"):
+        remote.check_instance(
+            {"backend": "b", "instance": saved},
+            {"b": {"engine": "hyperflare", "base_url": "http://srv:8888"}},
+            lambda url, timeout: without_uptime,
+        )
+
+
+def test_hyperflare_same_running_server_passes_across_small_skew():
+    saved = {"engine": "hyperflare", "kind": "uptime", "value": 228.0, "at": 1000.0}
+    # 60 s later, 1 s integer-truncation jitter on the gauge: shift is -1 s.
+    live = {"engine": "hyperflare", "kind": "uptime", "value": 289.0, "at": 1060.0}
+    assert remote.instance_mismatch(saved, live, "hyperflare") is None
 
 
 def test_check_instance_refuses_a_restarted_hyperflare():
     facts = {
         "backend": "b",
-        "instance": {"engine": "hyperflare", "kind": "counter", "value": 900},
+        "instance": {
+            "engine": "hyperflare",
+            "kind": "uptime",
+            "value": 900.0,
+            "at": 2000.0,
+        },
     }
     backends = {"b": {"engine": "hyperflare", "base_url": "http://srv:8888"}}
     with pytest.raises(SystemExit, match="restarted"):
         remote.check_instance(facts, backends, lambda url, timeout: HYPERFLARE_METRICS)
+
+
+def test_hyperflare_restart_is_caught_even_when_new_uptime_surpasses_saved():
+    """The weakness of the old counter marker (#1529 item 4): a server that
+    restarted and ran long enough to pass the saved counter/uptime still has a
+    later derived start time (`at - value`)."""
+    # Server 1 started at t=772 (uptime=228 at t=1000).
+    saved = {"engine": "hyperflare", "kind": "uptime", "value": 228.0, "at": 1000.0}
+    # Server 2 started at t=1050 and ran 300 s (uptime=300 > 228 at t=1350).
+    live = {"engine": "hyperflare", "kind": "uptime", "value": 300.0, "at": 1350.0}
+    why = remote.instance_mismatch(saved, live, "hyperflare")
+    assert why is not None and "restarted" in why and "+278 s" in why
+
+
+def test_hyperflare_uptime_without_timestamp_refuses():
+    saved = {"engine": "hyperflare", "kind": "uptime", "value": 228.0}
+    live = {"engine": "hyperflare", "kind": "uptime", "value": 240.0, "at": 1012.0}
+    why = remote.instance_mismatch(saved, live, "hyperflare")
+    assert why is not None and "timestamp" in why
 
 
 def test_check_instance_refuses_a_restarted_tensorfold():
