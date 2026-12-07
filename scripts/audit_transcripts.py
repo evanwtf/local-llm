@@ -136,14 +136,41 @@ SANDBOX_BLOCK = "The user has specified a rule which prevents you"
 SEARCH_UNAVAILABLE = "Web search cancelled"
 
 #: Raw tool-call markup in assistant text: the model wrote its call as prose
-#: and the server's parser did not turn it into a call (#940's Ablit).
+#: and the server's parser did not turn it into a call (#940's Ablit, #1400's
+#: DeepSeek-V4.1 DSML calls kept as text by TensorFold's tool_parse.zig).
 FORMAT_MARKERS = (
+    # Qwen / GLM / Hermes XML
     "<tool_call>",
     "</tool_call>",
     "<arg_key>",
     "</arg_key>",
     "<arg_value>",
     "</arg_value>",
+    # DeepSeek V3.2 / V4 / V4.1 DSML (fullwidth U+FF5C and ASCII pipe,
+    # covering spaced `<｜DSML｜ calls>` and unspaced `<｜DSML｜tool_calls>`).
+    "<\uff5cDSML\uff5c",
+    "</\uff5cDSML\uff5c",
+    "<|DSML|",
+    "</|DSML|",
+    # DeepSeek V3 / R1
+    "<\uff5ctool\u2581calls\u2581begin\uff5c>",
+    "<\uff5ctool\u2581call\u2581begin\uff5c>",
+    "<\uff5ctool\u2581calls\u2581end\uff5c>",
+    # Gemma 4 (TensorFold reply_text.zig)
+    "<|tool_call>",
+    "<tool_call|>",
+    # Kimi / Moonshot
+    "<|tool_calls_section_begin|>",
+    "<|tool_call_begin|>",
+    # Harmony / GPT-OSS
+    "<|call|>",
+)
+
+#: Regex tool-call envelopes that vary in prefix, such as `<minimax:tool_call>`
+#: and `</minimax:tool_call>` (TensorFold `tool_parse.zig` tagged envelopes, #1400).
+FORMAT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("<ns:tool_call>", re.compile(r"<[A-Za-z_][\w.-]*:tool_call>", re.IGNORECASE)),
+    ("</ns:tool_call>", re.compile(r"</[A-Za-z_][\w.-]*:tool_call>", re.IGNORECASE)),
 )
 
 #: OpenCode records a call it could not parse as a call to this tool.
@@ -315,6 +342,20 @@ def _call(part: Mapping[str, Any]) -> Call | None:
     )
 
 
+def find_format_markers(body: str) -> dict[str, int]:
+    """Counts of leaked tool-call envelope markers in assistant text (#969, #1400)."""
+    found: dict[str, int] = {}
+    for marker in FORMAT_MARKERS:
+        hits = body.count(marker)
+        if hits:
+            found[marker] = hits
+    for label, pattern in FORMAT_PATTERNS:
+        hits = len(pattern.findall(body))
+        if hits:
+            found[label] = hits
+    return found
+
+
 def load_trial(
     path: pathlib.Path,
     *,
@@ -369,10 +410,8 @@ def load_trial(
             elif part.get("type") == "text":
                 body = part.get("text")
                 if isinstance(body, str):
-                    for marker in FORMAT_MARKERS:
-                        hits = body.count(marker)
-                        if hits:
-                            trial.markup[marker] = trial.markup.get(marker, 0) + hits
+                    for marker, hits in find_format_markers(body).items():
+                        trial.markup[marker] = trial.markup.get(marker, 0) + hits
     if wall_seconds is not None:
         trial.duration_s = float(wall_seconds)
     elif first is not None and last is not None:
