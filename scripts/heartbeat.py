@@ -111,7 +111,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -189,12 +189,17 @@ def write_state(
     now: dt.datetime,
     *,
     stamp: bool = True,
+    only_if: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Merge `updates` into the state file; read back to verify.
 
     `stamp` sets `updated`, which is the session's own progress clock. The
     script's bookkeeping (heartbeat_at, idle_power_since) passes stamp=False,
     or every heartbeat would reset the staleness it is meant to measure.
+
+    `only_if` guards keys against a concurrent `--set` (#1595): any key in
+    `only_if` is applied only when the locked on-disk state still holds
+    `only_if[key]`. Unmentioned keys apply as usual.
 
     Two processes write this file: the session (--set, --tick) and, on the
     cluster, the timer. So the whole read-merge-write holds an exclusive lock
@@ -205,7 +210,17 @@ def write_state(
     lock = path.with_name(path.name + ".lock")
     with lock.open("a") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        state = read_state(path) | updates
+        current = read_state(path)
+        applied = (
+            updates
+            if only_if is None
+            else {
+                k: v
+                for k, v in updates.items()
+                if k not in only_if or current.get(k) == only_if[k]
+            }
+        )
+        state = current | applied
         if stamp:
             state["updated"] = now.isoformat(timespec="seconds")
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
