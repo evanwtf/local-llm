@@ -112,7 +112,13 @@ def backend_of(command: list[str]) -> str | None:
     return None
 
 
-def check_facts_current(facts: pathlib.Path, command: list[str]) -> str | None:
+def check_facts_current(
+    facts: pathlib.Path,
+    command: list[str],
+    *,
+    series_started_at: str | None = None,
+    now: float | None = None,
+) -> str | None:
     """None if the server facts carry a fresh currency pass for this backend."""
     import json
 
@@ -120,7 +126,9 @@ def check_facts_current(facts: pathlib.Path, command: list[str]) -> str | None:
         data = json.loads(facts.read_text())
     except (OSError, ValueError) as exc:
         return f"preflight: cannot read the server facts {facts}: {exc}"
-    return currency.check_facts(data, backend_of(command))
+    return currency.check_facts(
+        data, backend_of(command), now=now, series_started_at=series_started_at
+    )
 
 
 def check_image_current(image: str, run: currency.Runner = currency._run) -> str | None:
@@ -614,6 +622,7 @@ def docker_argv(
     mem_cap_gib: int | None = None,
     mem_limit_gib: float | None = DEFAULT_MEM_LIMIT_GIB,
     name: str | None = None,
+    series_started_at: str | None = None,
 ) -> list[str]:
     """The full `docker run` for one harness invocation."""
     env = [
@@ -622,6 +631,8 @@ def docker_argv(
     ]
     if mem_cap_gib is not None:
         env.append(f"LOCAL_LLM_CLIENT_MEM_CAP_GIB={mem_cap_gib}")
+    if series_started_at is not None:
+        env.append(f"LOCAL_LLM_SERIES_STARTED_AT={series_started_at}")
     return container_argv(
         image=image,
         home=home,
@@ -923,6 +934,13 @@ def main(argv: list[str] | None = None) -> int:
         "harness fault (#969). Without it, a faulted batch's rows are marked "
         "excluded. The reason is written into the audit summary.",
     )
+    p.add_argument(
+        "--series-started-at",
+        default=None,
+        help="ISO 8601 timestamp with UTC offset marking when a multi-trial "
+        "series began (#1608). Preflight accepts server facts that were fresh "
+        "at this timestamp (up to 48 h) and stamps it on each row.",
+    )
     p.add_argument("command", nargs=argparse.REMAINDER)
     args = p.parse_args(argv)
 
@@ -931,6 +949,15 @@ def main(argv: list[str] | None = None) -> int:
     if not command:
         p.error("pass the run.py arguments after --")
 
+    if args.series_started_at is not None:
+        try:
+            currency.parse_series_started_at(args.series_started_at)
+        except (TypeError, ValueError) as exc:
+            print(
+                f"invalid --series-started-at {args.series_started_at!r}: {exc}",
+                file=sys.stderr,
+            )
+            return 1
     gone = missing_mounts(args.home)
     if gone:
         print(f"missing on the host: {', '.join(gone)}", file=sys.stderr)
@@ -958,7 +985,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         why = (
             check_image_current(args.image)
-            or check_facts_current(args.facts, command)
+            or (
+                check_facts_current(
+                    args.facts, command, series_started_at=args.series_started_at
+                )
+                if args.series_started_at is not None
+                else check_facts_current(args.facts, command)
+            )
             or check_provider_for(command, args.home, server=args.server)
         )
         if why:
@@ -1008,6 +1041,7 @@ def main(argv: list[str] | None = None) -> int:
         mem_cap_gib=args.mem_cap_gib,
         mem_limit_gib=args.mem_limit_gib,
         name=args.name,
+        series_started_at=args.series_started_at,
     )
     if leaks := credential_leaks(full, args.home):
         logger.error(

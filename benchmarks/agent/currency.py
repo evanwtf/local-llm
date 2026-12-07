@@ -31,9 +31,11 @@ from __future__ import annotations
 
 import calendar
 import dataclasses
+import datetime
 import hashlib
 import json
 import logging
+import math
 import pathlib
 import re
 import subprocess
@@ -51,6 +53,11 @@ MAX_STAMP_AGE_HOURS = 24.0
 #: rule is "before every batch"; the facts are written just before launch, so
 #: an older file is one being reused from an earlier batch.
 MAX_FACTS_AGE_HOURS = 6.0
+#: How old a server's currency record may grow during one uninterrupted long
+#: series (#1608). The pass still has to be fresh (<= MAX_FACTS_AGE_HOURS) when
+#: the series starts; `remote.check_instance` and `merge_servers` check that the
+#: server did not restart or change identity underneath it.
+MAX_SERIES_FACTS_AGE_HOURS = 48.0
 
 # name -> GitHub repo whose latest release is the target version.
 RELEASE_REPOS = {
@@ -772,10 +779,47 @@ def facts_record(backend: str, items: Iterable[Item]) -> dict:
     }
 
 
+def parse_series_started_at(
+    raw: float | str | datetime.datetime,
+) -> float:
+    """Parse a series-start timestamp to Unix seconds; reject naive or invalid values."""
+    if isinstance(raw, bool):
+        raise TypeError("boolean is not a timestamp")
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        if not math.isfinite(val):
+            raise ValueError("timestamp is not finite")
+        return val
+    if isinstance(raw, datetime.datetime):
+        if raw.tzinfo is None or raw.utcoffset() is None:
+            raise ValueError("timestamp has no UTC offset")
+        return raw.timestamp()
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            raise ValueError("empty timestamp")
+        when = datetime.datetime.fromisoformat(text)
+        if when.tzinfo is None or when.utcoffset() is None:
+            raise ValueError(
+                "timestamp has no UTC offset (write e.g. 2026-12-01T17:20:00-05:00)"
+            )
+        return when.timestamp()
+    raise TypeError(f"unsupported timestamp type {type(raw).__name__}")
+
+
 def check_facts(
-    facts: dict, backend: str | None, now: float | None = None
+    facts: dict,
+    backend: str | None,
+    now: float | None = None,
+    *,
+    series_started_at: float | str | datetime.datetime | None = None,
 ) -> str | None:
-    """None if `facts` carries a fresh pass for `backend`, else the refusal."""
+    """None if `facts` carries a fresh pass for `backend`, else the refusal.
+
+    When `series_started_at` is set (#1608), a pass that was fresh when the
+    series started (<= `MAX_FACTS_AGE_HOURS` old at `series_started_at`) is
+    accepted for the duration of that series up to `MAX_SERIES_FACTS_AGE_HOURS`.
+    """
     rec = facts.get("currency")
     if not isinstance(rec, dict) or not isinstance(rec.get("passed_at"), (int, float)):
         return (
@@ -787,10 +831,38 @@ def check_facts(
             f"preflight: the server facts passed currency for {rec.get('backend')!r}, "
             f"not {backend!r}; regenerate them"
         )
-    age = ((now or time.time()) - rec["passed_at"]) / 3600
-    if age > MAX_FACTS_AGE_HOURS:
-        return (
-            f"preflight: the server's currency pass is {age:.1f} h old (limit "
-            f"{MAX_FACTS_AGE_HOURS:.0f} h); regenerate the facts before this batch"
-        )
-    return None
+    current = time.time() if now is None else now
+    started: float | None = None
+    if series_started_at is not None:
+        try:
+            started = parse_series_started_at(series_started_at)
+        except (TypeError, ValueError) as exc:
+            return f"preflight: invalid series_started_at {series_started_at!r}: {exc}"
+        if started > current:
+            return (
+                f"preflight: series_started_at ({series_started_at}) is in the "
+                "future; pass the real series start"
+            )
+    age = (current - rec["passed_at"]) / 3600
+    if age <= MAX_FACTS_AGE_HOURS:
+        return None
+    if started is not None:
+        age_at_start = (started - rec["passed_at"]) / 3600
+        if age_at_start > MAX_FACTS_AGE_HOURS:
+            return (
+                f"preflight: the server's currency pass was already "
+                f"{age_at_start:.1f} h old when the series started (limit "
+                f"{MAX_FACTS_AGE_HOURS:.0f} h; now {age:.1f} h old); regenerate "
+                "the facts before this batch"
+            )
+        if age > MAX_SERIES_FACTS_AGE_HOURS:
+            return (
+                f"preflight: the server's currency pass is {age:.1f} h old "
+                f"(series limit {MAX_SERIES_FACTS_AGE_HOURS:.0f} h); regenerate "
+                "the facts before continuing"
+            )
+        return None
+    return (
+        f"preflight: the server's currency pass is {age:.1f} h old (limit "
+        f"{MAX_FACTS_AGE_HOURS:.0f} h); regenerate the facts before this batch"
+    )
