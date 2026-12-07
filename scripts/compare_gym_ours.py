@@ -57,6 +57,7 @@ import re
 import shutil
 import statistics
 import sys
+import tempfile
 import time
 import urllib.request
 from collections.abc import Callable, Iterable, Sequence
@@ -81,6 +82,7 @@ ARMS = ("ours", "gym")
 BACKEND = "qwen38fnq3nothinkrcdgx"
 MODEL = "qwen3.8-flash-next-q3-nothink"
 OVERRIDES_FILE = "gym-overrides.yaml"
+LOST_TRIALS_FILE = "trials-lost.jsonl"
 #: How long to wait for the server's slots to go idle before a trial.
 IDLE_DEADLINE_S = 300.0
 IDLE_POLL_S = 2.0
@@ -130,9 +132,82 @@ def read_rows(path: pathlib.Path) -> list[Row]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
-def done_keys(rows: Iterable[Row]) -> set[tuple[int, str, str]]:
-    """Trials already recorded; a restart skips them."""
-    return {(int(r["round"]), str(r["task"]), str(r["arm"])) for r in rows}
+def row_key(row: Row) -> tuple[int, str, str]:
+    return (int(row["round"]), str(row["task"]), str(row["arm"]))
+
+
+def has_result(row: Row) -> bool:
+    return bool(row.get("result"))
+
+
+def done_keys(
+    rows: Iterable[Row], *, retry_missing: bool = False
+) -> set[tuple[int, str, str]]:
+    """Trials already recorded; a restart skips them.
+
+    With `retry_missing`, rows whose `result` is empty are left out so the
+    restart retries them (#1609).
+    """
+    return {row_key(r) for r in rows if not retry_missing or has_result(r)}
+
+
+class DuplicateRetryKey(RuntimeError):
+    """A key to retry under --retry-missing appears more than once (#1609)."""
+
+
+def write_rows_atomic(path: pathlib.Path, rows: Iterable[Row]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+    )
+    tmp = pathlib.Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w") as fh:
+            for row in rows:
+                fh.write(json.dumps(row) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def move_missing_rows(
+    trials_path: pathlib.Path,
+    rows: list[Row],
+    planned_keys: set[tuple[int, str, str]] | None = None,
+) -> list[Row]:
+    """Move planned rows with empty `result` to `trials-lost.jsonl` (#1609).
+
+    Refuses with `DuplicateRetryKey` if any key to retry appears more than
+    once in `rows`, leaving both files untouched.
+    """
+    missing = [
+        r
+        for r in rows
+        if not has_result(r) and (planned_keys is None or row_key(r) in planned_keys)
+    ]
+    if not missing:
+        return rows
+    counts = collections.Counter(row_key(r) for r in rows)
+    dups = sorted({row_key(r) for r in missing if counts[row_key(r)] > 1})
+    if dups:
+        named = ", ".join(
+            f"r{r} {t} {a} ({counts[(r, t, a)]} rows)" for r, t, a in dups
+        )
+        raise DuplicateRetryKey(
+            f"key(s) to retry appear more than once in {trials_path}: {named}"
+        )
+    move_keys = {row_key(r) for r in missing}
+    kept = [r for r in rows if row_key(r) not in move_keys]
+    lost_path = trials_path.with_name(LOST_TRIALS_FILE)
+    for row in missing:
+        k = row_key(row)
+        append_row(lost_path, row)
+        logger.info("retry-missing: moved r%d %s %s to %s", k[0], k[1], k[2], lost_path)
+    write_rows_atomic(trials_path, kept)
+    return kept
 
 
 def append_row(path: pathlib.Path, row: Row) -> None:
@@ -434,6 +509,19 @@ def run(
             return 1
         logger.info("the first user messages in %s match", args.proxy_check)
     prior = read_rows(args.trials)
+    tasks = args.task or exported_tasks(args.out.resolve())
+    if not tasks:
+        logger.error("no task folders in %s", args.out.resolve())
+        return 1
+    retry_missing = bool(getattr(args, "retry_missing", False))
+    scheduled = plan(tasks, args.rounds, args.seed)
+    deadline: datetime.datetime | None = args.stop_at
+    if retry_missing and not past(deadline, clock):
+        try:
+            prior = move_missing_rows(args.trials, prior, {t.key for t in scheduled})
+        except DuplicateRetryKey as exc:
+            logger.error("REFUSED: %s", exc)
+            return 2
     s = Setup(
         out=args.out.resolve(),
         artifacts=args.artifacts.resolve(),
@@ -445,12 +533,8 @@ def run(
         model_url=args.model_url,
         series_started_at=series_start(prior, clock),
     )
-    tasks = args.task or exported_tasks(s.out)
-    if not tasks:
-        logger.error("no task folders in %s", s.out)
-        return 1
-    done = done_keys(prior)
-    todo = [t for t in plan(tasks, args.rounds, args.seed) if t.key not in done]
+    done = done_keys(prior, retry_missing=retry_missing)
+    todo = [t for t in scheduled if t.key not in done]
     logger.info(
         "%d task(s), %d round(s): %d trial(s) left, %d recorded",
         len(tasks),
@@ -459,7 +543,6 @@ def run(
         len(done),
     )
     base = args.model_url.removesuffix("/v1")
-    deadline: datetime.datetime | None = args.stop_at
     for i, t in enumerate(todo):
         if past(deadline, clock):
             return stopped_on_time(deadline, len(todo) - i)
@@ -1762,6 +1845,12 @@ def main(argv: list[str] | None = None) -> int:
         type=pathlib.Path,
         default=None,
         help=f"refuse to start unless {' and '.join(FIRST_USER_FILES)} here match",
+    )
+    r.add_argument(
+        "--retry-missing",
+        action="store_true",
+        help="rerun trials whose row in --trials has an empty result, moving "
+        f"each old row to {LOST_TRIALS_FILE} beside --trials first (#1609)",
     )
     s = sub.add_parser(
         "summarize", help="join trials with the engine log and the result rows"
