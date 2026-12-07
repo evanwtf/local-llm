@@ -341,3 +341,113 @@ def test_the_cli_reads_another_host(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(worker_claim, "runner", fake)
     assert worker_claim.main(["--host", "node-b"]) == 0
     assert fake.calls[0][-2] == "node-b"
+
+
+# --- #1632: report when the worker checkout lags behind origin/main ----------
+
+
+def _init_repo(tmp_path: pathlib.Path) -> tuple[pathlib.Path, str, str]:
+    """A tiny local git repo with two commits and `origin/main` at the second."""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*a: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(repo), *a],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@example.invalid")
+    git("config", "user.name", "t")
+    (repo / "f.txt").write_text("one\n")
+    git("add", "f.txt")
+    git("commit", "-q", "-m", "first")
+    first = git("rev-parse", "HEAD")
+    (repo / "f.txt").write_text("two\n")
+    git("commit", "-qam", "second")
+    second = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", second)
+    return repo, first, second
+
+
+def test_checkout_lag_is_none_when_worker_matches_origin_main(
+    tmp_path: pathlib.Path,
+) -> None:
+    repo, _first, second = _init_repo(tmp_path)
+    fake = FakeSsh(0, second + "\n", "")
+    assert worker_claim.checkout_lag(HOST, run=fake, repo=repo) is None
+    assert "git -C ~/git/local-llm rev-parse HEAD" in fake.calls[0][-1]
+
+
+def test_checkout_lag_reports_commits_behind(tmp_path: pathlib.Path) -> None:
+    repo, first, second = _init_repo(tmp_path)
+    fake = FakeSsh(0, first + "\n", "")
+    msg = worker_claim.checkout_lag(HOST, run=fake, repo=repo)
+    assert msg is not None
+    assert first[:8] in msg
+    assert second[:8] in msg
+    assert "1 commit(s) behind origin/main" in msg
+    assert "pull --ff-only" in msg
+
+
+def test_checkout_lag_reports_unknown_commit(tmp_path: pathlib.Path) -> None:
+    repo, _first, second = _init_repo(tmp_path)
+    unknown = "a" * 40
+    msg = worker_claim.checkout_lag(HOST, run=FakeSsh(0, unknown + "\n", ""), repo=repo)
+    assert msg is not None
+    assert unknown[:8] in msg
+    assert second[:8] in msg
+    assert "not in local history" in msg
+
+
+def test_checkout_lag_reports_ssh_failure_with_home_scrubbed(
+    tmp_path: pathlib.Path,
+) -> None:
+    repo, _first, _second = _init_repo(tmp_path)
+    msg = worker_claim.checkout_lag(
+        HOST,
+        run=FakeSsh(255, "", "Permission denied for /home/alice/.ssh/id"),
+        repo=repo,
+    )
+    assert msg is not None
+    assert "exit 255" in msg
+    assert "/home/alice" not in msg
+    assert "~/.ssh/id" in msg
+
+
+def test_checkout_lag_reports_unreadable_output(tmp_path: pathlib.Path) -> None:
+    repo, _first, _second = _init_repo(tmp_path)
+    msg = worker_claim.checkout_lag(HOST, run=FakeSsh(0, "not-a-sha\n", ""), repo=repo)
+    assert msg is not None and "unreadable" in msg
+
+
+def test_the_cli_check_rev_exits_1_when_behind_and_0_when_current(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    repo, first, second = _init_repo(tmp_path)
+    monkeypatch.setattr(worker_claim, "REPO_ROOT", repo)
+
+    def make_runner(sha: str):
+        def _run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
+            if "rev-parse" in argv[-1]:
+                return 0, sha + "\n", ""
+            return 0, json.dumps(FREE) + "\n", ""
+
+        return _run
+
+    caplog.set_level("INFO")
+    monkeypatch.setattr(worker_claim, "runner", make_runner(first))
+    assert worker_claim.main(["--check-rev"]) == 1
+    assert "1 commit(s) behind" in caplog.text
+
+    caplog.clear()
+    monkeypatch.setattr(worker_claim, "runner", make_runner(second))
+    assert worker_claim.main(["--check-rev"]) == 0
+    assert "current with origin/main" in caplog.text
