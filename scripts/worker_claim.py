@@ -64,6 +64,12 @@ Runner = Callable[[Sequence[str], float], tuple[int, str, str]]
 
 #: A `uv run` of a small script. The first one after a pull can take longer.
 STATUS_TIMEOUT_S = 60.0
+#: A local or remote `git rev-parse` / `rev-list` check (#1632).
+REV_TIMEOUT_S = 15.0
+#: This checkout's root, used as the reference repo for `--check-rev` (#1632).
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+#: Valid 40-char git commit sha.
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 #: Every state `preflight.lock_state` returns. Any other state refuses.
 KNOWN = frozenset({"free", "stale", "held", "ours", "corrupt", "foreign"})
 #: Where a refusal sends the reader for a unit's claim and a session claim.
@@ -250,6 +256,83 @@ def refusal(
     )
 
 
+def rev_command() -> str:
+    """The remote shell line that reads the worker checkout's HEAD sha (#1632)."""
+    return f"git -C {node_claims.REMOTE_REPO} rev-parse HEAD"
+
+
+def _local_git(repo: pathlib.Path, *args: str) -> tuple[int, str, str]:
+    return _run(["git", "-C", str(repo), *args], REV_TIMEOUT_S)
+
+
+def checkout_lag(
+    host: str = node_image.WORKER_IP,
+    *,
+    run: Runner | None = None,
+    repo: pathlib.Path | None = None,
+    ref: str = "origin/main",
+) -> str | None:
+    """None if the worker checkout is current with `ref`, else a warning (#1632).
+
+    Read-only on both nodes: reads the worker's `HEAD` sha over ssh and counts
+    commits in `<worker_sha>..<ref>` in the head's own git object store. Never
+    fetches or pulls on the worker (pulling mid-run would dirty or shift a live
+    run). Falls back to `HEAD` when `ref` does not exist locally.
+    """
+    run = run or runner
+    repo_dir = repo if repo is not None else REPO_ROOT
+    status, out, err = run([*node_claims.SSH, host, rev_command()], REV_TIMEOUT_S)
+    tail = scrub(" ".join(err.strip().splitlines()[-2:])[:300]) or "no message"
+    if status != 0:
+        return (
+            f"cannot read worker ({host}) checkout revision (exit {status}): "
+            f"{tail} (#1632)"
+        )
+    worker_lines = [line.strip() for line in out.splitlines() if line.strip()]
+    worker_sha = worker_lines[-1] if worker_lines else ""
+    if not _SHA_RE.match(worker_sha):
+        return (
+            f"worker ({host}) checkout revision was unreadable "
+            f"({scrub(worker_sha)[:40]!r}) (#1632)"
+        )
+
+    target_ref = ref
+    t_rc, t_out, _ = _local_git(
+        repo_dir, "rev-parse", "--verify", f"{target_ref}^{{commit}}"
+    )
+    if t_rc != 0:
+        target_ref = "HEAD"
+        t_rc, t_out, t_err = _local_git(
+            repo_dir, "rev-parse", "--verify", "HEAD^{commit}"
+        )
+        if t_rc != 0:
+            return (
+                f"cannot resolve local reference commit in {scrub(str(repo_dir))}: "
+                f"{scrub(t_err.strip())[:200]} (#1632)"
+            )
+    target_sha = t_out.strip()
+    if worker_sha == target_sha:
+        return None
+
+    c_rc, c_out, _ = _local_git(
+        repo_dir, "rev-list", "--count", f"{worker_sha}..{target_sha}"
+    )
+    if c_rc != 0:
+        return (
+            f"worker ({host}) checkout is at {worker_sha[:8]}, which is not in "
+            f"local history beside {target_ref} ({target_sha[:8]}); fetch and "
+            f"check (#1632)"
+        )
+    behind = int(c_out.strip() or "0")
+    if behind == 0:
+        return None
+    return (
+        f"worker ({host}) checkout at {worker_sha[:8]} is {behind} commit(s) "
+        f"behind {target_ref} ({target_sha[:8]}); when no run is live: "
+        f"`ssh {host} 'git -C {node_claims.REMOTE_REPO} pull --ff-only'` (#1632)"
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Exit 0 when the worker is free for a two-node launch, else 1."""
     doc = __doc__ or ""
@@ -259,11 +342,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=node_image.WORKER_IP,
         help="the node to read, by ssh name (default: the worker's fabric address)",
     )
+    p.add_argument(
+        "--check-rev",
+        action="store_true",
+        help="also report (and exit 1) if the worker checkout lags behind origin/main (#1632)",
+    )
     args = p.parse_args(argv)
     if why := refusal(args.host):
         logger.error("%s", why)
         return 1
     logger.info("worker %s free: no claim is held there", args.host)
+    if args.check_rev:
+        if lag := checkout_lag(args.host):
+            logger.warning("%s", lag)
+            return 1
+        logger.info("worker %s checkout is current with origin/main", args.host)
     return 0
 
 
