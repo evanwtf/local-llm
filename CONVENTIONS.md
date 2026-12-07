@@ -36,7 +36,10 @@ what is verified in the NAS archive (sha256 against `dgx/manifest.json`).
 
 **Archive pushes run one at a time.** The archive refuses a second concurrent
 push to the same directory. Chain push, verify and delete with `&&`, so a
-refused push stops the delete.
+refused push stops the delete. The archive's host, path and access key are in
+the private evanwtf/baseline facts, not here. Before any delete, compare the
+archived copy with `rsync --checksum --dry-run` (an empty transfer list means
+it matches) and with the sha256 manifest.
 
 **A recipe folder can hold hard links.** Some recipes hard-link shards from
 the Hugging Face cache. Deleting the folder then frees nothing. Check
@@ -56,6 +59,11 @@ one that barely works at 2 tok/s is a curiosity, not a backend. Over the cap, a
 download fills the disk with weights nobody can use. Record a lead like that
 (for example `nvidia/DeepSeek-V4.1-Flash-NVFP4`, ~492 GiB) on its issue with the
 size; do not download it and do not queue a test.
+
+**A download with no approval also needs 1.5 TB free** on the target disk
+(operator; the opener states it per machine). On the DGX pair keep both nodes
+above 600 GB free; an approval can set a lower floor for its own artifact
+only (opener §10).
 
 The cap applies before a download. It is not a reason to delete weights already
 on disk.

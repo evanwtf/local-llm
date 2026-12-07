@@ -14,20 +14,51 @@ locations, which this public repo never holds).
 
 ### Prerequisites (the operator checks these first)
 
-1. **One operator at a time.** Before Neon starts, Evan stops the outgoing
-   Claude loop (its recurring tick job in the Claude session). Two loops on
-   one cluster send two heartbeats and race for the run lock.
-2. `gh auth status` succeeds on the head. `gh` is logged in on both nodes
+1. **One operator at a time.** The outgoing Claude session runs the closer
+   (`hardware/agent-closer-prompt.md`; its step 5 deletes the tick job and
+   stops the watchdog), or Evan ends that session. Deleting only the tick job
+   is not enough: a watchdog wake re-arms it. Two loops on one cluster send
+   two heartbeats and race for the run lock.
+2. **Clear the Claude loop's arm time,** so the 6-day **Loop expiring** flag
+   does not fire for ever (the outgoing closer runs this itself; run it again
+   if the flag shows):
+   `uv run python scripts/heartbeat.py --set '{"loop_armed_at": null}'`
+3. **The handoff PR is merged,** and the head's checkout has it:
+   `grep -c 'Any harness with no loop job' ~/git/local-llm/hardware/agent-opener-prompt.md`
+   prints a number above 0.
+4. **A 20-minute channel trial.** Evan starts Neon and confirms two things:
+   (1) text that Neon writes in the middle of a turn reaches him, and (2) a
+   message he sends in the middle of a turn reaches Neon. Evan names the
+   channel Neon uses for the heartbeat and for questions, and records it
+   below. **If either check fails,** Neon does not run "never end your
+   turn": a `systemd --user` timer starts Neon for one tick per invocation
+   (opener §0). One tick per invocation is also the fallback when one long
+   turn's context grows too large.
+
+   **The channel (Evan fills this in after the trial):** not yet recorded.
+5. `gh auth status` succeeds on the head. `gh` is logged in on both nodes
    today, with the account the outgoing session used.
-3. `uv` is on `PATH` on both nodes (`~/.local/bin/uv`).
-4. A Hugging Face token file is present on both nodes (mode 600). Check by
+6. `uv` is at `~/.local/bin/uv` on both nodes. Over a non-interactive ssh it
+   is not on the worker's `PATH`, so a command sent to the worker names
+   `~/.local/bin/uv`.
+7. A Hugging Face token file is present on both nodes (mode 600). Check by
    metadata only; never print it.
-5. The ssh alias for the worker's fabric address is defined. Its name is in
-   evanwtf/baseline, `facts/hosts.toml`, table `[hosts.dgx2]`. Put it in a
-   shell variable (`WORKER=...`) in Neon's environment; the opener's commands
-   use `<peer>` or `$WORKER`.
-6. Neon's environment exports `LOCAL_LLM_AGENT=neon`, `LOCAL_LLM_MODEL` (its
-   model name) and `LOCAL_LLM_EFFORT` (its effort, or `default`). See #1626.
+8. **The worker's name.** The scripts read it from `LOCAL_LLM_DGX_WORKER`, or
+   from `[dgx] worker` in `~/.config/local-llm/hosts.toml` on the head
+   (`scripts/lib/dgx_hosts.py`, #1153). The ssh alias for the worker's fabric
+   address is in evanwtf/baseline, `facts/hosts.toml`, table `[hosts.dgx2]`.
+9. **The TensorFold rank key** is at `~/.config/tensorfold/rank.key` on each
+   node (mode 600). Neither node has the 1Password CLI; the key is the
+   TensorFold rank secret in 1Password (see evanwtf/baseline
+   `facts/secrets.toml`), and only Evan writes it. Check it by metadata only:
+   `scripts/tensorfold_native_two_node.py` runs `stat -L` and `test -r` on
+   both nodes before a launch and refuses a bad mode or size.
+10. **The model archive.** Its host, path and access key are in
+    evanwtf/baseline facts. Before any delete of an archived model, compare
+    the copy with `rsync --checksum --dry-run` (and the sha256 manifest); an
+    empty transfer list means the copy matches.
+11. Neon's environment exports `LOCAL_LLM_AGENT=neon`, `LOCAL_LLM_MODEL` (its
+    model name) and `LOCAL_LLM_EFFORT` (its effort, or `default`). See #1626.
 
 ### The stub to paste into Neon
 
@@ -35,9 +66,9 @@ locations, which this public repo never holds).
 You are the autonomous operator for evanwtf/local-llm on the DGX Spark cluster head.
 Your harness has no loop job, so your own control flow is the loop. First:
 
-1. Read ~/git/local-llm/hardware/agent-opener-prompt.md (git clone https://github.com/evanwtf/local-llm ~/git/local-llm first if it is missing). Follow §0 "Any harness with no loop job" for the loop, waits, peers, skills, the heartbeat and identity.
-2. Read ~/git/local-llm/docs/handoff/2026-12-07-claude-to-neon.md for the state you inherit.
-3. Run §1 (the opening routine) in the first tick, then §3 (the tick) every 10 minutes for as long as you run. Never end your turn; wait between ticks with a bounded command of at most 10 minutes.
+1. If ~/git/local-llm is missing, git clone https://github.com/evanwtf/local-llm ~/git/local-llm. If no benchmark run is live (uv run python scripts/machine_state.py), run: git -C ~/git/local-llm pull --ff-only. Then read ~/git/local-llm/hardware/agent-opener-prompt.md. Follow §0 "Any harness with no loop job" for the loop, waits, peers, skills, the heartbeat and identity.
+2. Read ~/git/local-llm/docs/handoff/2026-12-07-claude-to-neon.md for the state you inherit, and the channel recorded in its §1.
+3. Run §1 (the opening routine) in the first tick, then §3 (the tick) every 10 minutes for as long as you run. If the channel trial passed, never end your turn; wait between ticks with a bounded command of at most 10 minutes. If it failed, run one tick per invocation and end.
 4. After you send a heartbeat to me, run: uv run python scripts/heartbeat.py --mark-sent
 5. Sign every issue and PR comment with a final line: --neon
 
@@ -67,9 +98,9 @@ config):
 8. The TensorFold Hugging Face org: model count, TFQ/TFP repo count, and any
    new non-MLX GLM repo. Known: `TensorFold/GLM-5.3-TFQ-Ultra-4.50bpw` and
    `TensorFold/GLM-5.3-TFQ-4.50` (full GLM-5.3, not Flash; not approved).
-9. On the head, `systemctl is-active nfs-server rpcbind rpc-statd` and
-   `cat /etc/exports`. `nfs-server` must read `inactive`. NFS is only partly
-   off: see §5.
+9. On the head, `systemctl is-active nfs-server rpcbind rpc-statd nfsdcld
+   nfs-blkmap` and `cat /etc/exports`. `nfs-server` must read `inactive`.
+   NFS is only partly off: see §5.
 
 Then: `scripts/cluster_heartbeat.py --set` with a `task` line that starts
 `idle:` and says why; `scripts/heartbeat.py --tick`;
@@ -100,15 +131,16 @@ whichever agent operates. Check it each tick (opener §10, step 0).
 `~/.local-llm-bench/heartbeat.json` (mode 600) is shared by the session and
 the timer. On 2026-12-07 it held: `task` "idle: both Sparks free by design
 ...", the #1624 question in `questions`, an empty `needs_you`, `eta` 04:00,
-`units_stopped` null. Its `loop_armed_at` belongs to the Claude loop; Neon
-does not use `--armed`, so ignore the "Loop expiring" flag if it shows.
+`units_stopped` null. Its `loop_armed_at` belonged to the Claude loop;
+prerequisite 2 clears it.
 
 ## 3. In flight
 
 ### #1512: GLM-5.3-Flash TFQ on two Sparks (approved, waiting)
 
-- **Approval:** "1512 yes", 2026-12-02 08:5x EST, for the GLM-5.3-Flash TFQ
-  checkpoint only. Downloads for it may go down to 300 GB free per node.
+- **Approval:** approved by the operator in chat, 2026-12-02 08:5x EST, for
+  the GLM-5.3-Flash TFQ checkpoint only; the issue comment of
+  2026-12-02T13:59Z records it. On 2026-11-26 the operator approved downloads for that sweep's DGX leads (#1459, #1503, #1505, #1512) down to 300 GB free per node, recorded in an agent's words. Only #1512 is open, so 300 GB holds for its checkpoint only. Every other download keeps both nodes above 600 GB, and an unapproved download needs 1.5 TB free.
 - **Blocker:** TensorFold withdrew every TFQ checkpoint on 2026-12-03. The old
   name `TensorFold/GLM-5.3-Flash-TFQ-Pro` returns HTTP 401. The model card
   says TensorFold is rebuilding them in a new format, TFP6.
@@ -118,7 +150,7 @@ does not use `--armed`, so ignore the "Loop expiring" flag if it shows.
   2. Check the format. **V5:** TensorFold serves it; go on. **TFP6:** it also
      needs a TensorFold release whose notes name that pack. Until then, wait.
   3. Download once, on the head. If `hf download` fails with "File not
-     found in repository", use `scripts/hf_pinned_fetch.py` (§3, below).
+     found in repository", use `scripts/hf_pinned_fetch.py` (below).
   4. Copy to the worker over the fabric (ssh cipher `aes128-gcm`, parallel
      streams), then verify sha256 on both nodes
      (`scripts/hf_pinned_fetch.py --verify-only` on the worker).
@@ -130,8 +162,9 @@ does not use `--armed`, so ignore the "Loop expiring" flag if it shows.
 
 ### #1624: Qwen4-35B-A3B TFQ-4.60 (approved revision deleted)
 
-- **Approval:** "1624 yes", 2026-12-05 19:34 EST, for revision `76b5c11840`
-  only, for a one-GB10 check on TensorFold 1.3.10.
+- **Approval:** approved by the operator in chat, 2026-12-05 19:34 EST, for
+  revision `76b5c11840` only, for a one-GB10 check on TensorFold 1.3.10; the
+  issue comment of 2026-12-06T00:39Z records it.
 - **What happened:** TensorFold squashed the repo's history at 18:25 that day
   and deleted that revision. Nothing ran. 5.1 MB of metadata landed (18 of 71
   files, verified) in `~/models/TensorFold--Qwen4-35B-A3B-TFQ-4.60-76b5c11840`.
@@ -144,7 +177,10 @@ does not use `--armed`, so ignore the "Loop expiring" flag if it shows.
   handoff.
 - **If yes:**
   1. Download 44.4 GB to `~/models/TensorFold--Qwen4-35B-A3B-TFQ-4.60-ecc9af014a`
-     with `scripts/hf_pinned_fetch.py` and verify every file.
+     as a unit with a log, so the download outlives the turn:
+     `systemd-run --user --unit=qwen4-tfq-fetch -p StandardOutput=append:$HOME/bench-logs/qwen4-tfq-fetch.log -p StandardError=append:$HOME/bench-logs/qwen4-tfq-fetch.log ~/.local/bin/uv run --project ~/git/local-llm python ~/git/local-llm/scripts/hf_pinned_fetch.py TensorFold/Qwen4-35B-A3B-TFQ-4.60 ecc9af014a ~/models/TensorFold--Qwen4-35B-A3B-TFQ-4.60-ecc9af014a`.
+     Poll `systemctl --user is-active qwen4-tfq-fetch` and the log's last
+     line ("verified N of N files ... 0 bad") in each tick.
   2. Claim the head (`scripts/machine_claim.py acquire`).
   3. Start the server as a unit:
      `systemd-run --user --property=KillMode=process --unit=qwen4-tfq-check ~/tensorfold-native/tensorfold-1.3.10-linux-aarch64/bin/tensorfold-native serve <dir> --port 8090 --name qwen4-ultra --context 4096 --parallel 1 --no-drafts --no-thinking --no-update-check`
@@ -161,10 +197,13 @@ does not use `--armed`, so ignore the "Loop expiring" flag if it shows.
 `hf download --revision <sha>` fails on the renamed TensorFold repos: the
 resolve cache answers "File not found in repository". The same message also
 means a revision is gone after a squash. `scripts/hf_pinned_fetch.py` (new in
-this handoff) reads the tree listing at the revision, downloads each file over
-a plain resolve URL with `curl`, and verifies LFS files by sha256 and other
-files by git blob SHA-1. `--help` gives the usage; `--verify-only` checks a
-copy. It sends no token, so it fetches public repos only.
+this handoff) reads the complete file list from one unpaged call
+(`/api/models/<repo>/revision/<rev>?blobs=true`), downloads each file at the
+resolved sha over a plain resolve URL with `curl`, and verifies LFS files by
+sha256 and other files by git blob SHA-1. It refuses a path that could leave
+the target, and skips a file on disk only when its size and hash match.
+`--help` gives the usage; `--verify-only` checks a copy. It sends no token, so
+it fetches public repos only.
 
 ### Engines and checkouts
 
@@ -243,21 +282,22 @@ app update, `sudo`) or on an M5 Max session. Not this operator's queue.
 | GPU temperature, idle | - | head 42-43 °C, worker 40-41 °C at 4-5 W; check the head's processes at 50 °C with no load |
 | inlet air | - | 68.2-70.3 °F; a flat reading is normal (the sensor writes on change); check its last write after 2 h flat |
 | disk | under 600 GB free on either node is critical | head about 733 GB and worker about 808 GB free on 2026-12-07 |
-| downloads | no approval: 1.5 TB free and at most 200% of memory; keep both nodes above 600 GB | an approval can set its own floor for its own artifact: #1512 allows 300 GB |
+| downloads | no approval: 1.5 TB free and at most 200% of memory; keep both nodes above 600 GB | On 2026-11-26 the operator approved downloads for that sweep's DGX leads (#1459, #1503, #1505, #1512) down to 300 GB free per node, recorded in an agent's words. Only #1512 is open, so 300 GB holds for its checkpoint only. Every other download keeps both nodes above 600 GB, and an unapproved download needs 1.5 TB free. |
+| reboots | the operator reboots a node (operator, 2026-11-11) | never reboot either node; when a reboot would help, stop and ask |
 | deleting weights | only on Evan's approval | suggest deleting a screened-out model once, with its size and the free space |
 
 **The head's `nfs-server` is off** on Evan's order (2026-12-06: "Stop the nfs
 server."). A two-node recipe that wants NFS needs Evan's go first; copy
 weights over the fabric instead.
 
-**NFS is only partly off.** `nfs-server` started `rpcbind` and `rpc.statd`,
-and stopping it did not stop them: on 2026-12-07 `rpcbind` still listened on
-port 111 and `rpc.statd` on a high port. `/etc/exports` still exports the
-Hugging Face cache (`~/.cache/huggingface`) to the worker (#1168), so a start
-of `nfs-server` exports it again at once. Check each tick:
-`systemctl is-active nfs-server rpcbind rpc-statd` and `cat /etc/exports`.
-Do not stop `rpcbind` or `rpc.statd`, and do not edit `/etc/exports`, on your
-own: Evan decides whether his order covers them (filed privately).
+**NFS is only partly off.** `nfs-server` started `rpcbind`, `rpc.statd`,
+`nfsdcld` and `nfs-blkmap`, and stopping it did not stop them: on 2026-12-07
+all four were active, `rpcbind` on port 111 and `rpc.statd` on a high port.
+An export line remains in `/etc/exports`, so a start of `nfs-server` exports
+again at once. Check each tick:
+`systemctl is-active nfs-server rpcbind rpc-statd nfsdcld nfs-blkmap` and
+`cat /etc/exports`. Do not stop those services, and do not edit
+`/etc/exports`, on your own: the operator decides (filed privately).
 
 These rules are in the opener (§10) and `CONVENTIONS.md`.
 
@@ -301,11 +341,11 @@ The opener's §0 "Any harness with no loop job" holds the same list as rules.
 The handoff does not decide these. The current practice stays until Evan
 answers.
 
-1. **Who reboots a node.** The opener (2026-09-22/30) says to reboot the
-   worker when the all-reduce measures under 180 Gb/s, and never to reboot the
-   head. A later rule (2026-11-11, kept outside the repo until now) says Evan
-   handles reboots and the agent does not reboot. **Current practice: the
-   newer rule. Do not reboot either node; ask Evan.**
+1. **First-party weights.** Are weights from a model's own organization
+   (`nvidia/*`, `deepseek-ai/*`) pre-approved? The known-good list names only
+   the Ollama library, `unsloth/*` GGUFs already in the corpus and the ds4
+   downloader, and `nvidia/*` weights got explicit approvals (#1220, #1231,
+   #1207, #383). **Current practice: ask first.**
 2. **GitHub identity.** The operator's global standard is that agents act on
    GitHub as the `evan-agent[bot]` app. The DGX head has no app key, and every
    agent comment on the watched issues is by Evan's own account. AGENTS.md

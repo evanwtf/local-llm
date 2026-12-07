@@ -18,9 +18,10 @@ approvals, one row per artifact. The issue holds the full record.
 - **Build approved recipes' images locally.** Never pull the recipe author's
   prebuilt image unless the row names it.
 - **Fine without asking:** the Ollama official library, `unsloth/*` GGUFs
-  already in the corpus, first-party weights from the model's own
-  organization (`nvidia/*`, `deepseek-ai/*`), and the project's own `ds4`
-  downloader.
+  already in the corpus, and the project's own `ds4` downloader. Nothing
+  else: `nvidia/*` weights got explicit approvals (#1220, #1231, #1207,
+  #383). Whether first-party organization weights are pre-approved is an open
+  question for the operator.
 - **Ask first:** any Hugging Face account not in this file, any third-party
   container image, and any recipe that wants `--trust-remote-code` or host
   networking. A hash in a manifest is not an approval.
@@ -53,6 +54,7 @@ approved revision), **paused** or **not approved**.
 | #650 | `deepseek-ai/DeepSeek-V4-Flash-Vision-Exp` @`86f746b3` and `ghcr.io/anemll/dspark-vllm-gx10:0.1.1` @`sha256:a8394849` | that recipe's default path only | the operator chose the recipe; the agent took it as approval of that path, 2026-09-22 | used |
 | #685 | `Mia-AiLab/DeepSeek-V4.1-Flash-EXL3-2.9bpw` @`64ba41b`, plus shards 47-48 of `deepseek-ai/DeepSeek-V4.1-Flash` @`dba1be0` | one arm; 385 GiB, over the download cap for this arm only; `earlyoom` off for that run only | "Operator decision, 2026-09-22: approved", then "approved the full 385 GiB download" | used |
 | #798 | TensorFold (`ashhart/TensorFold`) and `Vontra/GLM-5.3-Flash-MLX-4bit-MTP` @`76add2a` | a two-Spark screen; not the `Vontra` namespace | "Operator approved, 2026-09-26: screen TensorFold for GLM-5.3-Flash on the two-Spark cluster" | used (context ceiling at v0.3.5) |
+| #806 | recipe `myllmbox/qwen38-flash-next-cluster-recipe` @`4e4747b`, `myllmbox/Qwen3.8-Flash-Next-hibrid48` @`e316057ddc`, image `myllmbox/qwen38-flash-next-cluster-vllm:v6` (digest `861ac752`) | the recipe, hibrid48 weights and image; the recipe's INT4-AutoRound default is **not** approved (#977) | "the myllmbox recipe, hibrid48 weights and image (operator, 2026-09-29, #806)", as #977's body records it | screened out on time (replay 21/21, hard set 20/21) |
 | #840 | recipe `jayleaton/glm53-tensorfold-spark` @`e9c8cbb` and `neko-legends/GLM-5.3-Flash-Uncensored-EXL3` @`07135ec` | the recipe and the abliterated weights | "Approval: operator, 2026-09-29, for the recipe and the weights" | used |
 | #892 | recipe `MiaAI-Lab/GLM-5.3-Flash-EXL3-2x-DGX-Sparks-TensorFold` from `ed026ef`, weights @`9eaebb7` | **future commits** (extended 2026-10-01); image always built locally, never MiaAI's ghcr image | "Approved by the operator, 2026-10-01", then "Approval extended by the operator, 2026-10-01: this recipe's later commits are approved too" | live (recipe) |
 | #896 | `kindlingai/glm-5.3-flash-gx10` recipe, `nvidia/GLM-5.3-Flash-NVFP4`, and its vLLM nightly image | TP=2 on both Sparks | "Approved by the operator, 2026-10-01T23:15-0400" | screened out |
@@ -62,10 +64,10 @@ approved revision), **paused** or **not approved**.
 | #999 | `Enntity/sparkglm` recipe and the `Enntity/atlas` fork @`7838b34c` | build from source; never `ghcr.io/enntity/atlas-sparkglm` | "Approved by the operator, 2026-10-08 about 07:00 EDT" | used |
 | #919 | recipe `jayleaton/deepseek-v41-tensorfold-spark` @`199ea20` and jayleaton's 2.8 bpw quant | that recipe and quant only; not the dealignai pack | "Operator approval, 2026-10-12: ... approved" | used (41 of 42) |
 | #1101 | `unsloth/Qwen3.8-Flash-Next-GGUF` shared MTP GGUF and Unsloth's llama.cpp branch | one A/B arm against the S3 row, early stop on | "Approved by the operator, 2026-10-15T05:45 EDT" | used; shelved 2026-10-23 |
-| #1105 | Magnitude engine (`magnitudedev/magnitude`) and the weights its catalog pulls | - | not found | **not approved** (open, P3) |
+| #1105 | Magnitude engine (`magnitudedev/magnitude`) and the Hugging Face weights its catalog pulls | install on the worker; screen on one Spark | "Operator approval, 2026-10-16T00:10 EDT: the engine and the HF weights its catalog pulls" (comment of 2026-10-16T04:23Z) | live, not run on two Sparks (open, P3; one-Spark testing stopped 2026-10-23) |
 | #1108 | image `eugr/spark-vllm-b12x`; `nvidia/Qwen3.8-Flash-Next-FP4-Local` @`b9ce18a688` | one-Spark screen on the worker | "Try the worker", 2026-10-17 about 00:05 EDT | used; shelved 2026-10-23 |
 | #1128 | `eugr/spark-vllm-b12x` and recipe `eugr/spark-vllm-docker` (`recipes/glm-5.3-flash.yaml`) for `nvidia/GLM-5.3-Flash-FP4-Local` @`76348ddb2b` | two Sparks; record the image digest and recipe commit at launch | "Approved by the operator, 2026-10-17 about 00:05 EDT" | screened out |
-| #1111 | `MultiverseComputingCAI/Comet_60B_A12B_NVFP4` | one-Spark screen | not found on #1111 or #1109 (asked in the heartbeat on 2026-10-16; it ran 2026-10-17) | used; shelved 2026-10-23. Ask before any re-use |
+| #1111 | `MultiverseComputingCAI/Comet_60B_A12B_NVFP4` @`16aaedf9ec` | one-Spark screen; not other Multiverse models | "Operator approval, 2026-10-16T06:05 EDT: the third-party weights at `16aaedf9ec`" (comment of 2026-10-16T10:23Z) | used; shelved 2026-10-23 |
 | #1127 | recipe `MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark` @`6f61d7727a` and `nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB` @`c6cc2e8ffa` | TensorFold built locally from the recipe's pin | "Approved by the operator, 2026-10-17 about 00:05 EDT" | closed 2026-10-22 (no new single-Spark candidates) |
 | #1142 | recipe `jayleaton/deepseek-v41-tensorfold-spark` at main (PR #41 and later); `jayleaton/DeepSeek-V4.1-Flash-1017-EXL3-2.8bpw` @`9e7c02ec06` | the jayleaton quant replaced LibertAI's 2.9 bpw build the same day; not dealignai builds | "Approved by the operator, 2026-10-18 at about 07:05 EDT"; "Weights changed by the operator, 2026-10-18 at about 09:10 EDT" | used |
 | #1142 | `LibertAIDAI/DeepSeek-V4.1-Flash-1017-EXL3-2.9bpw` @`c178a01284` | replaced before download, 2026-10-18 | approved 07:05, replaced 09:10 EDT, 2026-10-18 | not used |
@@ -87,10 +89,12 @@ approved revision), **paused** or **not approved**.
 | #383 | `nvidia/GLM-5.3-Flash-NVFP4` @`1d00738646` (re-download) | later revisions need a new approval | "Weights re-download approved by the operator, 2026-11-22 about 11:25 EST" | used; 191 GB on the head |
 | #1435 | `Evanguo12/Inkling-2-Small-EXL3-2.55bpw-2Spark` @`0265bcd7`; engine `oracle9i88/inkling2-exl3` branch `spark` @`299eeaf3` | pinned | "Both sources are approved, pinned", 2026-11-20 about 23:58 EST | screened out; archived to the NAS and deleted 2026-11-21 |
 | #1412 | `Lightricks/LTX-2.5-Diffusers` @`4791a110`, `FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers` @`3e187042`, `lightx2v/Wan2.2-Distill-Loras` @`57adea58` | video-gen timing probes | "Operator approval, 2026-11-26: all three step-1 picks are approved as sources" | FastWan and the LoRA used (the video units); LTX: the repo moved to `6c8059af7e`, which needs a new approval |
-| #1459 | hiroshiya GLM-5.3-Flash Hyperflare GB10 TP2 package @`0f14c1c5e4` (publisher key on the issue) | two Sparks; download under the 2026-11-26 floor of 300 GB free per node | "The download is now approved" (issue sweep, 2026-11-26); publisher `hiroshiya` and its key approved, 2026-11-27 | screened out (cut at stage 2); 168 GB on the head |
-| #1503 | `atakans/Hy4-flash-NVFP4` @`5d9383f300` and vLLM built at PR 68387 (`6ca1feee4`) | two Sparks; the operator approved DGX downloads down to 300 GB free per node on 2026-11-26 | recorded in the 2026-11-26 issue sweep | screened out (stopped on time at 290.9%); 154 GB on each node |
-| #1512 | the GLM-5.3-Flash TFQ checkpoint (was `TensorFold/GLM-5.3-Flash-TFQ3`, then `...-TFQ-Pro`; now HTTP 401) | download once on the head, copy over the fabric, sha256 on both nodes; down to 300 GB free, for this checkpoint only; a TFP6 pack also needs a TensorFold release that names it | "1512 yes", 2026-12-02 08:5x EST | **live, waiting**: TensorFold withdrew every TFQ checkpoint on 2026-12-03 |
-| #1624 | `TensorFold/Qwen4-35B-A3B-TFQ-4.60` (was `...-TFQ-Ultra-4.50bpw`) @`76b5c11840` | one-GB10 check on TensorFold 1.3.10 | "1624 yes", 2026-12-05 19:34 EST | **revision gone** (squashed 2026-12-05 18:25 EST). The new main `ecc9af014a` is **not** approved |
+| #1459 | hiroshiya GLM-5.3-Flash Hyperflare GB10 TP2 package @`0f14c1c5e4` (publisher key on the issue) | two Sparks; the 2026-11-26 sweep approval (below the table) | "The download is now approved" (issue sweep, 2026-11-26); publisher `hiroshiya` and its key approved, 2026-11-27 | screened out (cut at stage 2); 168 GB on the head |
+| #1503 | `atakans/Hy4-flash-NVFP4` @`5d9383f300` and vLLM built at PR 68387 (`6ca1feee4`) | two Sparks; the 2026-11-26 sweep approval (below the table) | recorded in the 2026-11-26 issue sweep | screened out (stopped on time at 290.9%); 154 GB on each node |
+| #1512 | the GLM-5.3-Flash TFQ checkpoint (was `TensorFold/GLM-5.3-Flash-TFQ3`, then `...-TFQ-Pro`; now HTTP 401) | download once on the head, copy over the fabric, sha256 on both nodes; the 2026-11-26 sweep floor of 300 GB holds for this checkpoint only (below the table); a TFP6 pack also needs a TensorFold release that names it | approved by the operator in chat, 2026-12-02 08:5x EST; recorded in the issue comment of 2026-12-02T13:59Z | **live, waiting**: TensorFold withdrew every TFQ checkpoint on 2026-12-03 |
+| #1624 | `TensorFold/Qwen4-35B-A3B-TFQ-4.60` (was `...-TFQ-Ultra-4.50bpw`) @`76b5c11840` | one-GB10 check on TensorFold 1.3.10 | approved by the operator in chat, 2026-12-05 19:34 EST; recorded in the issue comment of 2026-12-06T00:39Z | **revision gone** (squashed 2026-12-05 18:25 EST). The new main `ecc9af014a` is **not** approved |
+
+**The 2026-11-26 sweep approval.** On 2026-11-26 the operator approved downloads for that sweep's DGX leads (#1459, #1503, #1505, #1512) down to 300 GB free per node, recorded in an agent's words. Only #1512 is open, so 300 GB holds for its checkpoint only. Every other download keeps both nodes above 600 GB, and an unapproved download needs 1.5 TB free.
 
 ## M5 Max
 
@@ -106,7 +110,6 @@ These were filed as leads and closed without an approval. Ask before any use.
 
 | issue | artifact |
 |---|---|
-| #806 | `myllmbox/Qwen3.8-Flash-Next-hibrid*` and the `myllmbox/qwen38-flash-next-vllm` image (bilikaz recipe). It ran replay and the hard set under the #762 screen in 2026-09/10; the comments hold no approval |
 | #897 | `azampatti/Qwen3.8-Flash-Next-125B-A5B-INT4-AutoRound` |
 | #1142 | `dealignai/*` DeepSeek-V4.1-Flash-1017 builds |
 | #1512 | `TensorFold/GLM-5.3-TFQ-4.50`, `TensorFold/GLM-5.3-TFQ-Ultra-4.50bpw` (full GLM-5.3, 408.31 GiB, does not fit two GB10s), `TensorFold/Qwen4-35B-A3B-TFQ-3.55`, the Inkling-2-Mini TFP6 tiers |

@@ -185,7 +185,9 @@ Work that lives only in your context or in an uncommitted file is lost.
   machine reboots, or this step. Delete the tick job (`CronList`, then
   `CronDelete <id>`), stop the watchdog (`TaskStop`), and say so in the log.
   Another harness: end your own loop, and stop any `systemd --user` timer that
-  starts your ticks.
+  starts your ticks. Every harness, Claude Code included: clear the arm time,
+  so the next harness does not see a "Loop expiring" flag for ever:
+  `uv run python scripts/heartbeat.py --set '{"loop_armed_at": null}'`.
   Then record the close, so the heartbeat names it instead of flagging an idle
   machine:
   `uv run python scripts/heartbeat.py --set '{"task": "idle: session closed, closer log <path>", "questions": []}'`.

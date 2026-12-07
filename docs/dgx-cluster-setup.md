@@ -366,7 +366,8 @@ every launcher at those names. Never use `.local` for cluster traffic.
 was already the new kernel, but `apt-get upgrade` never installs *new*
 packages, and the move needs a new `linux-image-*`.
 
-*Fix:* `sudo apt-get full-upgrade`, then reboot.
+*Fix:* `sudo apt-get full-upgrade`, then a reboot. The operator reboots
+(operator, 2026-11-11): an agent asks, and upgrades just before the reboot.
 `apt-cache policy linux-nvidia-hwe-24.04` shows installed against candidate.
 Until the reboot the GPU is unusable (`Driver/library version mismatch`).
 
@@ -459,7 +460,7 @@ re-activated many times (gotchas 6 and 7) leave state that
 `nmcli con down/up` does not clear.
 
 *Fix:* **reboot both nodes after you configure the fabric, before you measure
-anything.** One reboot took the all-reduce from 24.20 to 187.10 Gb/s with no
+anything.** The operator reboots (operator, 2026-11-11); an agent asks. One reboot took the all-reduce from 24.20 to 187.10 Gb/s with no
 other change.
 
 *The trap inside the trap:* three tuning attempts agreed within 1%
@@ -496,7 +497,8 @@ interface, 0 on every fabric path. The pair spent 2 × 157 GiB of WAN.
 *Fix:* copy over the fabric (gotcha 24). Sharing the head's cache over NFS
 on the fabric (`DSPARK_WORKER_HF_NFS=1`, or `--nfs` in sibling recipes) also
 works, but the head's `nfs-server` is off since 2026-12-06 (operator: "Stop
-the nfs server."), so it needs the operator's word first. **Set it before the first download.** The standing rule
+the nfs server."), so it needs the operator's word first. **Decide how the
+worker gets the weights before the first download.** The standing rule
 (AGENTS.md): look in the NAS archive first, then download once on one node,
 then copy node to node and check the sha256 on each.
 
@@ -591,10 +593,13 @@ approval does not carry to the new revision
 the same way at a revision that still exists; `scripts/hf_pinned_fetch.py`
 fetches it over plain resolve URLs and verifies every file.
 
-### 28. `docker --memory` does not cap GPU memory on GB10 — **HIT**
+### 28. `docker --memory` does not cap GPU memory on GB10 — **HIT** (one Spark)
 
-The pool is unified; a container limit does not bound CUDA allocations. Guard
-on `MemAvailable` (gotcha 1).
+The pool is unified; a container limit does not bound CUDA allocations, which
+are not charged to the cgroup v2 memory controller that `--memory` and
+`MemoryMax` use ([`incidents/2026-09-17-oom-lockup-earlyoom-swap.md`](incidents/2026-09-17-oom-lockup-earlyoom-swap.md),
+lines 67-70; #450, #456). Seen again on 2026-10-04 (41,098 MiB). Guard on
+`MemAvailable` (gotcha 1).
 
 ### 29. Copying a registry image with `docker save | docker load` doubles its size on the worker — **HIT**
 
@@ -603,10 +608,18 @@ The containerd snapshotter keeps the uncompressed layers beside the snapshots:
 Use save and load only for a locally built image, with about twice its size
 free on the worker.
 
-### 30. gpt-oss needs its tokenizer vocabulary pre-seeded — **HIT**
+### 30. gpt-oss needs its tokenizer vocabulary pre-seeded — **HIT** (one Spark)
 
-vLLM cannot download the harmony/o200k vocabulary at request time; seed the
-tiktoken cache before the launch.
+vLLM cannot download the harmony/o200k vocabulary at request time (#407;
+`benchmarks/agent/tasks.toml`, the `gptoss20bdgx` backend's comment). Before
+the launch, put the `o200k_base.tiktoken` file in `~/.cache/tiktoken-rs-cache`,
+named by the sha1 of its URL:
+
+```sh
+URL=https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken
+mkdir -p ~/.cache/tiktoken-rs-cache
+curl -fsSL "$URL" -o ~/.cache/tiktoken-rs-cache/"$(printf %s "$URL" | sha1sum | cut -d' ' -f1)"
+```
 
 ## Verification checklist
 
@@ -622,7 +635,7 @@ because the one above "obviously" works.
 | 5 | ping all four subnets, both directions | 0% loss, under 2 ms |
 | 6 | `ping -M do -s 8972` | no fragmentation |
 | 7 | `rp_filter` on both nodes | 2 |
-| 8 | reboot both nodes; repeat 1–7 | unchanged |
+| 8 | the operator reboots both nodes; repeat 1–7 | unchanged |
 | 9 | `ssh` both directions, by each fabric name | no password, no host-key prompt |
 | 10 | kernel, driver, `kho=off` on both | the same (README software table) |
 | 11 | `id` on both | uid 1000, gid 1000 |

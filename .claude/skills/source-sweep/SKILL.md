@@ -307,8 +307,9 @@ post URL for every item; an item with neither is unusable.
 **grok may claim it verified the posts itself. That is not our verification.**
 Run step 7d regardless: it has fabricated a post while reporting confidence.
 
-**7a-xurl. Do not use `xurl`.** The X API returned `402 credits depleted` on
-2026-11-26, and the operator declined a credit top-up (2026-10-27). Use grok
+**7a-xurl. Do not use `xurl`.** The X API credits ran out on 2026-10-27
+(`402 credits depleted`, seen again on 2026-11-26), and on 2026-11-05 the
+operator decided not to add credits. Use grok
 (7a) at most once a day per lane. Read an X link the operator sends through
 `api.fxtwitter.com/<user>/status/<id>`, and say so. A grok `Not signed in`
 error is an operator step (`needs_you`); say it once.

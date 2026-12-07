@@ -117,13 +117,24 @@ Codex, Neon and other harnesses have no `/loop`, `CronList`, `ScheduleWakeup`,
 skills tool. Read each mention of those in this file as the replacement
 below. The rules behind them stay the same.
 
-- **The loop is your own control flow.** Never end your turn. Run a tick
-  (§3), then wait with one bounded command until the next tick is due (at
-  most 10 minutes, for example `sleep 600`), then run the next tick. Skip
-  `--armed`, the watchdog and the **Loop expiring** flag: there is no job to
-  expire. If your harness can only be started from outside, a
-  `systemd --user` timer that starts one tick is the out-of-session path;
-  the cluster heartbeat timer (§10) is the pattern.
+- **First, a 20-minute channel trial with the operator.** The operator
+  confirms (1) that text you write in the middle of a turn reaches the
+  operator, and (2) that a message the operator sends in the middle of a turn
+  reaches you. The operator names the channel for the heartbeat and for
+  questions, and records it (the machine's handoff document, or the closer
+  log).
+- **The loop, when the trial passed:** your own control flow. Never end your
+  turn. Run a tick (§3), then wait with one bounded command until the next
+  tick is due (at most 10 minutes, for example `sleep 600`), then run the
+  next tick.
+- **The loop, when the trial failed, or when one long turn's context grows
+  too large:** one tick per invocation. A `systemd --user` timer starts your
+  harness every 10 minutes for one tick, and the tick ends. The cluster
+  heartbeat timer (§10) is the pattern. Each tick reads its state from
+  `heartbeat.json` and the issues, never from memory of the last turn.
+- Either way, skip `--armed`, the watchdog and the **Loop expiring** flag:
+  there is no job to expire. Clear an old Claude loop's arm time once:
+  `uv run python scripts/heartbeat.py --set '{"loop_armed_at": null}'`.
 - **Waits.** Launch every long job as a `systemd-run --user` unit (on the DGX
   head also `--property=KillMode=process`, §10), with its log in a file.
   Inside each tick, poll it with bounded commands: `systemctl --user
@@ -142,8 +153,8 @@ below. The rules behind them stay the same.
   `.claude/skills/<name>/SKILL.md` and follow it as a procedure. Ignore its
   install note. Replace a Claude tool it names with a shell command: a Bash
   timeout with `timeout <s>`, `WebFetch` with `curl`.
-- **The heartbeat.** Send the script's output, unedited, to the operator's
-  channel for this harness (the chat or the log the operator reads). No Stop
+- **The heartbeat.** Send the script's output, unedited, to the channel the
+  operator named in the trial. No Stop
   hook checks the signature, so the rule "do not edit it" is yours to keep.
   **After each send, record it:**
 
@@ -165,7 +176,8 @@ below. The rules behind them stay the same.
   identity they show. If the operator wants a different identity, set it in
   your harness's own environment.
 - **The closer.** Skip its `CronDelete`, `TaskStop` and memory steps. Write
-  lessons into the closer log, an issue, or a PR to `AGENTS.md`.
+  lessons into the closer log, an issue, or a PR to `AGENTS.md`. Clear
+  `loop_armed_at` as above if a Claude loop ran before you.
 
 ### macOS and Linux
 
@@ -425,7 +437,8 @@ The machine sections add their own. Never break these.
   it; the operator treats a published session URL as a security breach.
   `uv run pre-commit install` makes the commit-msg hook refuse one, and CI's
   `no-session-ids` check is the backstop. Sign issue and PR comments with a
-  trailing agent line (`--opus`, `--codex`).
+  trailing agent line that names the agent: `--opus`, `--codex`, `--neon`.
+  Each agent signs with its own.
 - Never display a secret value. Read secrets at run time from 1Password via `op`.
 
 **The machine**
@@ -815,7 +828,8 @@ pushes: two sessions have fixed the same red `main` in parallel before.
   `--since <ISO>` limits the window). Join a trial to its transcript on
   `client_log`, never on file mtime.
 - **A consistent number is not a correct number.** When a result is
-  surprising, change the state (reboot, re-launch), not only the knob, before
+  surprising, change the state (a re-launch, or a reboot by the operator),
+  not only the knob, before
   you believe it.
 - Record every run's thermal and power envelope over its whole window; the
   machine section says how. A spot sample misses throttle peaks.
@@ -1036,9 +1050,10 @@ the turn with the chat heartbeat when it is due (§3a).
   [`scripts/videogen/README.md`](../scripts/videogen/README.md#fastwan-server-and-make_clippy-1559)
   (A14B: [the #1592 section](../scripts/videogen/README.md#a14b-on-the-head-1592)).
   **A two-node run needs this unit AND the rewrite unit on the worker
-  stopped.** Check the worker over ssh, with the fabric address in a
-  variable: `ssh "$WORKER" "cd ~/git/local-llm && ~/.local/bin/uv run
-  python scripts/machine_state.py"` must say FREE.
+  stopped.** Check the worker over ssh. The scripts read its name from
+  `LOCAL_LLM_DGX_WORKER` or `[dgx] worker` in `~/.config/local-llm/hosts.toml`
+  (`scripts/lib/dgx_hosts.py`, #1153): `ssh <worker> "cd ~/git/local-llm &&
+  ~/.local/bin/uv run python scripts/machine_state.py"` must say FREE.
 - **The always-loaded rewrite LLM** (`local-llm-videogen-rewrite.service`,
   #1566) holds the worker's claim, for `make_clip.py`. Four launchers read
   the worker's claim before they start anything (`scripts/worker_claim.py`,
@@ -1075,8 +1090,9 @@ the turn with the chat heartbeat when it is due (§3a).
   every functional check while it ran the collective at 13% of the link. A
   reboot fixed it; `nmcli con down/up` did not. So run
   `scripts/cluster_allreduce.py` and read the 1 GiB figure. Over 180 Gb/s, the
-  fabric is fine whatever the RTT says. Under it, reboot the worker and measure
-  again before you blame the engine.
+  fabric is fine whatever the RTT says. Under it, stop and ask the operator
+  to reboot the worker (operator, 2026-11-11), and measure again before you
+  blame the engine.
 - **Step 3.** Also `gh issue list --label wip --state open`. The lock lives on
   the head. **The client container claims both nodes for a two-node batch**
   (#680): it ssh's to the head and the worker, takes a `machine_claim.py`
@@ -1090,7 +1106,7 @@ the turn with the chat heartbeat when it is due (§3a).
   nvidia-smi --query-gpu=memory.used,power.draw --format=csv,noheader
   ssh <peer> 'nvidia-smi --query-gpu=memory.used,power.draw --format=csv,noheader'
   ssh <peer> 'docker ps --format "{{.Names}}\t{{.Status}}"'
-  uv run python scripts/setup_earlyoom.py && ssh <peer> 'cd ~/git/local-llm && uv run python scripts/setup_earlyoom.py'
+  uv run python scripts/setup_earlyoom.py && ssh <peer> 'cd ~/git/local-llm && ~/.local/bin/uv run python scripts/setup_earlyoom.py'   # uv is not on PATH over ssh
   ```
 
   **Launch every server as a `systemd-run --user --property=KillMode=process`
@@ -1128,9 +1144,8 @@ the turn with the chat heartbeat when it is due (§3a).
   on the head and not the worker downloads it again at launch, so copy it to
   the worker first. **The head's `nfs-server` is off** (operator, 2026-12-06:
   "Stop the nfs server."). A recipe's NFS option needs it, so start it, or a
-  recipe's own NFS container, only on the operator's word. `rpcbind` and
-  `rpc.statd` still run, and `/etc/exports` still exports the Hugging Face
-  cache, so a start exports it at once
+  recipe's own NFS container, only on the operator's word. The services it
+  started still run, and an export line remains, so a start exports at once
   ([runbook](../docs/dgx-spark-runbook.md#a-related-trap-two-recipes-nfs-servers-on-one-head)). Copies between the
   nodes go over the CX7 names with `aes128-gcm` and parallel streams.
 - **Step 9.** `make_next.py --platform nvidia`; keep the issues with
@@ -1193,23 +1208,22 @@ the turn with the chat heartbeat when it is due (§3a).
   the worker has about twice the image size free. Weights still download once
   and copy over the fabric.
 - **Stay on the NVIDIA 580 driver branch** (the LTS branch, operator
-  2026-10-01). Point releases are fine and need an immediate reboot; report a
-  newer branch as "available", never as "behind".
+  2026-10-01). A point release needs a reboot: ask the operator, and run the
+  upgrade just before it. Report a newer branch as "available", never as
+  "behind".
 - **No new single-Spark candidates** (operator, 2026-10-22). Refreshing an
   existing single-Spark pick on the latest client and engine is in scope. A
   checkpoint swap inside an existing pick is a question for the operator.
 - **Run another project's workload on the cluster only on the operator's
   word.** When the queue empties, say so; do not start other work there by
   default.
-- **Downloads on the DGX nodes.** Three limits hold together. A download
-  with no approval needs 1.5 TB free on the node and a size of at most 200%
-  of memory (`CONVENTIONS.md`); with today's disks that rules out every
-  unapproved download. Keep both nodes above 600 GB free (step 7). An
-  approval can set its own floor for its own artifact: #1512 allows down to
-  300 GB free, for that checkpoint only. A repo that `hf download` cannot
+- **Downloads on the DGX nodes.** A download needs a size of at most 200%
+  of memory, and with no approval 1.5 TB free on the node (`CONVENTIONS.md`);
+  with today's disks that rules out every unapproved download. On 2026-11-26 the operator approved downloads for that sweep's DGX leads (#1459, #1503, #1505, #1512) down to 300 GB free per node, recorded in an agent's words. Only #1512 is open, so 300 GB holds for its checkpoint only. Every other download keeps both nodes above 600 GB, and an unapproved download needs 1.5 TB free.
+  A repo that `hf download` cannot
   fetch at a pinned revision ("File not found in repository" after a
   rename) can come down with `scripts/hf_pinned_fetch.py`, which verifies
-  every file against the tree listing; its `--verify-only` checks the copy
+  every file against the revision's complete file list; its `--verify-only` checks the copy
   on the worker.
 
 ### One arm, start to finish
@@ -1405,9 +1419,8 @@ A row cannot be repaired afterwards: nothing in it records the topology.
 
 ### Ask the operator, on this machine
 
-- A node is unreachable and a reboot did not bring it back.
-- The all-reduce measures under 180 Gb/s at 1 GiB and a worker reboot did not
-  fix it. RTT over 2 ms with the collective still over 180 Gb/s is worth
+- A node is unreachable.
+- The all-reduce measures under 180 Gb/s at 1 GiB. RTT over 2 ms with the collective still over 180 Gb/s is worth
   reporting, not stopping for.
 - Anything that needs physical access: cabling, a power cycle of the head, MOK
   enrollment.
