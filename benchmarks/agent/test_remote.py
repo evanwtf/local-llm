@@ -82,6 +82,32 @@ def test_stamp_makes_the_row_the_servers_and_keeps_the_client_aside():
     assert out["opencode"] == "1.18.31" and out["harness_head"] == "abc1234"
     assert out["topology"] == "remote"
     assert out["server_machine"] == "Cortex-X925-128GB-GB10"
+    assert "series_started_at" not in out
+
+
+def test_stamp_records_series_started_at_when_set(monkeypatch):
+    """#1608: a multi-trial series writes its start timestamp onto every remote row."""
+    started = "2026-12-01T17:20:00-05:00"
+    monkeypatch.setenv(remote.ENV_SERIES_STARTED_AT, started)
+    out = remote.stamp(
+        {"arch": "x86_64", "opencode": "2.0.0"},
+        {
+            "directory": "Cortex-X925-128GB-GB10",
+            "facts": {"arch": "aarch64"},
+            "env": {},
+        },
+    )
+    assert out["series_started_at"] == started
+    monkeypatch.delenv(remote.ENV_SERIES_STARTED_AT, raising=False)
+    out2 = remote.stamp(
+        {"arch": "x86_64", "opencode": "2.0.0"},
+        {
+            "directory": "Cortex-X925-128GB-GB10",
+            "facts": {"arch": "aarch64"},
+            "env": {},
+        },
+    )
+    assert "series_started_at" not in out2
 
 
 def test_rows_go_to_the_servers_ledger():

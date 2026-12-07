@@ -183,10 +183,29 @@ class Setup:
     server: str
     gym_dir: pathlib.Path
     model_url: str
+    series_started_at: str | None = None
+
+
+def series_start(prior: list[Row], clock: Callable[[], float] = time.time) -> str:
+    """ISO 8601 UTC start timestamp for this series, preserved across restarts (#1608)."""
+    for row in prior:
+        started = row.get("series_started_at")
+        if isinstance(started, str) and started.strip():
+            return started.strip()
+    starts = [
+        float(row["start"])
+        for row in prior
+        if isinstance(row.get("start"), (int, float))
+        and not isinstance(row.get("start"), bool)
+    ]
+    epoch = min(starts) if starts else clock()
+    return datetime.datetime.fromtimestamp(epoch, tz=datetime.UTC).isoformat(
+        timespec="seconds"
+    )
 
 
 def ours_argv(s: Setup, t: Trial) -> list[str]:
-    return [
+    argv = [
         "uv",
         "run",
         "python",
@@ -199,6 +218,10 @@ def ours_argv(s: Setup, t: Trial) -> list[str]:
         str(s.facts),
         "--name",
         f"cmp1599-r{t.round}-{t.task}",
+    ]
+    if s.series_started_at is not None:
+        argv += ["--series-started-at", s.series_started_at]
+    argv += [
         "--",
         "--backend",
         BACKEND,
@@ -211,6 +234,7 @@ def ours_argv(s: Setup, t: Trial) -> list[str]:
         "--task",
         t.task,
     ]
+    return argv
 
 
 def gym_argv(s: Setup, t: Trial, capture: pathlib.Path) -> list[str]:
@@ -322,7 +346,7 @@ def run_trial(s: Setup, t: Trial, seed: int, runner: Runner = run_process) -> Ro
             rollouts = dest / "rollouts.jsonl"
             if rollouts.is_file() and rollouts.read_text().strip():
                 result = {"path": str(rollouts), "line": 1, "capture": str(capture)}
-    return {
+    row: Row = {
         "arm": t.arm,
         "task": t.task,
         "round": t.round,
@@ -335,6 +359,9 @@ def run_trial(s: Setup, t: Trial, seed: int, runner: Runner = run_process) -> Ro
         "result": result,
         "log": str(log),
     }
+    if s.series_started_at is not None:
+        row["series_started_at"] = s.series_started_at
+    return row
 
 
 def stop_at(text: str) -> datetime.datetime:
@@ -406,6 +433,7 @@ def run(
             )
             return 1
         logger.info("the first user messages in %s match", args.proxy_check)
+    prior = read_rows(args.trials)
     s = Setup(
         out=args.out.resolve(),
         artifacts=args.artifacts.resolve(),
@@ -415,12 +443,13 @@ def run(
         server=args.server,
         gym_dir=args.gym_dir.resolve(),
         model_url=args.model_url,
+        series_started_at=series_start(prior, clock),
     )
     tasks = args.task or exported_tasks(s.out)
     if not tasks:
         logger.error("no task folders in %s", s.out)
         return 1
-    done = done_keys(read_rows(args.trials))
+    done = done_keys(prior)
     todo = [t for t in plan(tasks, args.rounds, args.seed) if t.key not in done]
     logger.info(
         "%d task(s), %d round(s): %d trial(s) left, %d recorded",
