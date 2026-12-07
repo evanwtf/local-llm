@@ -476,6 +476,34 @@ def test_armed_records_a_tick_so_the_watchdog_can_start(
     assert "updated" not in s  # bookkeeping, not the session's progress clock
 
 
+def test_mark_sent_records_sent_at_so_due_reads_not_due(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A harness with no Stop hook records the send itself (D1, Neon handoff).
+
+    Only heartbeat_gate.py wrote `sent_at`, so on any other harness `--due`
+    said "due" on every tick.
+    """
+    p = tmp_path / "hb.json"
+    hb.write_state(p, {"task": "a"}, NOW)
+    assert hb.send_due(hb.read_state(p), dt.datetime.now().astimezone())
+    assert hb.main(["--state", str(p), "--mark-sent"]) == 0
+    s = hb.read_state(p)
+    now = dt.datetime.now().astimezone()
+    # the gate's format: local time, seconds, with the UTC offset
+    assert s["sent_at"] == dt.datetime.fromisoformat(s["sent_at"]).isoformat(
+        timespec="seconds"
+    )
+    assert dt.datetime.fromisoformat(s["sent_at"]).utcoffset() is not None
+    since = hb.minutes_since(s["sent_at"], now)
+    assert since is not None and since < 1
+    assert not hb.send_due(s, now)
+    # bookkeeping only: not a tick, not the session's progress clock
+    assert "tick_at" not in s
+    assert s["updated"] == NOW.isoformat(timespec="seconds")
+    assert s["task"] == "a"
+
+
 def test_fans_round_to_the_nearest_100_rpm() -> None:
     # the operator, 2026-09-30: "3642 rpm would just be 3600rpm"
     assert hb.format_rpm([3642]) == "3,600 rpm"
