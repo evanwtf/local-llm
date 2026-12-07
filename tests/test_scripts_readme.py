@@ -18,12 +18,11 @@ README = REPO / "scripts" / "README.md"
 def test_every_script_is_listed():
     """A script nobody knows about is a script nobody runs. Eight were added
     in one afternoon and none was mentioned in any document."""
+    sys.path.insert(0, str(REPO / "scripts"))
+    import make_scripts_readme as m
+
     text = README.read_text()
-    scripts = sorted(
-        p.name
-        for p in (REPO / "scripts").iterdir()
-        if p.suffix in (".py", ".sh") and p.name != "README.md"
-    )
+    scripts = sorted(m.script_name(p) for p in m.script_paths())
     missing = [s for s in scripts if f"`{s}`" not in text]
     assert not missing, f"not in scripts/README.md: {missing}"
 

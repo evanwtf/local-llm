@@ -84,10 +84,20 @@ NVIDIA = frozenset(
     {
         "gpu_utilization.py",
         "memory_gate.py",
+        "videogen/a14b_ab.py",
+        "videogen/lora_check.py",
+        "videogen/make_clip.py",
+        "videogen/rewrite_ab.py",
+        "videogen/serve.py",
+        "videogen/t5_count.py",
         "vllm_load.py",
         "vllm_pr_overlay.py",
     }
 )
+
+#: Subdirectories under `scripts/` that hold shared helper libraries or build
+#: artifacts rather than standalone CLI scripts (#1408).
+SKIP_DIRS = frozenset({"lib", "__pycache__"})
 
 
 def platform_for(name: str) -> str:
@@ -112,9 +122,45 @@ def first_doc_line(path: pathlib.Path) -> str:
     return body[0] if body else ""
 
 
+def script_name(path: pathlib.Path) -> str:
+    """Path relative to `scripts/` with POSIX separators (`foo.py` or `sub/bar.py`)."""
+    return path.relative_to(SCRIPTS).as_posix()
+
+
+def has_main(path: pathlib.Path) -> bool:
+    """Whether a Python file defines a top-level `main` function (#1408)."""
+    try:
+        tree = ast.parse(path.read_text())
+    except SyntaxError:
+        return False
+    return any(
+        isinstance(node, ast.FunctionDef) and node.name == "main" for node in tree.body
+    )
+
+
+def _skipped_subdir(path: pathlib.Path) -> bool:
+    rel_parts = path.relative_to(SCRIPTS).parts[:-1]
+    return any(part in SKIP_DIRS or part.startswith(".") for part in rel_parts)
+
+
 def script_paths() -> list[pathlib.Path]:
-    """Every indexed script, in the order the README lists them."""
-    return sorted(SCRIPTS.glob("*.py")) + sorted(SCRIPTS.glob("*.sh"))
+    """Every indexed script, in the order the README lists them.
+
+    Top-level `scripts/*.py` and `scripts/*.sh` are always included. Files in
+    subdirectories (`scripts/**/*.py`, `scripts/**/*.sh`) are included when
+    not under `SKIP_DIRS` (such as `scripts/lib/`), not `__init__.py`, and
+    (for Python files) defining a top-level `main()` so shared helper modules
+    such as `videogen/common.py` stay out of the CLI index (#1408).
+    """
+    py_paths: list[pathlib.Path] = []
+    for path in SCRIPTS.rglob("*.py"):
+        if path.name == "__init__.py" or _skipped_subdir(path):
+            continue
+        if path.parent != SCRIPTS and not has_main(path):
+            continue
+        py_paths.append(path)
+    sh_paths = [path for path in SCRIPTS.rglob("*.sh") if not _skipped_subdir(path)]
+    return sorted(py_paths, key=script_name) + sorted(sh_paths, key=script_name)
 
 
 def render() -> str:
@@ -146,8 +192,9 @@ def render() -> str:
         "|---|---|---|",
     ]
     for path in script_paths():
+        name = script_name(path)
         first = first_doc_line(path) or "(no description)"
-        out.append(f"| `{path.name}` | {platform_for(path.name)} | {first} |")
+        out.append(f"| `{name}` | {platform_for(name)} | {first} |")
     return "\n".join(out) + "\n"
 
 

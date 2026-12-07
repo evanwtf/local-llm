@@ -174,6 +174,25 @@ Each script explains itself in full at the top of its own file -- what it comput
 | `verify_posts.py` | any | Verify X posts against the source, for the claims that earned an issue. |
 | `verify_push.py` | any | Verify a push landed, instead of trusting that `git push` reported success (#255). |
 | `verify_replay_tasks.py` | any | Check that each replay task (#714, #726) is a valid task before any trial runs it. |
+| `videogen/a14b_ab.py` | nvidia | Wan2.2-T2V-A14B with the 4-step LoRA against FastWan, on the #1567 rewrites (#1585). |
+| `videogen/batch.py` | any | Make every clip x seed of one video-gen arm, then extract their frames (#1406, #1407). |
+| `videogen/clip_judge.py` | any | Score one clip's checklist from its stored frames with a local VLM (#1578). |
+| `videogen/clip_judge_eval.py` | any | Measure the clip judge's best-of-3 seed pick on stored clips (#1578). |
+| `videogen/cut.py` | any | Cut a reference clip: strip metadata and audio, crop, re-encode to 1080p30 (#1404). |
+| `videogen/extend_prompt.py` | any | Rewrite a short video prompt into Wan2.2's long form with a local LLM (#1562). |
+| `videogen/frames.py` | any | Extract a reference clip's frames, first frame, busiest-2 s strip and meta.json (#1404). |
+| `videogen/gallery.py` | any | Build a static gallery of every video-gen clip, for a browser on the LAN (#1413). |
+| `videogen/gallery_serve.py` | any | Serve the video-gen gallery behind a login, with HTTP Range for video seeking (#1413). |
+| `videogen/generate.py` | any | Generate one video-gen eval clip from a vLLM-Omni server and record it (#1406, #1407). |
+| `videogen/judge.py` | any | Blind the scored clips for the judge, and ingest its scores (#1406). |
+| `videogen/lora_check.py` | nvidia | Fail closed unless a Wan A14B server fused both 4-step LoRA files (#1585, #1592). |
+| `videogen/make_clip.py` | nvidia | Make one clip from a prompt on the always-loaded video server (#1559, #1592). |
+| `videogen/metrics.py` | any | Export video-gen throughput to Prometheus through node_exporter's textfile collector (#1406). |
+| `videogen/rewrite_ab.py` | nvidia | The prompt-rewrite A/Bs on the always-loaded FastWan server (#1562, #1567). |
+| `videogen/rewrite_check.py` | any | Check an LLM rewrite against the user's short prompt (#1576). |
+| `videogen/rewrite_check_eval.py` | any | Measure the rewrite checks on the 78 stored, labeled rewrites (#1576). |
+| `videogen/serve.py` | nvidia | Print, or start, the exact vLLM-Omni server command for a video-gen model (#1406). |
+| `videogen/t5_count.py` | nvidia | Count prompt tokens with the video server's own tokenizer code (#1562). |
 | `vllm_compat_proxy.py` | any | Strip non-standard fields from a vLLM fork's chat responses so a strict |
 | `vllm_load.py` | nvidia | Aggregate throughput against a vLLM server at a given concurrency (#334). |
 | `vllm_pr_overlay.py` | nvidia | Build a vLLM image from a pinned base plus the Python files of one open PR. |
