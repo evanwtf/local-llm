@@ -44,6 +44,7 @@ logger = logging.getLogger("agent-bench")
 
 ENV_HOST = "LOCAL_LLM_SERVER_HOST"
 ENV_FACTS = "LOCAL_LLM_SERVER_FACTS"
+ENV_SERIES_STARTED_AT = "LOCAL_LLM_SERIES_STARTED_AT"
 NODE_EXPORTER_PORT = 9100
 DCGM_EXPORTER_PORT = 9400
 #: Every backend field that names the server.
@@ -67,6 +68,12 @@ GIB = 1024**3
 def host() -> str | None:
     """The server host, or None for a local run."""
     value = os.environ.get(ENV_HOST, "").strip()
+    return value or None
+
+
+def series_started_at() -> str | None:
+    """ISO 8601 start timestamp of a multi-trial series (#1608), or None."""
+    value = os.environ.get(ENV_SERIES_STARTED_AT, "").strip()
     return value or None
 
 
@@ -793,6 +800,8 @@ def stamp(env: dict, facts: dict) -> dict:
             del out[key]
     out["topology"] = "remote"
     out["server_machine"] = facts.get("directory")
+    if started := series_started_at():
+        out["series_started_at"] = started
     return out
 
 

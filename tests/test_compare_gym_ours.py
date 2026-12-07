@@ -1361,3 +1361,72 @@ def test_run_process_appends_to_the_log_and_returns_the_status(
     )
     assert rc == 3
     assert log.read_text() == "before\nhi\n"
+
+
+def test_run_records_series_started_at_and_passes_it_through_restarts(
+    tmp_path: pathlib.Path,
+) -> None:
+    """#1608: a long series stamps series_started_at on each trial row, passes
+    --series-started-at to client_container.py, and reuses the original start on
+    restart so a trial at hour 7 with fresh hour-0 facts is not refused."""
+    import sys
+
+    sys.path.insert(
+        0, str(pathlib.Path(__file__).resolve().parents[1] / "benchmarks" / "agent")
+    )
+    import currency
+
+    t0 = 1_764_540_000.0  # 2025-11-30T22:00:00+00:00
+    s, trials = setup(tmp_path)
+    s.facts.write_text(
+        json.dumps(
+            {
+                "directory": "X",
+                "currency": {"backend": cmp.BACKEND, "passed_at": t0 - 1800},
+            }
+        )
+    )
+    calls, runner = fake_runner(s)
+    assert (
+        cmp.run(
+            args_for(s, trials),
+            runner=runner,
+            probe=lambda _b: True,
+            clock=lambda: t0,
+        )
+        == 0
+    )
+    recorded = cmp.read_rows(trials)
+    want_start = "2025-11-30T22:00:00+00:00"
+    assert all(r["series_started_at"] == want_start for r in recorded)
+    ours_calls = [c for c in calls if "client_container.py" in c[3]]
+    assert ours_calls
+    for argv in ours_calls:
+        idx = argv.index("--series-started-at")
+        assert argv[idx + 1] == want_start
+        assert idx < argv.index("--")
+
+    # Simulate a restart at hour 7 with the last ours trial missing.
+    kept = [r for r in recorded if not (r["arm"] == "ours" and r["task"] == "b")]
+    trials.write_text("\n".join(json.dumps(r) for r in kept) + "\n")
+    calls2, runner2 = fake_runner(s)
+    hour_7 = t0 + 7 * 3600
+    assert (
+        cmp.run(
+            args_for(s, trials),
+            runner=runner2,
+            probe=lambda _b: True,
+            clock=lambda: hour_7,
+        )
+        == 0
+    )
+    assert len(calls2) == 1
+    passed_start = calls2[0][calls2[0].index("--series-started-at") + 1]
+    assert passed_start == want_start
+    facts = json.loads(s.facts.read_text())
+    assert (
+        currency.check_facts(
+            facts, cmp.BACKEND, now=hour_7, series_started_at=passed_start
+        )
+        is None
+    )

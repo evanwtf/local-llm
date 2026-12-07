@@ -394,6 +394,63 @@ def test_facts_older_than_the_limit_refuse():
     assert why is not None and "7.0 h old" in why
 
 
+def test_facts_fresh_at_series_start_pass_at_hour_7(tmp_path):
+    """#1608: a trial at hour 7 of a series whose facts were fresh at hour 0 passes."""
+    t0 = 1_764_540_000.0  # 2025-11-30T22:00:00Z
+    facts = {"currency": {"backend": "b", "passed_at": t0}}
+    started_iso = "2025-11-30T22:30:00+00:00"  # 30 min after facts
+    hour_7 = t0 + 7 * 3600
+    assert (
+        currency.check_facts(facts, "b", now=hour_7, series_started_at=started_iso)
+        is None
+    )
+    assert (
+        currency.check_facts(
+            facts, "b", now=t0 + 14 * 3600, series_started_at=started_iso
+        )
+        is None
+    )
+    # Through client_container.check_facts_current too: refused without series start, passes with it.
+    facts_path = tmp_path / "facts.json"
+    facts_path.write_text(json.dumps(facts))
+    cmd = ["--backend", "b", "--trials", "1"]
+    assert client_container.check_facts_current(facts_path, cmd, now=hour_7) is not None
+    assert (
+        client_container.check_facts_current(
+            facts_path, cmd, series_started_at=started_iso, now=hour_7
+        )
+        is None
+    )
+
+
+def test_series_start_refuses_facts_already_stale_or_past_series_limit():
+    t0 = 1_764_540_000.0
+    facts = {"currency": {"backend": "b", "passed_at": t0}}
+    # Facts were already 7 h old when the series started: still refused.
+    why = currency.check_facts(
+        facts, "b", now=t0 + 8 * 3600, series_started_at=t0 + 7 * 3600
+    )
+    assert why is not None and "when the series started" in why
+    # Series ran past the 48 h hard cap: refused.
+    why = currency.check_facts(
+        facts, "b", now=t0 + 49 * 3600, series_started_at=t0 + 60
+    )
+    assert why is not None and "series limit" in why
+
+
+def test_series_start_refuses_future_or_naive_timestamps():
+    t0 = 1_764_540_000.0
+    facts = {"currency": {"backend": "b", "passed_at": t0}}
+    why_naive = currency.check_facts(
+        facts, "b", now=t0 + 60, series_started_at="2025-11-30T22:00:00"
+    )
+    assert why_naive is not None and "UTC offset" in why_naive
+    why_future = currency.check_facts(
+        facts, "b", now=t0 + 60, series_started_at=t0 + 3600
+    )
+    assert why_future is not None and "in the future" in why_future
+
+
 def test_the_backend_is_read_from_the_run_arguments():
     assert client_container.backend_of(["--backend", "x", "--trials", "3"]) == "x"
     assert client_container.backend_of(["--backend=y"]) == "y"

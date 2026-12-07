@@ -82,6 +82,13 @@ def test_the_memory_cap_is_only_set_when_asked_for():
     assert "LOCAL_LLM_CLIENT_MEM_CAP_GIB=11" in _argv(mem_cap_gib=11)
 
 
+def test_series_started_at_is_only_set_when_asked_for():
+    """#1608: series start flows into the container env only when requested."""
+    assert not any("SERIES_STARTED_AT" in a for a in _argv())
+    ts = "2026-12-01T17:20:00-05:00"
+    assert f"LOCAL_LLM_SERIES_STARTED_AT={ts}" in _argv(series_started_at=ts)
+
+
 def test_a_missing_mount_is_named_before_the_run_starts(tmp_path):
     (tmp_path / "bench-logs").mkdir()
     gone = mod.missing_mounts(tmp_path)
