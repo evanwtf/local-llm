@@ -2963,6 +2963,30 @@ def test_a_zig_build_is_read_from_the_tf_ref_label(monkeypatch):
     assert got["tensorfold"] == "zig@f350cd3ea253"
 
 
+def test_a_zig_build_is_read_from_org_tensorfold_revision(monkeypatch):
+    """#1401: jayleaton/deepseek-v41-tensorfold-spark @176024b stamps the
+    engine commit in `org.tensorfold.revision`; read it in one inspect."""
+    containers = [("tfz", "tensorfold-dsv41-zig:local", _TF_ZIG_CMD)]
+    labels = '{"org.tensorfold.revision":"1ea71240a9c8e7b6d5f4a3c2b1e0d9c8"}\n'
+    inspect_calls = 0
+
+    def fake_run(argv, **kw):
+        nonlocal inspect_calls
+        if argv[:2] == ["docker", "exec"]:
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="no module")
+        if "{{json .Config.Labels}}" in argv:
+            inspect_calls += 1
+            return subprocess.CompletedProcess(argv, 0, stdout=labels)
+        return subprocess.CompletedProcess(argv, 0, stdout="{}")
+
+    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    got = run.serving_tensorfold(
+        {"DeepSeek-V4.1-Flash-TF"}, inspect_all=lambda: containers
+    )
+    assert got["tensorfold"] == "zig@1ea71240a9c8"
+    assert inspect_calls == 1
+
+
 def test_a_zig_image_without_the_label_stays_unknown(monkeypatch):
     """No label is no version: the row must say unknown, never a guess."""
     containers = [("tfz", "tensorfold-dsv41-zig:local", _TF_ZIG_CMD)]
