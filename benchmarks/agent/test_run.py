@@ -14,6 +14,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import time
@@ -4607,3 +4608,136 @@ def test_row_envs_on_facts_without_arch_record_no_engine_runtime(monkeypatch):
     )
     # No host, so no field: not the client's bogus value, and not a guess.
     assert "engine_runtime" not in env_for["hf"]
+
+
+# --- #1601: oracle, gates and agent stay in the trial's `.venv` --------------
+
+
+def test_tests_pass_scrubs_harness_env_and_keeps_uv_frozen(monkeypatch, tmp_path):
+    """#1601: UV_PROJECT_ENVIRONMENT=/opt/harness-venv must not reach the oracle."""
+    harness_bin = tmp_path / "harness" / "bin"
+    harness_bin.mkdir(parents=True)
+    trial_bin = tmp_path / "trial" / ".venv" / "bin"
+    trial_bin.mkdir(parents=True)
+    monkeypatch.setattr(run, "harness_venv_bin", lambda: harness_bin)
+    monkeypatch.setenv("PATH", f"{harness_bin}{os.pathsep}/usr/bin")
+    for key in run.LEAKY_ENV:
+        monkeypatch.setenv(key, "/opt/harness-venv")
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", "/opt/uv/python")
+
+    seen: dict[str, Any] = {}
+
+    def fake_capped(argv, *, cwd, timeout, cap_gib, env=None):
+        seen["env"] = env
+        return (
+            types.SimpleNamespace(returncode=0, stdout="1 passed\n", stderr=""),
+            0.1,
+            False,
+        )
+
+    monkeypatch.setattr(run.memcap, "run_capped", fake_capped)
+    passed, _summary, killed = run.tests_pass(tmp_path / "trial", [], 60)
+    assert passed and not killed
+    got = seen["env"]
+    assert got["UV_FROZEN"] == "1"
+    assert got["UV_PYTHON_INSTALL_DIR"] == "/opt/uv/python"
+    for key in run.LEAKY_ENV:
+        if key == "UV_FROZEN":
+            continue
+        assert key not in got, f"{key} leaked into tests_pass"
+    path_parts = got["PATH"].split(os.pathsep)
+    assert str(harness_bin) not in path_parts
+    assert path_parts[0] == str(trial_bin)
+
+
+def test_tests_pass_uv_run_resolves_to_the_trials_venv(monkeypatch, tmp_path):
+    """#1601 end-to-end: with UV_PROJECT_ENVIRONMENT pointing elsewhere,
+    run.tests_pass's `uv run` still runs inside `<trial>/.venv`."""
+    uv_bin = shutil.which("uv")
+    if uv_bin is None:
+        pytest.skip("needs uv on PATH")
+    trial = tmp_path / "trial"
+    trial.mkdir()
+    (trial / "pyproject.toml").write_text(
+        '[project]\nname = "mini"\nversion = "0.1.0"\n'
+        'requires-python = ">=3.11"\ndependencies = []\n'
+    )
+    (trial / "check_venv.py").write_text(
+        "import pathlib, sys\n"
+        f"want = pathlib.Path({str(trial / '.venv')!r}).resolve()\n"
+        "got = pathlib.Path(sys.prefix).resolve()\n"
+        "assert got == want, f'got {got}, want {want}'\n"
+        "print('1 passed')\n"
+    )
+    harness_venv = tmp_path / "harness-venv"
+    harness_venv.mkdir()
+    sentinel = harness_venv / "sentinel.txt"
+    sentinel.write_text("untouched")
+
+    # Lock and sync the minimal project offline using the already-installed Python.
+    base_env = run.clean_env()
+    subprocess.run(
+        [uv_bin, "lock", "--offline"],
+        cwd=trial,
+        env=base_env,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        [uv_bin, "sync", "--frozen", "--offline"],
+        cwd=trial,
+        env=base_env,
+        check=True,
+        capture_output=True,
+    )
+    assert (trial / ".venv").is_dir()
+
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(harness_venv))
+    passed, summary, killed = run.tests_pass(
+        trial, [], 60, command="uv run --offline python check_venv.py"
+    )
+    assert passed and not killed, f"oracle failed: {summary}"
+    assert sentinel.read_text() == "untouched"
+    assert not (harness_venv / "pyvenv.cfg").exists()
+
+
+def test_script_checks_scrubs_harness_env(monkeypatch, tmp_path):
+    """#1601: script task checks must not inherit UV_PROJECT_ENVIRONMENT or PYTHONPATH."""
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/opt/harness-venv")
+    monkeypatch.setenv("PYTHONPATH", "/opt/harness-python")
+    script = tmp_path / "echo_env.py"
+    script.write_text(
+        "import os\n"
+        "print(os.environ.get('UV_PROJECT_ENVIRONMENT', 'CLEAN'),"
+        " os.environ.get('PYTHONPATH', 'CLEAN'))\n"
+    )
+    passed, summary = run.script_checks(
+        tmp_path, "echo_env.py", [([], "CLEAN CLEAN")], 30
+    )
+    assert passed, summary
+
+
+def test_local_agent_env_strips_harness_uv_overrides_and_keeps_image_dirs(
+    monkeypatch, tmp_path
+):
+    """#1601: TRIAL_ENV_PREFIXES keeps UV_*, so LEAKY_ENV must strip harness-only
+    UV_* overrides while keeping container-level UV_PYTHON_INSTALL_DIR/UV_CACHE_DIR."""
+    monkeypatch.setattr(run, "harness_venv_bin", lambda: None)
+    for key in run.LEAKY_ENV:
+        monkeypatch.setenv(key, "/should-not-leak")
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", "/opt/uv/python")
+    monkeypatch.setenv("UV_INSTALL_DIR", "/opt/uv/bin")
+    monkeypatch.setenv("UV_CACHE_DIR", "/tmp/uv-cache")
+
+    local_backend = {
+        "model": "m",
+        "base_url": "http://127.0.0.1:8888/v1",
+        "auth_token": "local-tok",
+        "context_tokens": 1,
+    }
+    env = run.agent_env(local_backend, tmp_path)
+    for key in run.LEAKY_ENV:
+        assert key not in env, f"{key} leaked into local agent_env"
+    assert env["UV_PYTHON_INSTALL_DIR"] == "/opt/uv/python"
+    assert env["UV_INSTALL_DIR"] == "/opt/uv/bin"
+    assert env["UV_CACHE_DIR"] == "/tmp/uv-cache"

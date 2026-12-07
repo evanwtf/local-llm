@@ -940,7 +940,7 @@ def oracle(argv: list[str], worktree: pathlib.Path) -> tuple[bool, str, bool]:
     The container's memory limit stands in for the cap; a kill is recorded
     as oracle_killed, which run.py excludes from every pass rate.
     """
-    env = {**os.environ, "UV_FROZEN": "1"}
+    env = {**clean_env(), "UV_FROZEN": "1"}
     try:
         r = subprocess.run(
             argv,
@@ -1076,10 +1076,12 @@ def verify_source() -> str:
         f"GATE_TIMEOUT = {harness.GATE_TIMEOUT!r}",
         f"ORACLE_PATHSPECS = {harness.ORACLE_PATHSPECS!r}",
         f"PYTEST_SECTIONS = {harness.PYTEST_SECTIONS!r}",
+        f"LEAKY_ENV = {harness.LEAKY_ENV!r}",
         f"COUNT = re.compile({replay.COUNT.pattern!r})",
         "",
     ]
     for fn in (
+        harness.clean_env,
         harness.run,
         harness.git,
         harness._pytest_section,
