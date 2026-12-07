@@ -27,14 +27,17 @@ instrumentation at all.
 
 Two shapes matter and are handled:
 
-* **A cached prompt drops the prompt-eval line.** When the whole prompt is
-  already in the KV cache, llama.cpp emits no `prompt eval time` line, so the
-  engine's TTFT for that request is ~0. A large observed first token on a cached
-  prompt is therefore almost entirely harness overhead -- exactly the case #346
-  is about, so a request with no prompt-eval line is kept and marked cached, not
-  dropped.
+* **Cached prompts.** At `llama.cpp d3f38111` (`tools/server/server-context.cpp:642-644`),
+  `llama-server` prints the `prompt eval time` line unconditionally for every
+  finished request, even when zero prompt tokens were evaluated (`0.00 ms / 0
+  tokens`); older builds or truncated blocks may omit the line. Both shapes
+  (`prompt_tokens == 0` and a missing `prompt eval time` line) are kept and
+  marked cached with engine TTFT `0.0`, so a large observed first token on a
+  cached prompt still stands out as harness overhead (#346).
 * **Concurrent slots interleave.** Two requests in flight print their three
   lines mixed together, so blocks are grouped by `task` id, not by adjacency.
+  Line parsing is delegated to `llama_log_requests.parse_timing_line` so both
+  log tools share one parser (#1604).
 
 vLLM has no equivalent per-request log line; its TTFT is the
 `vllm:time_to_first_token_seconds` histogram, already scraped into Prometheus
@@ -48,29 +51,17 @@ import argparse
 import dataclasses
 import logging
 import pathlib
-import re
 import statistics
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
+
+import llama_log_requests as llr
 
 import logs
 
 logger = logging.getLogger(__name__)
-
-#: One `slot print_timing` line. The three kinds share this shape; `total time`
-#: is the only one without a per-token tail, so the tail is not matched here.
-_LINE = re.compile(
-    r"slot print_timing:\s*id\s+(?P<id>\d+)\s*\|\s*task\s+(?P<task>\d+)\s*\|\s*"
-    r"(?P<kind>prompt eval time|eval time|total time)\s*=\s*"
-    r"(?P<ms>[\d.]+)\s*ms\s*/\s*(?P<tokens>\d+)\s*tokens"
-)
-
-_KIND = {
-    "prompt eval time": "prompt",
-    "eval time": "eval",
-    "total time": "total",
-}
 
 
 @dataclasses.dataclass
@@ -87,53 +78,56 @@ class Request:
 
     @property
     def prompt_cached(self) -> bool:
-        """True when the engine printed no prompt-eval line for this request.
+        """True when the engine evaluated no prompt tokens for this request.
 
-        The whole prompt was already in the KV cache, so the engine spent no
-        measurable time before the first token. Not the same as a 0 ms line --
-        this is the absence of one, and it is a real state, not missing data.
+        At `llama.cpp d3f38111` (`tools/server/server-context.cpp:642-644`),
+        `print_timings()` prints `prompt eval time = 0.00 ms / 0 tokens` when
+        zero tokens are evaluated; older builds or truncated blocks may omit
+        the line altogether. Both count as cached (`engine_ttft_ms == 0.0`).
         """
-        return self.prompt_ms is None
+        return self.prompt_ms is None or self.prompt_tokens == 0
 
     @property
     def engine_ttft_ms(self) -> float:
         """The engine's time to first generated token: the prompt-eval time.
 
-        A cached prompt (no prompt-eval line) reads as 0.0 -- the engine did no
-        measurable prefill, so any observed first-token latency on that request
-        belongs to the client. This is the term subtracted from the
-        client-observed first token to leave harness overhead (#346).
+        A cached prompt (`prompt_tokens == 0` or no prompt-eval line) reads as
+        0.0 -- the engine did no measurable prefill, so any observed
+        first-token latency on that request belongs to the client. This is the
+        term subtracted from the client-observed first token to leave harness
+        overhead (#346).
         """
-        return self.prompt_ms if self.prompt_ms is not None else 0.0
+        if self.prompt_ms is None or self.prompt_tokens == 0:
+            return 0.0
+        return self.prompt_ms
 
 
 def parse(text: str) -> list[Request]:
     """Every request in a llama.cpp server log, in first-seen task order.
 
     Grouped by task id, never by adjacency, so concurrent slots do not merge.
-    A request appears as soon as any one of its lines is seen, so a request
-    whose block is cut off by the end of the log still appears with the fields
-    that were logged (a truncated log is common when a server is still running).
+    Delegates each `slot print_timing:` line to `llama_log_requests.parse_timing_line`
+    so both scripts share one parser (#1604). A request appears as soon as any
+    one of its lines is seen, so a request whose block is cut off by the end of
+    the log still appears with the fields that were logged (a truncated log is
+    common when a server is still running).
     """
     by_task: dict[int, Request] = {}
     order: list[int] = []
     for line in text.splitlines():
-        m = _LINE.search(line)
-        if not m:
+        timing = llr.parse_timing_line(line)
+        if timing is None:
             continue
-        task = int(m["task"])
-        if task not in by_task:
-            by_task[task] = Request(task=task, slot=int(m["id"]))
-            order.append(task)
-        req = by_task[task]
-        ms, tokens = float(m["ms"]), int(m["tokens"])
-        kind = _KIND[m["kind"]]
-        if kind == "prompt":
-            req.prompt_ms, req.prompt_tokens = ms, tokens
-        elif kind == "eval":
-            req.eval_ms, req.eval_tokens = ms, tokens
+        if timing.task not in by_task:
+            by_task[timing.task] = Request(task=timing.task, slot=timing.slot)
+            order.append(timing.task)
+        req = by_task[timing.task]
+        if timing.kind == "prompt":
+            req.prompt_ms, req.prompt_tokens = timing.ms, timing.tokens
+        elif timing.kind == "eval":
+            req.eval_ms, req.eval_tokens = timing.ms, timing.tokens
         else:
-            req.total_ms = ms
+            req.total_ms = timing.ms
     return [by_task[t] for t in order]
 
 
