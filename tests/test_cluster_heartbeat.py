@@ -2264,3 +2264,67 @@ def test_gather_drops_a_stop_once_every_named_unit_is_active(monkeypatch, tmp_pa
     # No stop set: the book does not touch the key.
     _body, book = hb.gather("peer", "rtt", {"issue": 1})
     assert "units_stopped" not in book
+
+
+# --- daily preflight service (#1625) ------------------------------------------
+
+
+def test_probe_reads_daily_preflight_only_when_requested():
+    p = hb.probe(hb.units_on("head"), preflight=True)
+    assert f"systemctl --user is-failed {hb.PREFLIGHT_UNIT}" in p
+    assert f"timeout -k {hb.KILL_AFTER_S} {hb.UNIT_SHOW_TIMEOUT_S} " in p
+    assert hb.PREFLIGHT_UNIT not in hb.probe(hb.units_on("head"))
+    assert hb.PREFLIGHT_UNIT not in hb.probe(hb.units_on("worker"))
+
+
+def test_parse_probe_reads_preflight_state():
+    assert hb.parse_probe(PROBE_IDLE + "preflight=failed\n").preflight == "failed"
+    assert hb.parse_probe(PROBE_IDLE + "preflight=inactive\n").preflight == "inactive"
+    assert hb.parse_probe(PROBE_IDLE + "preflight=\n").preflight is None
+    assert hb.parse_probe(PROBE_IDLE).preflight is None
+
+
+def test_render_warns_only_when_daily_preflight_failed():
+    head_fail = hb.parse_probe(PROBE_IDLE + "preflight=failed\n")
+    body = hb.render(NOW, head_fail, node(5), 0.4, {}, "idle", {"issue": 1}, None)
+    assert "**Daily preflight failed:**" in body
+    assert hb.PREFLIGHT_UNIT in body
+
+    for state in ("inactive", "active", "not-found", ""):
+        head_ok = hb.parse_probe(PROBE_IDLE + f"preflight={state}\n")
+        ok_body = hb.render(NOW, head_ok, node(5), 0.4, {}, "idle", {"issue": 1}, None)
+        assert "**Daily preflight failed:**" not in ok_body
+
+    unreachable = hb.parse_probe(PROBE_IDLE + "preflight=failed\n")
+    unreachable.reachable = False
+    unreach_body = hb.render(
+        NOW, unreachable, node(5), 0.4, {}, "idle", {"issue": 1}, None
+    )
+    assert "**Daily preflight failed:**" not in unreach_body
+
+
+def test_gather_surfaces_a_failed_daily_preflight(monkeypatch, tmp_path):
+    import types
+
+    seen_head_cmd: list[str] = []
+
+    def run(cmd, timeout=60):
+        if cmd[0] == "bash":
+            seen_head_cmd.append(cmd[2])
+            return PROBE_IDLE + unit_probe(FASTWAN, "active") + "preflight=failed\n"
+        if cmd[0] == "ssh":
+            return PROBE_IDLE + unit_probe(REWRITE, "active")
+        return ""
+
+    monkeypatch.setattr(hb, "_run", run)
+    monkeypatch.setattr(hb, "CLIPS_LOG", tmp_path / "absent.jsonl")
+    monkeypatch.setattr(hb.service_claim, "held", lambda: None)
+    monkeypatch.setattr(hb.hb, "read_prs", list)
+    fake = types.ModuleType("dgx_metrics")
+    fake.wall_power = lambda _w: {}  # type: ignore[attr-defined]
+    fake.inlet_air = lambda: None  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
+
+    body, _book = hb.gather("peer", "rtt", {"issue": 1}, dry_run=True)
+    assert seen_head_cmd and hb.PREFLIGHT_UNIT in seen_head_cmd[0]
+    assert "**Daily preflight failed:**" in body
