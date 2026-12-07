@@ -36,13 +36,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import pathlib
 import re
 import subprocess
 import tempfile
 from typing import Any
 
+import env_scrub
 import excise
 import swift_excise
 
@@ -259,6 +259,13 @@ def gates(
                 got[tool] = got_swift
             continue
         argv = ARGV.get(tool, [tool])
+        # Scrub harness shell/uv state (#1601) before setting UV_FROZEN=1 so
+        # UV_PROJECT_ENVIRONMENT=/opt/harness-venv never redirects `uv run`
+        # out of the trial's `.venv` and into the harness's own venv.
+        env = {**env_scrub.clean_env(), "UV_FROZEN": "1"}
+        env["PATH"] = env_scrub.scrub_path(
+            env.get("PATH", ""), worktree, harness=env_scrub.harness_venv_bin()
+        )
         try:
             proc = subprocess.run(
                 ["uv", "run", *argv],
@@ -274,7 +281,7 @@ def gates(
                 # differently from the committed lock, and `gates_before` runs
                 # BEFORE the agent -- so the trial's diff is dirty before the
                 # model has typed a character. See run.py:tests_pass.
-                env={**os.environ, "UV_FROZEN": "1"},
+                env=env,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             logger.debug("gate %s did not run: %s", tool, exc)

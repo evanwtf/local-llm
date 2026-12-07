@@ -55,6 +55,7 @@ import dirfix
 import ds4_route
 import engine_identity
 import engine_ttft
+import env_scrub
 import excise
 import grade
 import machine_header
@@ -343,6 +344,8 @@ def script_checks(worktree, entrypoint, checks, timeout):
     if not script.exists():
         return False, f"{entrypoint} was never created"
 
+    env = clean_env()
+    env["PATH"] = trial_path(env.get("PATH", ""), worktree)
     failures = []
     exact = True
     for arg, want in checks:
@@ -355,6 +358,7 @@ def script_checks(worktree, entrypoint, checks, timeout):
                 text=True,
                 errors="replace",
                 timeout=timeout,
+                env=env,
                 check=False,
             )
         except subprocess.TimeoutExpired:
@@ -438,7 +442,12 @@ def tests_pass(worktree, tests, timeout, command="uv run pytest -q"):
     # the recorded test_command is byte-identical to every row already taken
     # and nothing here changes what is being compared. Harmless to a runner
     # that is not uv: `swift test` never reads it.
-    env = {**os.environ, "UV_FROZEN": "1"}
+    # Start from clean_env() (#1601): in the client container
+    # UV_PROJECT_ENVIRONMENT=/opt/harness-venv is set for the harness itself,
+    # and passing raw os.environ made `uv run` sync and execute the target
+    # project in /opt/harness-venv instead of the trial's own `.venv`.
+    env = {**clean_env(), "UV_FROZEN": "1"}
+    env["PATH"] = trial_path(env.get("PATH", ""), worktree)
     r, peak, killed = memcap.run_capped(
         [*command.split(), *tests],
         cwd=worktree,
@@ -2483,31 +2492,14 @@ def engine_provenance(backends, env):
     return gaps
 
 
-# Shell state that must not reach a trial. VIRTUAL_ENV is the one that has
-# actually caused trouble: a trial log shows the agent reading
-# "warning: VIRTUAL_ENV=... does not match the project environment path .venv
-# and will be ignored" in its own tool output, because the harness passed the
-# launching shell's environment through wholesale. A benchmark whose result
-# depends on which shell started it is not reproducible.
-LEAKY_ENV = (
-    "VIRTUAL_ENV",
-    "PYTHONHOME",
-    "PYTHONPATH",
-    "CONDA_PREFIX",
-    "CONDA_DEFAULT_ENV",
-    "UV_PROJECT_ENVIRONMENT",
-)
-
-
-def harness_venv_bin() -> pathlib.Path | None:
-    """The `bin/` of the virtualenv running this harness, or None outside one."""
-    if sys.prefix == sys.base_prefix:
-        return None
-    return pathlib.Path(sys.prefix) / "bin"
+# Re-exported from env_scrub so run.py and grade.py share one list (#1601).
+LEAKY_ENV = env_scrub.LEAKY_ENV
+harness_venv_bin = env_scrub.harness_venv_bin
+clean_env = env_scrub.clean_env
 
 
 def trial_path(path: str, worktree=None) -> str:
-    """PATH for the agent: the harness's venv out, the trial's own venv first.
+    """PATH for the agent and oracle: harness venv out, trial venv first.
 
     #579. `uv run` puts the harness's `.venv/bin` first on PATH, and the agent
     inherited it, so `python` meant the HARNESS's interpreter. In the legacy
@@ -2521,33 +2513,7 @@ def trial_path(path: str, worktree=None) -> str:
     The trial's `.venv` is what `prepare_env` built from the target's own
     lockfile (`uv sync --frozen`), so it is the environment the task is about.
     """
-    parts = [p for p in path.split(os.pathsep) if p]
-    harness = harness_venv_bin()
-    if harness is not None:
-        parts = [p for p in parts if pathlib.Path(p) != harness]
-    if worktree is not None:
-        venv_bin = pathlib.Path(worktree) / ".venv" / "bin"
-        if venv_bin.is_dir():
-            parts = [str(venv_bin), *[p for p in parts if p != str(venv_bin)]]
-    return os.pathsep.join(parts)
-
-
-def clean_env() -> dict[str, str]:
-    """`os.environ` with the shell state in LEAKY_ENV removed.
-
-    Both the step that BUILDS a trial's virtualenv and the step that runs the
-    agent in it need this. Scrubbing only the second was a real gap: with
-    `UV_PROJECT_ENVIRONMENT` set in the calling shell, `prepare_env`'s
-    `uv sync` puts the trial's venv wherever that points, so `<trial>/.venv`
-    never exists and the agent has no `python` at all -- #579's failure
-    arriving through the other door. Found running the harness in a container
-    (#611), where the variable is set deliberately to keep the harness off the
-    host's virtualenv.
-    """
-    env = dict(os.environ)
-    for key in LEAKY_ENV:
-        env.pop(key, None)
-    return env
+    return env_scrub.scrub_path(path, worktree, harness=harness_venv_bin())
 
 
 #: #719: `swift` for the agent, first on the trial PATH on macOS. SwiftPM
