@@ -1128,7 +1128,10 @@ the turn with the chat heartbeat when it is due (§3a).
   on the head and not the worker downloads it again at launch, so copy it to
   the worker first. **The head's `nfs-server` is off** (operator, 2026-12-06:
   "Stop the nfs server."). A recipe's NFS option needs it, so start it, or a
-  recipe's own NFS container, only on the operator's word. Copies between the
+  recipe's own NFS container, only on the operator's word. `rpcbind` and
+  `rpc.statd` still run, and `/etc/exports` still exports the Hugging Face
+  cache, so a start exports it at once
+  ([runbook](../docs/dgx-spark-runbook.md#a-related-trap-two-recipes-nfs-servers-on-one-head)). Copies between the
   nodes go over the CX7 names with `aes128-gcm` and parallel streams.
 - **Step 9.** `make_next.py --platform nvidia`; keep the issues with
   `hardware:Cortex-X925-GB10-x2`.

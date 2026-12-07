@@ -334,7 +334,12 @@ rpcbind
 step 1). Do not start it, and do not start a recipe's own NFS container,
 without the operator's word. Until then, copy weights to the worker over the
 fabric (AGENTS.md: download once, copy node to node, sha256 on both nodes),
-and set a recipe's NFS option off.
+and set a recipe's NFS option off. **It is only partly off:** `rpcbind` and
+`rpc.statd`, which `nfs-server` started, still ran on 2026-12-07, and
+`/etc/exports` still exports the Hugging Face cache to the worker (#1168), so
+a start of `nfs-server` exports it at once. Check with
+`systemctl is-active nfs-server rpcbind rpc-statd` and `cat /etc/exports`.
+Change neither on your own; the operator decides.
 Stop a recipe's NFS server while its clients are still healthy, before you
 remove the worker's mounts.
 

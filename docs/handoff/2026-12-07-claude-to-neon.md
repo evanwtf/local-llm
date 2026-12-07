@@ -67,8 +67,9 @@ config):
 8. The TensorFold Hugging Face org: model count, TFQ/TFP repo count, and any
    new non-MLX GLM repo. Known: `TensorFold/GLM-5.3-TFQ-Ultra-4.50bpw` and
    `TensorFold/GLM-5.3-TFQ-4.50` (full GLM-5.3, not Flash; not approved).
-9. `systemctl is-active nfs-server` on the head: it must read `inactive`
-   (§5).
+9. On the head, `systemctl is-active nfs-server rpcbind rpc-statd` and
+   `cat /etc/exports`. `nfs-server` must read `inactive`. NFS is only partly
+   off: see §5.
 
 Then: `scripts/cluster_heartbeat.py --set` with a `task` line that starts
 `idle:` and says why; `scripts/heartbeat.py --tick`;
@@ -123,6 +124,9 @@ does not use `--armed`, so ignore the "Loop expiring" flag if it shows.
      (`scripts/hf_pinned_fetch.py --verify-only` on the worker).
   5. The worker needs the same TensorFold release (#1632). The two-node
      launcher passes the rank key and checks it on both nodes (PR #1621).
+     The key is the TensorFold rank secret in 1Password; see evanwtf/baseline
+     `facts/secrets.toml`. Check it by metadata only; never hash or print
+     it, and never write or rotate it.
 
 ### #1624: Qwen4-35B-A3B TFQ-4.60 (approved revision deleted)
 
@@ -246,6 +250,15 @@ app update, `sudo`) or on an M5 Max session. Not this operator's queue.
 server."). A two-node recipe that wants NFS needs Evan's go first; copy
 weights over the fabric instead.
 
+**NFS is only partly off.** `nfs-server` started `rpcbind` and `rpc.statd`,
+and stopping it did not stop them: on 2026-12-07 `rpcbind` still listened on
+port 111 and `rpc.statd` on a high port. `/etc/exports` still exports the
+Hugging Face cache (`~/.cache/huggingface`) to the worker (#1168), so a start
+of `nfs-server` exports it again at once. Check each tick:
+`systemctl is-active nfs-server rpcbind rpc-statd` and `cat /etc/exports`.
+Do not stop `rpcbind` or `rpc.statd`, and do not edit `/etc/exports`, on your
+own: Evan decides whether his order covers them (filed privately).
+
 These rules are in the opener (§10) and `CONVENTIONS.md`.
 
 ## 6. Claude-only mechanisms and what Neon does instead
@@ -304,7 +317,11 @@ answers.
 4. **One-Spark stacks on the worker.** An older practice routed one-Spark
    stacks at 80% memory or more to the worker. AGENTS.md retired one-Spark
    testing on 2026-10-23. **Current practice: AGENTS.md (two Sparks only).**
-5. **#1624:** approve revision `ecc9af014a` (44.4 GB, TFP6, named by no
+5. **NFS leftovers.** Does "Stop the nfs server." also cover `rpcbind`,
+   `rpc.statd` and the cache export in `/etc/exports` (§5)? Filed privately.
+   **Current practice: leave them as they are, and never start
+   `nfs-server`.**
+6. **#1624:** approve revision `ecc9af014a` (44.4 GB, TFP6, named by no
    TensorFold release) for the same one-GB10 check on TensorFold 1.3.10? If
    yes, the procedure is in §3.
 
