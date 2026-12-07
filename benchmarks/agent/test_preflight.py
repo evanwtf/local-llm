@@ -1002,6 +1002,64 @@ def test_a_model_server_is_not_a_sampler():
     assert "ds4-server" not in " ".join(preflight.samplers(SAMPLER_PS))
 
 
+#: Live `ps -eo pid,rss,etime,command` lines from the DGX head with the
+#: sparkDash container running (#1530, 2026-12-07).
+SPARKDASH_PS = """\
+  PID    RSS  ELAPSED COMMAND
+ 3466  51800 05:22:05 node --watch server/index.js
+ 3982 137612 05:22:05 /usr/local/bin/node server/index.js
+ 5100   3100 00:10:00 sh -c grep "node server/index.js" /tmp/out
+"""
+
+
+def test_sparkdash_is_declared_from_its_container_without_duplicates():
+    """#1530: sparkDash runs as root inside the `sparkDash` container so
+    /proc/<pid>/cwd is unreadable; container detection names it once."""
+    got = preflight.samplers(
+        SPARKDASH_PS,
+        containers=[("sparkDash", 3466)],
+        cwd_of=lambda _pid: "/app",
+    )
+    assert got == ["sparkDash (pid 3466)"]
+
+
+def test_sparkdash_is_declared_from_ps_when_cwd_is_app():
+    """#1530: fallback when running outside Docker or where /proc/<pid>/cwd is readable."""
+    got = preflight.samplers(
+        SPARKDASH_PS,
+        cwd_of=lambda pid: "/app" if pid == 3982 else None,
+    )
+    assert got == ["sparkDash (pid 3982)"]
+
+
+def test_unrelated_node_or_shell_is_not_sparkdash():
+    assert (
+        preflight.samplers(SPARKDASH_PS, cwd_of=lambda _pid: "/home/user/other") == []
+    )
+    assert preflight.samplers(SPARKDASH_PS, cwd_of=lambda _pid: None) == []
+    shell_only = (
+        "  PID    RSS  ELAPSED COMMAND\n"
+        ' 5100   3100 00:10:00 sh -c grep "node server/index.js" /tmp/out\n'
+    )
+    assert preflight.samplers(shell_only, cwd_of=lambda _pid: "/app") == []
+
+
+def test_docker_sampler_containers_reads_running_sparkdash_and_degrades_without_docker():
+    def stub(argv):
+        if argv[:2] == ["docker", "ps"]:
+            return "prometheus\nsparkDash\n"
+        if argv[:2] == ["docker", "inspect"] and argv[-1] == "sparkDash":
+            return "3466\n"
+        raise AssertionError(f"unexpected argv: {argv}")
+
+    assert preflight.docker_sampler_containers(capture=stub) == [("sparkDash", 3466)]
+
+    def no_docker(_argv):
+        raise FileNotFoundError("docker")
+
+    assert preflight.docker_sampler_containers(capture=no_docker) == []
+
+
 def test_the_metal_equivalence_report_is_silent_off_macos(monkeypatch, caplog):
     monkeypatch.setattr(preflight.sys, "platform", "linux")
     monkeypatch.setattr(

@@ -621,20 +621,117 @@ def parse_ps(text: str, markers: Sequence[str] = INFERENCE) -> list[Proc]:
 #: it. A sampler here is not refused. It is named on the row's `env.samplers`,
 #: so a later reader can split runs that had one from runs that did not.
 SAMPLERS = ("monitord",)
+#: Containerized background samplers matched by running Docker container name
+#: (#1530). sparkDash runs as `node server/index.js` inside the `sparkDash`
+#: container as root, so its `/proc/<pid>/cwd` is unreadable to a non-root user
+#: and executable-basename matching on `node` would be too broad.
+SAMPLER_CONTAINERS = ("sparkDash",)
+_SPARKDASH_ENTRY = "server/index.js"
+_SPARKDASH_CWD = "/app"
 
 
-def samplers(ps_text: str) -> list[str]:
+def _is_sparkdash_node(command: str) -> bool:
+    """True for `node ... server/index.js` (sparkDash's server process, #1530)."""
+    parts = command.split()
+    if len(parts) < 2:
+        return False
+    if pathlib.PurePath(parts[0]).name != "node":
+        return False
+    return _SPARKDASH_ENTRY in parts[1:]
+
+
+def _proc_cwd(pid: int) -> str | None:
+    """The working directory of `pid` on Linux, or None when unreadable."""
+    try:
+        return os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        return None
+
+
+def docker_sampler_containers(
+    capture: Callable[[list[str]], str] | None = None,
+) -> list[tuple[str, int]]:
+    """Running Docker containers that match `SAMPLER_CONTAINERS`, as `(name, pid)`.
+
+    Degrades to an empty list when Docker is absent, unreachable, or times out:
+    a sampler census must never fail on a machine without Docker (macOS, CI).
+    """
+    run_cmd = _capture if capture is None else capture
+    canonical = {name.lower(): name for name in SAMPLER_CONTAINERS}
+    try:
+        names = run_cmd(["docker", "ps", "--format", "{{.Names}}"])
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    found: list[tuple[str, int]] = []
+    for raw in names.splitlines():
+        name = raw.strip()
+        if not name or name.lower() not in canonical:
+            continue
+        pid = 0
+        try:
+            pid_text = run_cmd(["docker", "inspect", "-f", "{{.State.Pid}}", name])
+            pid = int(pid_text.strip())
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            pid = 0
+        found.append((canonical[name.lower()], pid))
+    return found
+
+
+def samplers(
+    ps_text: str,
+    containers: Sequence[tuple[str, int]] = (),
+    cwd_of: Callable[[int], str | None] | None = None,
+) -> list[str]:
     """The known samplers running now, as `name (pid N)`, from `ps -eo ...`.
 
     The match is on the executable, as in `parse_ps`: a shell that only
-    mentions a sampler in its arguments is not one.
+    mentions a sampler in its arguments is not one. Containerized samplers
+    (`SAMPLER_CONTAINERS`, #1530) come from `containers`; when `sparkDash` is
+    not already matched by container name, a `node ... server/index.js` line
+    whose `cwd_of(pid)` is `/app` also counts.
     """
-    found = []
+    found: list[str] = []
+    seen_names: set[str] = set()
     for proc in parse_ps(ps_text, markers=SAMPLERS):
         binary = pathlib.PurePath(proc.command.split()[0]).name
         if binary in SAMPLERS:
             found.append(f"{binary} (pid {proc.pid})")
+            seen_names.add(binary.lower())
+    canonical = {name.lower(): name for name in SAMPLER_CONTAINERS}
+    for raw_name, pid in containers:
+        key = raw_name.strip().lower()
+        if key not in canonical or key in seen_names:
+            continue
+        label = canonical[key]
+        found.append(f"{label} (pid {pid})" if pid > 0 else label)
+        seen_names.add(key)
+    if "sparkdash" not in seen_names and cwd_of is not None:
+        for line in ps_text.splitlines()[1:]:
+            parts = line.split(None, 3)
+            if len(parts) < 4:
+                continue
+            pid_s, _rss, _etime, command = parts
+            if not _is_sparkdash_node(command):
+                continue
+            try:
+                pid = int(pid_s)
+            except ValueError:
+                continue
+            if cwd_of(pid) == _SPARKDASH_CWD:
+                found.append(f"sparkDash (pid {pid})")
+                seen_names.add("sparkdash")
+                break
     return found
+
+
+def detect_samplers(ps_text: str | None = None) -> list[str]:
+    """Live background samplers on this machine, combining `ps` and Docker (#1530)."""
+    text = (
+        _capture(["ps", "-eo", "pid,rss,etime,command"]) if ps_text is None else ps_text
+    )
+    if not text:
+        return []
+    return samplers(text, containers=docker_sampler_containers(), cwd_of=_proc_cwd)
 
 
 def parse_lsof(text: str) -> dict[int, int]:
@@ -2116,10 +2213,10 @@ def main() -> int:
 
     report = inspect()
     log_report(report)
-    # #214: name a known sampler, so it is declared before a batch, not found
-    # 20 hours into one. Never refuses.
+    # #214, #1530: name a known sampler, so it is declared before a batch, not
+    # found 20 hours into one. Never refuses.
     try:
-        found = samplers(_capture(["ps", "-eo", "pid,rss,etime,command"]))
+        found = detect_samplers()
     except ValueError:
         found = []
     if found:
