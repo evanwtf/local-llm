@@ -1535,9 +1535,16 @@ def serving_tensorfold(models, inspect_all=_docker_inspect_all):
         got["tensorfold"] = lines[-1].strip()
     else:
         # The Zig engine (#919) has no Python package, so the import fails;
-        # the recipe stamps its commit on the image instead (#680 finding 22).
-        commit = _image_label(cid, TENSORFOLD_ZIG_LABEL) or _image_label(
-            cid, TENSORFOLD_REF_LABEL
+        # the recipe stamps its commit on the image instead (#680 finding 22,
+        # #1358, #1401).
+        labels = _image_labels(cid)
+        commit = next(
+            (
+                v.strip()
+                for key in TENSORFOLD_COMMIT_LABELS
+                if isinstance(v := labels.get(key), str) and v.strip()
+            ),
+            None,
         )
         if commit:
             got["tensorfold"] = f"zig@{commit[:12]}"
@@ -1647,12 +1654,19 @@ def serving_tandemllm(models):
 
 #: The label jayleaton/deepseek-v41-tensorfold-spark puts the engine commit in.
 TENSORFOLD_ZIG_LABEL = "org.tensorfold.zig-commit"
+# Newer jayleaton/deepseek-v41-tensorfold-spark builds stamp it here (#1401).
+TENSORFOLD_REVISION_LABEL = "org.tensorfold.revision"
 # MiaAI's 1104 recipe stamps the engine commit under this key instead (#1358).
 TENSORFOLD_REF_LABEL = "tf.ref"
+TENSORFOLD_COMMIT_LABELS = (
+    TENSORFOLD_ZIG_LABEL,
+    TENSORFOLD_REVISION_LABEL,
+    TENSORFOLD_REF_LABEL,
+)
 
 
-def _image_label(cid: str, key: str) -> str | None:
-    """One label of a running container's image, or None if unreadable."""
+def _image_labels(cid: str) -> dict[str, Any]:
+    """The labels of a running container's image, or {} if unreadable."""
     try:
         out = subprocess.run(
             ["docker", "inspect", "--format", "{{json .Config.Labels}}", cid],
@@ -1664,8 +1678,13 @@ def _image_label(cid: str, key: str) -> str | None:
         ).stdout
         labels = json.loads(out)
     except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    value = labels.get(key) if isinstance(labels, dict) else None
+        return {}
+    return labels if isinstance(labels, dict) else {}
+
+
+def _image_label(cid: str, key: str) -> str | None:
+    """One label of a running container's image, or None if unreadable."""
+    value = _image_labels(cid).get(key)
     return value.strip() or None if isinstance(value, str) else None
 
 
