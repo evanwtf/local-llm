@@ -26,4 +26,4 @@
 2026-09-10T22:45:31-0400 INFO [c395803@M5-Max-128GB none pld=n/a]   **Verified** 2026-09-11: post exists, authored by @antirez, posted Thu Sep 10 20:08:27 +0000 2026.
 2026-09-10T22:45:31-0400 INFO [c395803@M5-Max-128GB none pld=n/a]   **Verified** 2026-09-11: post exists, authored by @antirez, posted Thu Sep 10 21:41:42 +0000 2026.
 2026-09-10T22:45:31-0400 INFO [c395803@M5-Max-128GB none pld=n/a]   **Verified** 2026-09-11: post exists, authored by @antirez, posted Thu Sep 10 09:21:33 +0000 2026.
-2026-09-10T22:45:31-0400 INFO [c395803@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260911T024530Z.log
+2026-09-10T22:45:31-0400 INFO [c395803@M5-Max-128GB none pld=n/a] log: logs/sweeps/verify-posts-M5-Max-128GB-20260911T024530Z.log

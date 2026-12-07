@@ -178,4 +178,4 @@
 2026-09-20T06:15:50-0400 INFO [13f9356@M5-Max-128GB none pld=n/a]    PR #845 feat: Add Needle 3 as a shoji chat-via-message backend
 2026-09-20T06:15:50-0400 INFO [13f9356@M5-Max-128GB none pld=n/a]    PR #796 Metal 4
 2026-09-20T06:15:50-0400 INFO [13f9356@M5-Max-128GB none pld=n/a] 
-2026-09-20T06:15:50-0400 INFO [13f9356@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260920T101526Z.log
+2026-09-20T06:15:50-0400 INFO [13f9356@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260920T101526Z.log

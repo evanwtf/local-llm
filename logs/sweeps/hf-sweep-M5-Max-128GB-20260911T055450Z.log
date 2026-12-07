@@ -28,4 +28,4 @@
 2026-09-11T01:54:51-0400 INFO [d8c9adb@M5-Max-128GB none pld=n/a] 6 result(s) hidden as unloadable on Metal (NVFP4/FP8/ROCm/AWQ/GPTQ/EXL). Re-run with --all to see them.
 2026-09-11T01:54:51-0400 INFO [d8c9adb@M5-Max-128GB none pld=n/a] 
 Legend:  (blank) loads here   ? unclassified, check it   x hidden
-2026-09-11T01:54:51-0400 INFO [d8c9adb@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/hf-sweep-M5-Max-128GB-20260911T055450Z.log
+2026-09-11T01:54:51-0400 INFO [d8c9adb@M5-Max-128GB none pld=n/a] log: logs/sweeps/hf-sweep-M5-Max-128GB-20260911T055450Z.log

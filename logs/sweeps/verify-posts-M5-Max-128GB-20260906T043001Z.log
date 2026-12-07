@@ -48,4 +48,4 @@
 2026-09-06 00:30:03,491 INFO [ef24ebd@M5-Max-128GB]   **Verified** 2026-09-06: post exists, authored by @Brooooook_lyn, posted Mon Aug 17 11:45:22 +0000 2026.
 2026-09-06 00:30:03,491 INFO [ef24ebd@M5-Max-128GB]   **Verified** 2026-09-06: post exists, authored by @Brooooook_lyn, posted Wed Aug 19 17:12:34 +0000 2026.
 2026-09-06 00:30:03,491 INFO [ef24ebd@M5-Max-128GB]   **Verified** 2026-09-06: post exists, authored by @Brooooook_lyn, posted Sat Aug 15 06:13:55 +0000 2026.
-2026-09-06 00:30:03,491 INFO [ef24ebd@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260906T043001Z.log
+2026-09-06 00:30:03,491 INFO [ef24ebd@M5-Max-128GB] log: logs/sweeps/verify-posts-M5-Max-128GB-20260906T043001Z.log

@@ -58,4 +58,4 @@
 2026-09-21T00:07:49-0400 INFO [300c189@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-09-21: post exists, authored by @MiaAI_lab, posted Sun Sep 20 12:27:51 +0000 2026.
 2026-09-21T00:07:49-0400 INFO [300c189@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-09-21: post exists, authored by @MarkusEicher70, posted Sun Sep 20 19:38:49 +0000 2026.
 2026-09-21T00:07:49-0400 INFO [300c189@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-09-21: post exists, authored by @Oluwaphilemon1, posted Mon Sep 21 00:21:06 +0000 2026.
-2026-09-21T00:07:49-0400 INFO [300c189@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/verify-posts-Cortex-X925-GB10-20260921T040746Z.log
+2026-09-21T00:07:49-0400 INFO [300c189@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/verify-posts-Cortex-X925-GB10-20260921T040746Z.log

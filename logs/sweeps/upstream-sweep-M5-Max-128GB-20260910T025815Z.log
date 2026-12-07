@@ -235,4 +235,4 @@
 2026-09-09T22:58:39-0400 INFO [be1a066@M5-Max-128GB none pld=n/a]    PR #816 Power & Latency Collection
 2026-09-09T22:58:39-0400 INFO [be1a066@M5-Max-128GB none pld=n/a]    PR #814 Dflash v2
 2026-09-09T22:58:39-0400 INFO [be1a066@M5-Max-128GB none pld=n/a] 
-2026-09-09T22:58:39-0400 INFO [be1a066@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260910T025815Z.log
+2026-09-09T22:58:39-0400 INFO [be1a066@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260910T025815Z.log

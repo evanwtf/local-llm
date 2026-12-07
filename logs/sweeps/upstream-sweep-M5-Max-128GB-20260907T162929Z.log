@@ -146,4 +146,4 @@
 2026-09-07 12:29:42,091 INFO [70866b7@M5-Max-128GB] == trymirai/uzu -- Apple-only Rust engine, reachable by pip; claims 2x MTPLX (#134)
 2026-09-07 12:29:42,091 INFO [70866b7@M5-Max-128GB]    (quiet)
 2026-09-07 12:29:42,091 INFO [70866b7@M5-Max-128GB] 
-2026-09-07 12:29:42,091 INFO [70866b7@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260907T162929Z.log
+2026-09-07 12:29:42,091 INFO [70866b7@M5-Max-128GB] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260907T162929Z.log

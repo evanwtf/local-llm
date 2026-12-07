@@ -66,4 +66,4 @@
 2026-09-05 16:47:54,328 INFO [7fabaf9@M5-Max-128GB]   **Verified** 2026-09-05: post exists, authored by @trymirai, posted Thu Sep 03 15:23:05 +0000 2026.
 2026-09-05 16:47:54,328 INFO [7fabaf9@M5-Max-128GB]   **Verified** 2026-09-05: post exists, authored by @UnslothAI, posted Fri Sep 04 12:32:03 +0000 2026.
 2026-09-05 16:47:54,328 INFO [7fabaf9@M5-Max-128GB]   **Verified** 2026-09-05: post exists, authored by @YJesus, posted Sat Aug 29 23:36:45 +0000 2026.
-2026-09-05 16:47:54,328 INFO [7fabaf9@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260905T204751Z.log
+2026-09-05 16:47:54,328 INFO [7fabaf9@M5-Max-128GB] log: logs/sweeps/verify-posts-M5-Max-128GB-20260905T204751Z.log

@@ -525,7 +525,7 @@ def main() -> int:
             unusable,
         )
     logger.info("\nLegend:  (blank) loads here   ? unclassified, check it   x hidden")
-    logger.info("log: %s", log_file)
+    logger.info("log: %s", provenance.display_path(log_file))
     return 0
 
 

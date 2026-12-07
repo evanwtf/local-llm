@@ -16,4 +16,4 @@
 2026-09-07 12:34:57,039 INFO [70866b7-dirty@M5-Max-128GB]   **Verified** 2026-09-07: post exists, authored by @ivanfioravanti, posted Sun Sep 06 23:10:08 +0000 2026.
 2026-09-07 12:34:57,039 INFO [70866b7-dirty@M5-Max-128GB]   **Verified** 2026-09-07: post exists, authored by @ivanfioravanti, posted Sun Sep 06 23:26:43 +0000 2026.
 2026-09-07 12:34:57,039 INFO [70866b7-dirty@M5-Max-128GB]   **Verified** 2026-09-07: post exists, authored by @ivanfioravanti, posted Mon Sep 07 02:14:39 +0000 2026.
-2026-09-07 12:34:57,039 INFO [70866b7-dirty@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260907T163456Z.log
+2026-09-07 12:34:57,039 INFO [70866b7-dirty@M5-Max-128GB] log: logs/sweeps/verify-posts-M5-Max-128GB-20260907T163456Z.log

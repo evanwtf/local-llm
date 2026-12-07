@@ -15,4 +15,4 @@
 2026-09-08 07:03:20,501 INFO [49f5cfa@M5-Max-128GB mlx-serve/unknown pld=on]   **Verified** 2026-09-08: post exists, authored by @UHk175F94117434, posted Tue Sep 08 09:05:38 +0000 2026.
 2026-09-08 07:03:20,501 INFO [49f5cfa@M5-Max-128GB mlx-serve/unknown pld=on]   **Verified** 2026-09-08: post exists, authored by @mylifcc, posted Tue Sep 08 10:26:14 +0000 2026.
 2026-09-08 07:03:20,501 INFO [49f5cfa@M5-Max-128GB mlx-serve/unknown pld=on]   **Verified** 2026-09-08: post exists, authored by @zhangJoe21559, posted Tue Sep 08 08:27:42 +0000 2026.
-2026-09-08 07:03:20,501 INFO [49f5cfa@M5-Max-128GB mlx-serve/unknown pld=on] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260908T110319Z.log
+2026-09-08 07:03:20,501 INFO [49f5cfa@M5-Max-128GB mlx-serve/unknown pld=on] log: logs/sweeps/verify-posts-M5-Max-128GB-20260908T110319Z.log

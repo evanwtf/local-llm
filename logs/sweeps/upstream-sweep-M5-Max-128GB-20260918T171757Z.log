@@ -199,4 +199,4 @@
 2026-09-18T13:18:23-0400 INFO [62e6a2f@M5-Max-128GB none pld=n/a] == trymirai/uzu -- Apple-only Rust engine, reachable by pip; claims 2x MTPLX (#134)
 2026-09-18T13:18:23-0400 INFO [62e6a2f@M5-Max-128GB none pld=n/a]    PR #827 A8W8/4 optimizations and improvements
 2026-09-18T13:18:23-0400 INFO [62e6a2f@M5-Max-128GB none pld=n/a] 
-2026-09-18T13:18:23-0400 INFO [62e6a2f@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm-wt-499/logs/sweeps/upstream-sweep-M5-Max-128GB-20260918T171757Z.log
+2026-09-18T13:18:23-0400 INFO [62e6a2f@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260918T171757Z.log

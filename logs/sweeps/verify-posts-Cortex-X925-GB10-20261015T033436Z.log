@@ -10,4 +10,4 @@
 2026-10-14T23:34:36-0400 INFO [498d8ba-dirty@Cortex-X925-GB10 none pld=n/a] Paste onto the issue:
 2026-10-14T23:34:36-0400 INFO [498d8ba-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-15: post exists, authored by @AutoTrustAI, posted Thu Oct 15 02:40:57 +0000 2026.
 2026-10-14T23:34:36-0400 INFO [498d8ba-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-15: post exists, authored by @techowknow, posted Thu Oct 15 03:14:06 +0000 2026.
-2026-10-14T23:34:36-0400 INFO [498d8ba-dirty@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/verify-posts-Cortex-X925-GB10-20261015T033436Z.log
+2026-10-14T23:34:36-0400 INFO [498d8ba-dirty@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/verify-posts-Cortex-X925-GB10-20261015T033436Z.log

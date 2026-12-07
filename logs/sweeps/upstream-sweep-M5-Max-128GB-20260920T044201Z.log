@@ -175,4 +175,4 @@
 2026-09-20T00:42:23-0400 INFO [80773a2@M5-Max-128GB none pld=n/a]    Swift bindings blind hotfix (#842)
 2026-09-20T00:42:23-0400 INFO [80773a2@M5-Max-128GB none pld=n/a]    PR #796 Metal 4
 2026-09-20T00:42:23-0400 INFO [80773a2@M5-Max-128GB none pld=n/a] 
-2026-09-20T00:42:23-0400 INFO [80773a2@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260920T044201Z.log
+2026-09-20T00:42:23-0400 INFO [80773a2@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260920T044201Z.log
