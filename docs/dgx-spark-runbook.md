@@ -9,6 +9,12 @@ For the fabric and two-node launches, read
 [`dgx-cluster-howto.md`](dgx-cluster-howto.md). The agent session routine on
 the head is in [`hardware/agent-opener-prompt.md`](../hardware/agent-opener-prompt.md), §10.
 
+**Rows before 2026-09-22T04:13-0400 are one Spark.** The cluster ledger
+(`hardware/Cortex-X925-128GB-GB10-x2/results.jsonl`) starts then. Read an
+older DGX row, issue or recipe number as one node (with the client on the same
+box unless the row says `topology=remote`), and compare it with a two-node row
+only as "one Spark against two".
+
 ## Is the machine working? Power, not utilization
 
 **`nvidia-smi --query-gpu=utilization.gpu` is wrong in both directions here.**
@@ -134,6 +140,10 @@ sparkDash binds `127.0.0.1` on purpose too: its write actions run as root on
 the head ([below](#sparkdash-a-second-view-loopback-only-1206)).
 
 ## Before and after a launch
+
+**No browser on the DGX nodes.** Do not launch a browser (headless or not) to
+render or check a page. Check a page's script with `node --check` and fetch
+the deployed URL.
 
 ```sh
 uv run python scripts/machine_health.py boot                  # rebooted since last check?

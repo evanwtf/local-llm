@@ -573,6 +573,41 @@ symlinks, and a directory check passes (#721).
 `find -L <snapshot> -name '*.safetensors' -size +100M | wc -l` must equal the
 shard count. Copy with `rsync -L`, as in gotcha 24.
 
+### 26. `hf` login can break a recipe's NFS check — **HIT**
+
+`hf auth login` sets the Hugging Face cache directory to mode 700. A recipe's
+NFS check runs as root, which the export maps to an unprivileged user, so it
+cannot read the cache and fails. Mode 755 on the cache directory fixes it (711
+is not enough); token files stay 600. (The head's `nfs-server` is off since
+2026-12-06; see gotcha 21.)
+
+### 27. A squashed revision returns "File not found in repository" — **HIT**
+
+When an upstream repository rewrites its history, `hf download --revision
+<sha>` fails with that message and LFS objects at the old revision return
+HTTP 403. It means the revision is gone, not a transient error (#1624). The
+approval does not carry to the new revision
+([`approved-sources.md`](approved-sources.md)). A renamed repository can fail
+the same way at a revision that still exists; `scripts/hf_pinned_fetch.py`
+fetches it over plain resolve URLs and verifies every file.
+
+### 28. `docker --memory` does not cap GPU memory on GB10 — **HIT**
+
+The pool is unified; a container limit does not bound CUDA allocations. Guard
+on `MemAvailable` (gotcha 1).
+
+### 29. Copying a registry image with `docker save | docker load` doubles its size on the worker — **HIT**
+
+The containerd snapshotter keeps the uncompressed layers beside the snapshots:
+72 GB for a 35 GB image (#383). Pull a registry image on each node instead.
+Use save and load only for a locally built image, with about twice its size
+free on the worker.
+
+### 30. gpt-oss needs its tokenizer vocabulary pre-seeded — **HIT**
+
+vLLM cannot download the harmony/o200k vocabulary at request time; seed the
+tiktoken cache before the launch.
+
 ## Verification checklist
 
 Run it top to bottom after any change to either node. Do not skip a line

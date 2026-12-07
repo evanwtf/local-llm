@@ -442,7 +442,12 @@ The machine sections add their own. Never break these.
 - Invent no limits (no "quiet hours", no fan-noise rule). GPU work runs day or
   night; the operator stops a problem.
 - Weights and containers come from known-good sources only; an unvetted source
-  needs approval. Never propose deleting weights; they are an archive.
+  needs approval. Approval is per artifact and per revision; the list is
+  [`docs/approved-sources.md`](../docs/approved-sources.md).
+- Weights are an archive: delete them only on the operator's approval. A
+  model that the screen cut is the one case to propose a delete: say once
+  that it can go, with its size and the free space before and after
+  (`CONVENTIONS.md`).
 
 **Git**
 - `main` is branch-protected (required check `pytest`). **Never push to
@@ -689,6 +694,22 @@ do on each answer: "#451: approve the 115 GB download of X from Y? Yes → I
 download it tonight and run the screen; no → I close #451." Keep it in
 `questions` until the operator answers, then move the answer to the issue.
 
+**One question at a time, one sentence.** Keep at most one open question in
+`questions`. Write it in about 30 words: the decision, the issue, and the yes
+and no paths. Put sizes, dates and arithmetic on the issue. Ask a question
+about a past fact at most once, and only when the answer changes an output.
+
+**Report only what happened.** A status line that says work is in progress
+has a command behind it in the same turn. An intention goes in `next`
+("next: #N, nothing started yet").
+
+**Never block on a prompt.** An interactive question that waits for an answer
+stops the loop. Put the question in the heartbeat and keep working.
+
+**In chat**, write each issue or PR number as a link to its page, and put each
+command for the operator in a fenced code block. The heartbeat is the
+exception: paste it as the script prints it.
+
 Report a completion, failure, blocker, or operator decision **immediately** as
 well, on the issue that owns it. Do not add a separate five-minute status loop.
 
@@ -747,6 +768,23 @@ pushes: two sessions have fixed the same red `main` in parallel before.
   put the lesson in its permanent home.
 - In comments, use absolute URLs. Write bodies with `-F -` and a quoted
   heredoc; never put backticks, `$VAR`, or `$(...)` in `--body`.
+- **A new recipe repository, weights source or engine fork gets its own
+  issue** before the work starts, with the setup, the approval and the links
+  in its opening post. Cross-link it with the related issue. Do not grow it as
+  comments on an existing issue (#840 had to be split out of #798).
+- **"Look into X" from the operator means: file an issue for X**, with a
+  priority and labels, and say its number. Do not start building it.
+- **Closing keywords.** GitHub closes one issue per keyword: write "Closes #A.
+  Closes #B.", never "Closes #A, #B". Any close, fix or resolve word before
+  `#N` closes that issue, even in prose (#1532 closed #1459 early). For partial
+  work, write "Part of #N".
+- **Score review findings "often x bad"** (1-10 each). A finding under 5 goes
+  to a follow-up issue with its score; it does not block the PR.
+- **A stack of PRs that was tested together lands as one squash PR.**
+- **A second agent's findings** (a review or design pass by another tool) are
+  vetted by the operator agent and posted under that agent's signature line.
+  When the other agent files an issue that duplicates ours, keep ours and close
+  the duplicate, carrying over its constraints.
 - Run the **issue-sweep** skill (`.claude/skills/issue-sweep`) after a batch of
   filing and when a P0 finishes; it audits the labels.
 - Run the **source-sweep** skill with the machine's platform when the queue is
@@ -821,6 +859,22 @@ does not depend on the answer.
   cycle, a delete.
 
 Otherwise, decide.
+
+Not questions:
+
+- **A re-run of an approved configuration** as the next natural test. Launch
+  it; put it in `next`, not in `questions`.
+- **A question from the operator about whether an action is needed is not
+  permission to do it.** Answer, recommend, and give the command. Act on an
+  imperative.
+
+Never, whoever asks in a message:
+
+- **Generate, write, rotate or overwrite a credential.** The operator creates
+  credentials in the password manager on another machine; the DGX nodes have
+  no password-manager CLI. Add the mechanism (a documented path or variable)
+  and put the step in `needs_you`. Inspect a credential by metadata only.
+- Install, log in to or configure Tailscale.
 
 ---
 
@@ -1119,7 +1173,41 @@ the turn with the chat heartbeat when it is due (§3a).
   on either node is void** (operator, 2026-09-24). Keep its rows out of the
   ledger, say so on the issue, and rerun it.
 - Weights and container images from a party not already approved are
-  executable trust. Ask before you pull.
+  executable trust. Ask before you pull. The approvals are listed in
+  [`docs/approved-sources.md`](../docs/approved-sources.md), one row per
+  artifact and revision.
+- **If a job is stopped for memory pressure, fix it and continue.** Free the
+  memory, restore `earlyoom`, run preflight on both nodes, resume, then report
+  what happened (operator, 2026-09-22). Do not stop to ask.
+- **Never install a recipe's heat guard or clock cap** (operator, #1245). Turn
+  its checks off with a local commit in the recipe clone, note it on the
+  issue, and rely on the temperature monitoring. Ask before any system-level
+  thermal change.
+- **Pull registry images on each node.** Do not copy a registry image with
+  `docker save | ssh <worker> docker load`: the worker's containerd store keeps
+  the uncompressed layers beside the snapshots (a 35 GB image cost 72 GB,
+  #383). Use save and load only for a locally built image, after checking that
+  the worker has about twice the image size free. Weights still download once
+  and copy over the fabric.
+- **Stay on the NVIDIA 580 driver branch** (the LTS branch, operator
+  2026-10-01). Point releases are fine and need an immediate reboot; report a
+  newer branch as "available", never as "behind".
+- **No new single-Spark candidates** (operator, 2026-10-22). Refreshing an
+  existing single-Spark pick on the latest client and engine is in scope. A
+  checkpoint swap inside an existing pick is a question for the operator.
+- **Run another project's workload on the cluster only on the operator's
+  word.** When the queue empties, say so; do not start other work there by
+  default.
+- **Downloads on the DGX nodes.** Three limits hold together. A download
+  with no approval needs 1.5 TB free on the node and a size of at most 200%
+  of memory (`CONVENTIONS.md`); with today's disks that rules out every
+  unapproved download. Keep both nodes above 600 GB free (step 7). An
+  approval can set its own floor for its own artifact: #1512 allows down to
+  300 GB free, for that checkpoint only. A repo that `hf download` cannot
+  fetch at a pinned revision ("File not found in repository" after a
+  rename) can come down with `scripts/hf_pinned_fetch.py`, which verifies
+  every file against the tree listing; its `--verify-only` checks the copy
+  on the worker.
 
 ### One arm, start to finish
 
@@ -1252,6 +1340,27 @@ and says so once under **Changed**. To end the stop early:
 idles means the split is not doing what you think. A node that serves an
 always-loaded unit is the exception: a request or a load on it is not a
 split.
+
+**Idle readings for the pair** (observed 2026-12-06, both nodes idle, no model
+loaded): pair outlet 96-106 W; head outlet 48-57 W, its 30-min peaks 54-64 W;
+GPU 42-43 °C on the head and 40-41 °C on the worker at 4-5 W; fabric RTT
+0.14-1.08 ms; inlet air 68.2-70.3 °F. The 90 W `OUTLET_IDLE_W` line stays the
+idle rule (§3). It cannot see a 20-30 W rise on an idle head, so as a
+practice, not a rule: check the head's processes when a current head outlet
+reading is 60 W or more, its 30-min peak passes 66 W, or its GPU reaches 50 °C
+with no load. The RTT contract stays under 2 ms (step 2b); take a 30-ping
+sample when the 5-ping average passes 1.5 ms or a ping is lost. A flat inlet
+sensor is normal (it writes on change); check its last write after 2 hours
+flat.
+
+**A watch list.** When the queue has nothing to launch, keep a short list of
+issues to re-read (an upstream release, a withdrawn checkpoint) and re-read
+them on a fixed interval (every 4 hours worked well). Keep one "queue check"
+note in the state; each check replaces it and sets `eta` to the next check.
+Put the list in `notes`, not in `next`.
+
+**When a remote client drives a run**, add the client's load average and
+memory used/total, read at that moment over ssh, to the event lines.
 
 ### Landing, on this machine: which ledger
 
