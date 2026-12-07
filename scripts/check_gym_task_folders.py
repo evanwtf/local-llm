@@ -201,6 +201,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("out", type=pathlib.Path, help="the --out of export_gym_tasks.py")
     p.add_argument("--task", action="append", default=[])
     p.add_argument("--budget-min", type=float, default=60.0)
+    p.add_argument(
+        "--allow-skips",
+        action="store_true",
+        help="exit 0 even when --budget-min skips tasks (#1600)",
+    )
     p.add_argument("--keep-images", action="store_true")
     p.add_argument("--json", type=pathlib.Path, help="also write the rows here")
     args = p.parse_args(argv)
@@ -224,6 +229,14 @@ def main(argv: list[str] | None = None) -> int:
         args.json.write_text(json.dumps(rows, indent=2) + "\n")
     for line in table(rows):
         logger.info("%s", line)
+    skipped = [r["task"] for r in rows if r.get("skipped")]
+    if skipped and not args.allow_skips:
+        logger.error(
+            "%d task(s) skipped (%s); pass --allow-skips to exit 0 (#1600)",
+            len(skipped),
+            ", ".join(skipped),
+        )
+        return 1
     return 0 if all(ok(r) or r.get("skipped") for r in rows) else 1
 
 
