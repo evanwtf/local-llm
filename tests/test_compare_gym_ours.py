@@ -1430,3 +1430,84 @@ def test_run_records_series_started_at_and_passes_it_through_restarts(
         )
         is None
     )
+
+
+def test_retry_missing_skips_without_flag_and_moves_and_reruns_with_flag(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#1609: a row with an empty result is skipped by default; --retry-missing
+    moves it to trials-lost.jsonl, logs its key, and reruns only that trial."""
+    s, trials = setup(tmp_path)
+    _calls, runner = fake_runner(s)
+    assert cmp.run(args_for(s, trials), runner=runner, probe=lambda _b: True) == 0
+    recorded = cmp.read_rows(trials)
+    assert len(recorded) == 4
+
+    # Corrupt one ours row so it has no result (e.g. refused on stale facts).
+    lost_idx = next(
+        i for i, r in enumerate(recorded) if r["arm"] == "ours" and r["task"] == "b"
+    )
+    lost_row = {**recorded[lost_idx], "exit": 1, "result": None}
+    recorded[lost_idx] = lost_row
+    trials.write_text("\n".join(json.dumps(r) for r in recorded) + "\n")
+    assert len(cmp.done_keys(recorded)) == 4
+    assert len(cmp.done_keys(recorded, retry_missing=True)) == 3
+
+    # Without --retry-missing, restart skips the missing-result row.
+    calls_skip, runner_skip = fake_runner(s)
+    assert cmp.run(args_for(s, trials), runner=runner_skip, probe=lambda _b: True) == 0
+    assert calls_skip == []
+    assert not trials.with_name(cmp.LOST_TRIALS_FILE).exists()
+
+    # With --retry-missing, move the lost row to trials-lost.jsonl, log it, and rerun it.
+    calls_retry, runner_retry = fake_runner(s)
+    args = args_for(s, trials)
+    args.retry_missing = True
+    with caplog.at_level(logging.INFO):
+        assert cmp.run(args, runner=runner_retry, probe=lambda _b: True) == 0
+    assert len(calls_retry) == 1
+    assert calls_retry[0][-1] == "b"
+    assert "r1 b ours" in caplog.text
+
+    lost_rows = cmp.read_rows(trials.with_name(cmp.LOST_TRIALS_FILE))
+    assert lost_rows == [lost_row]
+    after = cmp.read_rows(trials)
+    assert len(after) == 4
+    retried = [r for r in after if r["arm"] == "ours" and r["task"] == "b"]
+    assert len(retried) == 1 and retried[0]["result"] is not None
+
+
+@pytest.mark.parametrize("second_result", [None, {"path": "x", "line": 1}])
+def test_retry_missing_refuses_duplicate_key_with_exit_2(
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    second_result: dict[str, Any] | None,
+) -> None:
+    """#1609: a key to retry with more than one row exits 2 without editing files."""
+    s, trials = setup(tmp_path)
+    row1 = {
+        "arm": "ours",
+        "task": "a",
+        "round": 1,
+        "order": 0,
+        "arm_first": True,
+        "seed": 3,
+        "start": 10.0,
+        "end": 12.0,
+        "exit": 1,
+        "result": None,
+        "log": "l1",
+    }
+    row2 = {**row1, "exit": 0 if second_result else 1, "result": second_result}
+    original = json.dumps(row1) + "\n" + json.dumps(row2) + "\n"
+    trials.write_text(original)
+
+    calls, runner = fake_runner(s)
+    args = args_for(s, trials)
+    args.retry_missing = True
+    with caplog.at_level(logging.ERROR):
+        assert cmp.run(args, runner=runner, probe=lambda _b: True) == 2
+    assert calls == []
+    assert "r1 a ours" in caplog.text
+    assert trials.read_text() == original
+    assert not trials.with_name(cmp.LOST_TRIALS_FILE).exists()
