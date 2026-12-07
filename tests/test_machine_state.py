@@ -917,3 +917,21 @@ def test_the_video_server_under_its_claim_is_the_occupant(tmp_path) -> None:
     )
     assert "1h" in got["occupant_line"]
     assert not [c for c in got["claims"] if c["status"] == ms.UNRECORDED]
+    assert got["why"] == "FastWan video server, always loaded (#1559) (running)"
+
+
+def test_verdict_names_an_occupying_service_claim_once() -> None:
+    """#1564: a running run-lock claim with resident memory is both `occupies`
+    and in `HELD_LOCK`; `verdict()` must not list it twice."""
+    claim = ms.Claim(
+        source="run-lock",
+        what="FastWan video server, always loaded (#1559)",
+        pid=os.getpid(),
+        status=ms.RUNNING,
+        detail="live",
+        resident_gib=37.5,
+    )
+    assert claim.occupies
+    state, why = ms.verdict([claim])
+    assert state == ms.BUSY
+    assert why == "FastWan video server, always loaded (#1559) (running)"

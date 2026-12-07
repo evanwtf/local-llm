@@ -690,7 +690,13 @@ def describe(on: Claim | None) -> str:
 def verdict(claims: Sequence[Claim]) -> tuple[str, str]:
     """(BUSY|FREE|UNCERTAIN, why). Never FREE on the strength of not knowing."""
     busy = [c for c in claims if c.occupies]
-    held = [c for c in claims if c.source == "run-lock" and c.status in HELD_LOCK]
+    # A run-lock claim whose process occupies the GPU is already in `busy`;
+    # leave it out of `held` so VERDICT names it once (#1564).
+    held = [
+        c
+        for c in claims
+        if not c.occupies and c.source == "run-lock" and c.status in HELD_LOCK
+    ]
     unproven = [c for c in claims if c.status in UNPROVEN]
     if busy or held:
         return BUSY, "; ".join(f"{c.what} ({c.status.lower()})" for c in busy + held)
