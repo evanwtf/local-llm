@@ -229,7 +229,7 @@ def peer_container_settings(
     Finding 2, worker half: a two-node treatment can live in the worker's
     container env or CapAdd, so the head's inspect alone cannot show it. The
     filter is the head's own (`run.engine_settings_from`): engine variables
-    only, secrets dropped by name, IPv4 masked. `server_env_image` names the
+    only, secrets dropped by name, IPv4 and home paths masked. `server_env_image` names the
     chosen container's image, so a reader can audit the pick. When no
     container is picked, or ssh fails, `server_env_missing` says what was
     observed. The row gets a fixed phrase only; ssh's own text, which can

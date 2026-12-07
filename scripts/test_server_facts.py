@@ -492,6 +492,39 @@ def test_the_tensorfold_zig_follow_worker_is_found(monkeypatch):
     assert got["server_env"] == {"CUDA_VISIBLE_DEVICES": "0"}
 
 
+def test_the_tensorfold_zig_worker_records_tf_knobs_and_scrubs_paths(monkeypatch):
+    """#1535: worker-side TF_* knobs (e.g. TF_TP_PLAN_SPIN_US) reach
+    env.cluster.peer.server_env with IPv4 and home paths masked."""
+    worker = _info(
+        "z1",
+        TF_TAG,
+        ["tf-dsv41", "follow", "/model", "/assets"],
+        [
+            "CUDA_VISIBLE_DEVICES=0",
+            "TF_COMM_BACKEND=roce",
+            "TF_TP_PLAN_SPIN_US=200",
+            "TF_TP_MASTER=10.0.0.1",
+            "TF_DSV41_ASSETS=/home/alice/models/assets",
+            "TF_RANK_SECRET_FILE=/home/alice/.config/tensorfold/rank.key",
+        ],
+        labels={"org.tensorfold.rank": "1", "org.tensorfold.revision": "abc"},
+    )
+    got = _peer(
+        monkeypatch,
+        _EXPORTER,
+        worker,
+        env={"tensorfold_image": TF_TAG},
+        spec={"model": "DeepSeek-V4.1-Flash-TF", "engine": "tensorfold"},
+    )
+    assert got["server_env"] == {
+        "CUDA_VISIBLE_DEVICES": "0",
+        "TF_COMM_BACKEND": "roce",
+        "TF_DSV41_ASSETS": "~/models/assets",
+        "TF_TP_MASTER": "<ipv4>",
+        "TF_TP_PLAN_SPIN_US": "200",
+    }
+
+
 def test_the_zig_rank0_and_rank1_on_one_peer_pick_the_follower(monkeypatch):
     rank0 = _info(
         "z0",

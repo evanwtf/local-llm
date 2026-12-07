@@ -1147,6 +1147,9 @@ _ENGINE_ENV_PREFIXES = (
     "NCCL_",
     "SGLANG_",
     "TENSORFOLD_",
+    "TF_",
+    "ATLAS_",
+    "SPARKGLM_",
     "TORCH_",
     "PYTORCH_",
     "CUDA_",
@@ -1157,9 +1160,12 @@ _ENGINE_ENV_PREFIXES = (
     "GLOO_",
 )
 #: The repo is public. A secret is dropped by its name, whatever its prefix
-#: (VLLM_API_KEY is a VLLM_ variable).
+#: (VLLM_API_KEY is a VLLM_ variable, TF_RANK_SECRET_FILE is a TF_ variable).
 _SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASS|CREDENTIAL", re.IGNORECASE)
 _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+#: Fold `/home/<user>` and `/Users/<user>` to `~` before env values reach a
+#: public row (#1535: TF_DSV41_ASSETS, TF_DSV41_ENGRAM_DIR, cache dirs).
+_HOME_PATH = re.compile(r"(?<![\w.-])/(?:home|Users)/[^/\s:,;\"'()\[\]{}]+")
 
 
 def container_settings_from(info: dict) -> dict:
@@ -1181,13 +1187,18 @@ def mask_ipv4(text: str) -> str:
     return _IPV4.sub("<ipv4>", text)
 
 
+def mask_home_paths(text: str) -> str:
+    """`text` with `/home/<user>` and `/Users/<user>` folded to `~` (#1535)."""
+    return _HOME_PATH.sub("~", text)
+
+
 def engine_settings_from(info: dict) -> dict:
     """`server_env` and `server_cap_add` from one container's inspect.
 
-    Only engine variables, with secrets dropped by name and IPv4 addresses
-    masked, because rows are published (#680 findings 2 and 19). The one
-    filter for the head's container and the worker's (`server_facts.py
-    --cluster-peer`). Empty keys are left out.
+    Only engine variables, with secrets dropped by name and IPv4 addresses and
+    home paths masked, because rows are published (#680 findings 2 and 19,
+    #1535). The one filter for the head's container and the worker's
+    (`server_facts.py --cluster-peer`). Empty keys are left out.
     """
     got: dict[str, Any] = {}
     # A mapping, not a joined string: values such as TORCH_CUDA_ARCH_LIST
@@ -1197,7 +1208,7 @@ def engine_settings_from(info: dict) -> dict:
         name, _, value = str(item).partition("=")
         if not name.startswith(_ENGINE_ENV_PREFIXES) or _SECRET_NAME.search(name):
             continue
-        env[name] = mask_ipv4(value)
+        env[name] = mask_home_paths(mask_ipv4(value))
     if env:
         got["server_env"] = dict(sorted(env.items()))
     caps = (info.get("HostConfig") or {}).get("CapAdd") or []
