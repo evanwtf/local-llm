@@ -2000,7 +2000,7 @@ def op_stop(**over: object) -> hb.OperatorStop | None:
     ],
 )
 def test_check_units_stopped_refuses(value, why):
-    with pytest.raises(ValueError, match=why):
+    with pytest.raises(hb.StopRefused, match=why):
         hb.check_units_stopped(value, NOW)
 
 
@@ -2008,6 +2008,7 @@ def test_check_units_stopped_takes_a_good_value():
     hb.check_units_stopped(STOP, NOW)
     hb.check_units_stopped(STOP | {"units": [FASTWAN, A14B, REWRITE]}, NOW)
     hb.check_units_stopped(STOP | {"until": "2026-09-25T09:40:00-04:00"}, NOW)
+    hb.check_units_stopped(STOP | {"until": "2026-09-25T09:40:00-0400"}, NOW)
 
 
 def test_set_refuses_a_bad_stop_and_writes_nothing(tmp_path):
@@ -2054,6 +2055,7 @@ def test_a_malformed_stop_in_the_state_is_ignored():
     assert hb.operator_stop({}, NOW) is None
     assert hb.operator_stop({"units_stopped": None}, NOW) is None
     assert hb.operator_stop({"units_stopped": {"units": [REWRITE]}}, NOW) is None
+    assert op_stop(reason="   ") is None
     assert op_stop(until="2026-09-24T13:00:00") is None
     # An until out of range is malformed, not a crash (L3).
     assert op_stop(until="9999-12-31T23:59:59-05:00") is None
@@ -2184,9 +2186,60 @@ def test_a_cleared_stop_warns_as_before():
 
 
 def test_the_reason_is_scrubbed():
-    stop = op_stop(reason="operator: copy to /home/someone/x from 192.0.2.7")
-    line = hb.units_line(head_up(), stopped_worker(None), NOW, stop=stop)
+    stop = op_stop(
+        reason="operator: copy from worker-b.lan to /home/someone/x via 192.0.2.7"
+    )
+    worker = stopped_worker(None)
+    worker.hostname = "worker-b.lan"
+    line = hb.units_line(head_up(), worker, NOW, stop=stop)
     assert "/home/someone" not in line and "192.0.2.7" not in line
+    assert "worker-b" not in line and "<host>" in line
+    # Also scrubbed when the worker's host name comes only from a held claim.
+    stop_claim = op_stop(reason=f"operator: maintenance on {HOST}")
+    line_claim = hb.units_line(
+        head_up(), stopped_worker(held_by(BATCH_LOCK)), NOW, stop=stop_claim
+    )
+    assert HOST not in line_claim and "<host>" in line_claim
+    # PROBE reads uname -n into Node.hostname.
+    assert "hostname=$(uname -n" in hb.PROBE
+    assert hb.parse_probe(PROBE_IDLE + "hostname=worker-b\n").hostname == "worker-b"
+    assert hb.parse_probe(PROBE_IDLE + "hostname=\n").hostname is None
+
+
+def test_until_includes_weekday_when_new_york_date_differs():
+    """#1595: a stop ending tomorrow at 09:00 must not read 'until 09:00' at 09:40."""
+    worker = stopped_worker(None)
+    # NOW is Thu 2026-09-24 09:40 EDT; tomorrow 09:00 EDT is Fri.
+    tomorrow = op_stop(
+        set_at="2026-09-24T09:30:00-0400", until="2026-09-25T09:00:00-0400"
+    )
+    assert tomorrow is not None
+    assert tomorrow.hhmm(NOW) == "Fri 09:00"
+    line = hb.units_line(head_up(), worker, NOW, stop=tomorrow)
+    assert ", until Fri 09:00." in line
+    # Same New York date even when UTC date is tomorrow (22:00 EDT = 02:00 UTC): no weekday.
+    late_today = dt.datetime(2026, 9, 24, 21, 0, tzinfo=EDT)
+    same_ny = hb.operator_stop(
+        {
+            "units_stopped": STOPPED
+            | {
+                "set_at": "2026-09-24T20:00:00-0400",
+                "until": "2026-09-25T02:00:00+00:00",
+            }
+        },
+        late_today,
+    )
+    assert same_ny is not None
+    assert same_ny.hhmm(late_today) == "22:00"
+    # Expired yesterday: weekday shown in both the Units line and the alert.
+    next_day = dt.datetime(2026, 9, 25, 9, 40, tzinfo=EDT)
+    expired = op_stop(until="2026-09-24T23:00:00-0400")
+    assert expired is not None
+    assert "(operator stop ended Thu 23:00)" in hb.units_line(
+        head_up(), worker, next_day, stop=expired
+    )
+    [alert] = hb.unit_alerts(head_up(), worker, next_day, stop=expired)
+    assert "ended at Thu 23:00;" in alert
 
 
 def test_the_stop_is_over_when_every_named_unit_is_active():
@@ -2195,7 +2248,11 @@ def test_the_stop_is_over_when_every_named_unit_is_active():
         node(5), unit_probe(REWRITE, "active", ActiveEnterTimestamp=f"@{NOW_S}")
     )
     head = with_unit(
-        node(51), unit_probe(FASTWAN, "active", ActiveEnterTimestamp=f"@{NOW_S}")
+        node(51),
+        unit_probe(
+            FASTWAN, "active", ActiveEnterTimestamp=f"@{NOW_S}", UnitFileState="enabled"
+        )
+        + unit_probe(A14B, "inactive", "dead", UnitFileState="disabled"),
     )
     assert hb.stop_over(stop, head, up) is True
     # Active since before set_at: the key was set while it ran; keep it.
@@ -2218,17 +2275,30 @@ def test_the_stop_is_over_when_every_named_unit_is_active():
     assert hb.stop_over(stop, head, up) is True
 
 
-def test_gather_drops_a_stop_once_every_named_unit_is_active(monkeypatch, tmp_path):
-    import types
+def test_stop_over_keeps_key_when_a_named_video_unit_was_not_read():
+    """#1595: when A14B's systemctl show read is missing, enabled_video(head)
+    is None and current() falls back to FastWan; stop_over must not drop a
+    stop that names a video unit."""
+    up = with_unit(
+        node(5), unit_probe(REWRITE, "active", ActiveEnterTimestamp=f"@{NOW_S}")
+    )
+    head_missing_a14b = with_unit(
+        node(51),
+        unit_probe(
+            FASTWAN, "active", ActiveEnterTimestamp=f"@{NOW_S}", UnitFileState="enabled"
+        ),
+    )
+    assert hb.enabled_video(head_missing_a14b) is None
+    assert hb.stop_over(op_stop(units=[A14B, REWRITE]), head_missing_a14b, up) is False
+    assert (
+        hb.stop_over(op_stop(units=[FASTWAN, REWRITE]), head_missing_a14b, up) is False
+    )
+    # A stop naming only the rewrite unit is unaffected by an unread video unit.
+    assert hb.stop_over(op_stop(units=[REWRITE]), head_missing_a14b, up) is True
 
-    def run(cmd, timeout=60):
-        if cmd[0] == "bash":
-            return PROBE_IDLE + unit_probe(FASTWAN, "active")
-        if cmd[0] == "ssh":
-            return PROBE_IDLE + unit_probe(
-                REWRITE, "active", ActiveEnterTimestamp=f"@{started}"
-            )
-        return ""
+
+def _stub_gather_env(monkeypatch, tmp_path, run):
+    import types
 
     monkeypatch.setattr(hb, "_run", run)
     monkeypatch.setattr(hb, "CLIPS_LOG", tmp_path / "absent.jsonl")
@@ -2242,6 +2312,19 @@ def test_gather_drops_a_stop_once_every_named_unit_is_active(monkeypatch, tmp_pa
     fake.wall_power = boom  # type: ignore[attr-defined]
     fake.inlet_air = boom  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
+
+
+def test_gather_drops_a_stop_once_every_named_unit_is_active(monkeypatch, tmp_path):
+    def run(cmd, timeout=60):
+        if cmd[0] == "bash":
+            return PROBE_IDLE + unit_probe(FASTWAN, "active")
+        if cmd[0] == "ssh":
+            return PROBE_IDLE + unit_probe(
+                REWRITE, "active", ActiveEnterTimestamp=f"@{started}"
+            )
+        return ""
+
+    _stub_gather_env(monkeypatch, tmp_path, run)
     # The key as --set writes it today, and a start after it.
     real_now = dt.datetime.now().astimezone()
     key = {
@@ -2258,12 +2341,138 @@ def test_gather_drops_a_stop_once_every_named_unit_is_active(monkeypatch, tmp_pa
     body, book = hb.gather("peer", "rtt", state)
     assert book["units_stopped"] is None
     assert (
-        "- **Changed:** Operator stop over: local-llm-videogen-rewrite.service"
+        "- **Changed:** Operator stop over: worker rewrite LLM (#1566)"
         " active again; the heartbeat cleared units_stopped." in body
     )
+    assert REWRITE not in body
     # No stop set: the book does not touch the key.
     _body, book = hb.gather("peer", "rtt", {"issue": 1})
     assert "units_stopped" not in book
+
+
+def test_gather_with_live_stop_and_inactive_unit_does_not_touch_key(
+    monkeypatch, tmp_path
+):
+    """#1595: a live stop over an inactive unit must omit units_stopped from
+    book so gather never writes a stale stop back over a concurrent --set."""
+    real_now = dt.datetime.now().astimezone()
+    set_at_s = int(real_now.timestamp()) - 3600
+
+    def run(cmd, timeout=60):
+        if cmd[0] == "bash":
+            return (
+                PROBE_IDLE
+                + unit_probe(FASTWAN, "active", UnitFileState="enabled")
+                + unit_probe(A14B, "inactive", "dead", UnitFileState="disabled")
+            )
+        if cmd[0] == "ssh":
+            return PROBE_IDLE + unit_probe(
+                REWRITE,
+                "inactive",
+                "dead",
+                InactiveExitTimestamp=f"@{set_at_s - 600}",
+                Result="success",
+                UnitFileState="enabled",
+            )
+        return ""
+
+    _stub_gather_env(monkeypatch, tmp_path, run)
+    key = {
+        "units": [REWRITE],
+        "reason": "operator: batch",
+        "until": (real_now + dt.timedelta(hours=2)).isoformat(),
+        "set_at": (real_now - dt.timedelta(hours=1)).isoformat(),
+    }
+    body, book = hb.gather("peer", "rtt", {"issue": 1, "units_stopped": key})
+    assert "units_stopped" not in book
+    assert "stopped by the operator: operator: batch" in body
+    assert "Operator stop over:" not in body
+    assert "Unit down" not in body
+
+
+def test_gather_drop_note_omits_disabled_fastwan_and_uses_labels(monkeypatch, tmp_path):
+    """#1595: when FastWan was named in units_stopped but is disabled while
+    A14B serves (or both video units are off), the drop note names only the
+    units that came back, using heartbeat labels instead of unit file names."""
+    real_now = dt.datetime.now().astimezone()
+    started = int(real_now.timestamp()) - 600
+
+    def run(cmd, timeout=60):
+        if cmd[0] == "bash":
+            return (
+                PROBE_IDLE
+                + unit_probe(FASTWAN, "inactive", "dead", UnitFileState="disabled")
+                + unit_probe(A14B, "active", UnitFileState="enabled")
+            )
+        if cmd[0] == "ssh":
+            return PROBE_IDLE + unit_probe(
+                REWRITE,
+                "active",
+                ActiveEnterTimestamp=f"@{started}",
+                UnitFileState="enabled",
+            )
+        return ""
+
+    _stub_gather_env(monkeypatch, tmp_path, run)
+    key = {
+        "units": [FASTWAN, REWRITE],
+        "reason": "operator: batch",
+        "until": (real_now + dt.timedelta(hours=2)).isoformat(),
+        "set_at": (real_now - dt.timedelta(hours=1)).isoformat(),
+    }
+    body, book = hb.gather("peer", "rtt", {"issue": 1, "units_stopped": key})
+    assert book["units_stopped"] is None
+    assert (
+        "- **Changed:** Operator stop over: worker rewrite LLM (#1566)"
+        " active again; the heartbeat cleared units_stopped." in body
+    )
+    assert "FastWan" not in body
+    assert FASTWAN not in body and REWRITE not in body
+
+
+def test_main_drop_does_not_erase_a_stop_set_during_gather(monkeypatch, tmp_path):
+    """#1595: main compares and drops units_stopped inside write_state's lock
+    so a concurrent --set during gather survives."""
+    import json
+
+    real_now = dt.datetime.now().astimezone()
+    old_stop = {
+        "units": [REWRITE],
+        "reason": "operator: old batch",
+        "until": (real_now + dt.timedelta(hours=2)).isoformat(),
+        "set_at": (real_now - dt.timedelta(hours=1)).isoformat(),
+    }
+    new_stop = {
+        "units": [REWRITE],
+        "reason": "operator: new batch",
+        "until": (real_now + dt.timedelta(hours=3)).isoformat(),
+        "set_at": real_now.isoformat(),
+    }
+    state_path = tmp_path / "hb.json"
+    hb.write_state(state_path, {"issue": 1, "units_stopped": old_stop}, real_now)
+
+    def racing_gather(peer, rtt, state, dry_run=False):
+        # Simulate --set landing while gather's probes are in flight.
+        hb.write_state(state_path, {"units_stopped": new_stop}, real_now)
+        return "**2026-09-24 09:40** — DGX cluster", {"units_stopped": None}
+
+    monkeypatch.setattr(hb, "gather", racing_gather)
+    assert hb.main(["--state", str(state_path)]) == 0
+    saved = json.loads(state_path.read_text())
+    assert saved["units_stopped"] == new_stop
+    assert "heartbeat_at" in saved
+
+    # Without a concurrent --set, main drops the stop as expected.
+    monkeypatch.setattr(
+        hb,
+        "gather",
+        lambda peer, rtt, state, dry_run=False: (
+            "**2026-09-24 09:40** — DGX cluster",
+            {"units_stopped": None},
+        ),
+    )
+    assert hb.main(["--state", str(state_path)]) == 0
+    assert json.loads(state_path.read_text())["units_stopped"] is None
 
 
 # --- daily preflight service (#1625) ------------------------------------------

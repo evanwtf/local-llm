@@ -661,3 +661,38 @@ def test_gb10_idle_matches_the_watchdog_at_the_floor() -> None:
     floor = hb.IDLE_FLOOR_W["gb10"]
     assert hb.gpu_is_idle("gb10", floor) is False
     assert hb.gpu_is_idle("gb10", floor - 0.1) is True
+
+
+def test_write_state_only_if_skips_key_changed_concurrently(
+    tmp_path: pathlib.Path,
+) -> None:
+    """#1595: a conditional drop applies when on-disk matches, and skips only
+    that key when a concurrent --set replaced it."""
+    p = tmp_path / "hb.json"
+    old_stop = {"units": ["u"], "reason": "old", "set_at": ago(60)}
+    new_stop = {"units": ["u"], "reason": "new", "set_at": ago(1)}
+    hb.write_state(p, {"task": "t", "units_stopped": old_stop}, NOW)
+
+    # Concurrent --set replaces units_stopped before the conditional write.
+    hb.write_state(p, {"units_stopped": new_stop}, NOW)
+    out = hb.write_state(
+        p,
+        {"units_stopped": None, "heartbeat_at": ago(0)},
+        NOW,
+        stamp=False,
+        only_if={"units_stopped": old_stop},
+    )
+    assert out["units_stopped"] == new_stop
+    assert out["heartbeat_at"] == ago(0)
+    assert hb.read_state(p)["units_stopped"] == new_stop
+
+    # When the on-disk value still matches, the conditional drop applies.
+    out = hb.write_state(
+        p,
+        {"units_stopped": None, "heartbeat_at": ago(-1)},
+        NOW,
+        stamp=False,
+        only_if={"units_stopped": new_stop},
+    )
+    assert out["units_stopped"] is None
+    assert hb.read_state(p)["units_stopped"] is None

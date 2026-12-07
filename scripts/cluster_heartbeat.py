@@ -92,7 +92,8 @@ PROBE = (
     " c=0; for i in " + " ".join(FABRIC_IFACES) + "; do"
     ' [ "$(cat /sys/class/net/$i/carrier 2>/dev/null)" = 1 ] && c=$((c+1)); done;'
     " echo links_up=$c; echo links_total=" + str(len(FABRIC_IFACES)) + ";"
-    " echo roce_active=$(rdma link show 2>/dev/null | grep -c ACTIVE)"
+    " echo roce_active=$(rdma link show 2>/dev/null | grep -c ACTIVE);"
+    " echo hostname=$(uname -n 2>/dev/null || true)"
 )
 
 
@@ -504,6 +505,9 @@ class Node:
     #: `systemctl --user is-failed local-llm-preflight.service` on the head
     #: (#1625). None when not probed or unreadable.
     preflight: str | None = None
+    #: The node's own host name (`uname -n`), scrubbed from holder and stop
+    #: reason text (#1595).
+    hostname: str | None = None
     reachable: bool = True
 
 
@@ -541,6 +545,7 @@ def parse_probe(text: str) -> Node:
     n.fans = [f for v in kv.get("fans", "").split(",") if (f := _num(v)) is not None]
     n.earlyoom = kv.get("earlyoom") or None
     n.preflight = kv.get("preflight", "").strip() or None
+    n.hostname = kv.get("hostname", "").strip() or None
     try:
         n.nvme_coalescing = int(kv.get("nvme_coalescing", ""), 16)
     except ValueError:
@@ -830,7 +835,7 @@ def other_holder(spec: AlwaysLoaded, n: Node, now: dt.datetime) -> OtherHolder |
         or claim.field("agent")
         or "unspecified work"
     )
-    hosts = (platform.node(), claim.field("hostname"))
+    hosts = (platform.node(), n.hostname or "", claim.field("hostname"))
     age = max(0.0, (now - started).total_seconds() / 60)
     return OtherHolder(_trim(scrub_holder(what, hosts)), age)
 
@@ -871,8 +876,13 @@ class OperatorStop:
     #: When `--set` wrote the key.
     set_at: dt.datetime
 
-    def hhmm(self) -> str:
-        return self.until.astimezone(NEW_YORK).strftime("%H:%M")
+    def hhmm(self, now: dt.datetime | None = None) -> str:
+        """`until` in New York time: "13:00" on `now`'s New York date, else
+        with the weekday ("Fri 09:00", #1595)."""
+        local = self.until.astimezone(NEW_YORK)
+        if now is not None and local.date() != now.astimezone(NEW_YORK).date():
+            return local.strftime("%a %H:%M")
+        return local.strftime("%H:%M")
 
     def applies(self, spec: AlwaysLoaded, u: UnitState | None) -> bool:
         """It names the unit, the unit is `inactive` after a clean stop
@@ -919,29 +929,30 @@ def check_units_stopped(value: object, now: dt.datetime) -> None:
 
     It is an object with exactly `units` (a non-empty list of known unit
     names), `reason` (non-empty text) and `until` (ISO 8601 with an offset,
-    in the future, at most STOP_MAX_H ahead). Raises ValueError with why.
+    in the future, at most STOP_MAX_H ahead). Raises StopRefused (a
+    ValueError) with why.
     """
     if not isinstance(value, dict):
         raise StopRefused("units_stopped must be an object or null")
     if "set_at" in value:
         raise StopRefused("units_stopped.set_at is stamped by --set; leave it out")
     if extra := set(value) - STOP_KEYS:
-        raise ValueError(f"units_stopped has an unknown key: {sorted(extra)}")
+        raise StopRefused(f"units_stopped has an unknown key: {sorted(extra)}")
     units = value.get("units")
     if not isinstance(units, list) or not units:
-        raise ValueError("units_stopped.units must be a non-empty list")
+        raise StopRefused("units_stopped.units must be a non-empty list")
     known = sorted(s.unit for s in ALWAYS_LOADED)
     for unit in units:
         if unit not in known:
-            raise ValueError(f"unknown unit {unit!r}; known: {', '.join(known)}")
+            raise StopRefused(f"unknown unit {unit!r}; known: {', '.join(known)}")
     reason = value.get("reason")
     if not isinstance(reason, str) or not reason.strip():
-        raise ValueError("units_stopped.reason must be non-empty text")
+        raise StopRefused("units_stopped.reason must be non-empty text")
     until = _when(value.get("until"))
     if until <= now:
-        raise ValueError(f"units_stopped.until must be in the future: {until}")
+        raise StopRefused(f"units_stopped.until must be in the future: {until}")
     if until - now > dt.timedelta(hours=STOP_MAX_H):
-        raise ValueError(
+        raise StopRefused(
             f"units_stopped.until must be at most {STOP_MAX_H} h ahead: {until}"
         )
 
@@ -958,12 +969,12 @@ def operator_stop(state: Mapping[str, object], now: dt.datetime) -> OperatorStop
     if not isinstance(value, dict):
         return None
     units, reason = value.get("units"), value.get("reason")
-    if not isinstance(units, list) or not isinstance(reason, str) or not reason:
+    if not isinstance(units, list) or not isinstance(reason, str) or not reason.strip():
         return None
     try:
         until = _when(value.get("until"))
         set_at = _when(value.get("set_at"), "set_at")
-    except ValueError:
+    except StopRefused:
         return None
     longest = dt.timedelta(hours=STOP_MAX_H)
     if until - set_at > longest or until - now > longest:
@@ -971,8 +982,49 @@ def operator_stop(state: Mapping[str, object], now: dt.datetime) -> OperatorStop
     return OperatorStop(frozenset(str(u) for u in units), reason, until, set_at)
 
 
-def _stop_text(stop: OperatorStop) -> str:
-    return _trim(scrub_holder(stop.reason, (platform.node(),)))
+def _node_hosts(head: Node, worker: Node) -> tuple[str, ...]:
+    """Every known host name for both nodes, for scrubbing reason text (#1595)."""
+    hosts = [platform.node()]
+    for n in (head, worker):
+        if n.hostname:
+            hosts.append(n.hostname)
+        if n.claim is not None and (h := n.claim.field("hostname")):
+            hosts.append(h)
+    return tuple(hosts)
+
+
+def _stop_text(stop: OperatorStop, head: Node, worker: Node) -> str:
+    return _trim(scrub_holder(stop.reason, _node_hosts(head, worker)))
+
+
+def _stop_over_specs(
+    stop: OperatorStop | None, head: Node, worker: Node
+) -> tuple[AlwaysLoaded, ...]:
+    """The named units whose recovery ends `stop`, or () while it holds.
+
+    Returns () when `enabled_video(head)` is None and `stop` names a video
+    unit (#1595): an unread video unit must not be skipped by `current`'s
+    fallback.
+    """
+    if stop is None:
+        return ()
+    if enabled_video(head) is None and any(s.unit in stop.units for s in VIDEO_SPECS):
+        return ()
+    nodes = _nodes(head, worker)
+    named = tuple(
+        s
+        for s in current(head)
+        if s.unit in stop.units and off(s, nodes[s.node]) is None
+    )
+    if not named:
+        return ()
+    for spec in named:
+        u = _unit_state(spec, nodes[spec.node])
+        if u is None or u.active != "active" or u.active_since is None:
+            return ()
+        if u.active_since <= stop.set_at.timestamp():
+            return ()
+    return named
 
 
 def stop_over(stop: OperatorStop | None, head: Node, worker: Node) -> bool:
@@ -981,25 +1033,10 @@ def stop_over(stop: OperatorStop | None, head: Node, worker: Node) -> bool:
     (`ActiveEnterTimestamp` after `set_at`): the operator's stop is over. A
     key set while the units still run is not dropped at once. A named video
     unit that is not the head's enabled one (#1592), or a unit that is `off`
-    (#1620), does not count.
+    (#1620), does not count. Returns False when `enabled_video(head)` is
+    None and a named unit is a video unit (#1595).
     """
-    if stop is None:
-        return False
-    nodes = _nodes(head, worker)
-    named = [
-        s
-        for s in current(head)
-        if s.unit in stop.units and off(s, nodes[s.node]) is None
-    ]
-    if not named:
-        return False
-    for spec in named:
-        u = _unit_state(spec, nodes[spec.node])
-        if u is None or u.active != "active" or u.active_since is None:
-            return False
-        if u.active_since <= stop.set_at.timestamp():
-            return False
-    return True
+    return bool(_stop_over_specs(stop, head, worker))
 
 
 def units_line(
@@ -1032,12 +1069,12 @@ def units_line(
         if stop is not None and stop.applies(spec, u):
             if stop.ended(now):
                 parts.append(
-                    f"{spec.label} **{text}** (operator stop ended {stop.hhmm()})"
+                    f"{spec.label} **{text}** (operator stop ended {stop.hhmm(now)})"
                 )
             else:
                 parts.append(
-                    f"{spec.label} stopped by the operator: {_stop_text(stop)},"
-                    f" until {stop.hhmm()}"
+                    f"{spec.label} stopped by the operator:"
+                    f" {_stop_text(stop, head, worker)}, until {stop.hhmm(now)}"
                 )
             continue
         if (held := stopped_for(spec, u, n, now)) is not None:
@@ -1098,7 +1135,7 @@ def unit_alerts(
             if stop.ended(now):
                 out.append(
                     f"**Operator stop ended:** the operator stop for {spec.label}"
-                    f" ended at {stop.hhmm()}; start it again or extend the stop."
+                    f" ended at {stop.hhmm(now)}; start it again or extend the stop."
                 )
             continue
         if (held := stopped_for(spec, u, n, now)) is not None:
@@ -1672,15 +1709,16 @@ def gather(
     merged["single_node"] = single_node(merged, service_claim.held())
     book_keys = ["idle_power_since"]
     stop = operator_stop(merged, now)
-    if stop is not None and stop_over(stop, head, worker):
+    if stop is not None and (recovered := _stop_over_specs(stop, head, worker)):
         # The operator's stop is over (#1579): drop the key, so a later stop
-        # of the same unit needs the operator's word again. Say so once.
+        # of the same unit needs the operator's word again. Say so once,
+        # naming only the units that actually came back, by label (#1595).
+        names = ", ".join(s.label for s in recovered)
         merged["units_stopped"] = None
         merged["notes"] = [
             *(merged.get("notes") or []),
             (
-                f"Operator stop over: {', '.join(sorted(stop.units))} active"
-                " again; "
+                f"Operator stop over: {names} active again; "
                 + (
                     "the timer clears units_stopped at its next run."
                     if dry_run
@@ -1737,7 +1775,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             now = dt.datetime.now().astimezone()
             try:
                 check_units_stopped(updates["units_stopped"], now)
-            except ValueError as e:
+            except StopRefused as e:
                 ap.error(str(e))
             # The heartbeat quiets only a unit that has not started since.
             updates["units_stopped"] = updates["units_stopped"] | {
@@ -1751,11 +1789,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     body, book = gather(args.peer, args.rtt_target, state, args.dry_run)
     if not args.dry_run:
         now = dt.datetime.now().astimezone()
+        # Compare and drop inside write_state's lock (#1595): a --set made
+        # during gather's probes must not be erased by the older drop.
+        only_if = (
+            {"units_stopped": state.get("units_stopped")}
+            if "units_stopped" in book and book["units_stopped"] is None
+            else None
+        )
         write_state(
             args.state,
             book | {"heartbeat_at": now.isoformat(timespec="seconds")},
             now,
             stamp=False,
+            only_if=only_if,
         )
     # The timer never posts to an issue: tick updates go to the operator in
     # chat, from the session, at most every SEND_EVERY_MIN (operator,
