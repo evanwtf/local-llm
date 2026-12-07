@@ -82,4 +82,3 @@ What it exposed instead is a measurement Python cannot produce here:
 **Caveat carried on every one of those numbers:** the Swift tasks are not
 difficulty-matched to the Python ones, so the ordering is sound and the absolute
 ratios are not.
-
