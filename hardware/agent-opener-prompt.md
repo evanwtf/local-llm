@@ -456,8 +456,11 @@ The machine sections add their own. Never break these.
   branch's commits, so start a live run only from a commit on `main`, after
   its PR merges. `run.py` refuses any other commit (#355, #1281).
 - Never bypass a failing check; read it and fix the cause. When a PR shows
-  BEHIND, run `gh pr update-branch <n>`. Rebase a stacked branch onto `main`
-  after its parent merges.
+  BEHIND, run `gh api -X PUT repos/evanwtf/local-llm/pulls/<n>/update-branch`.
+  Do not use `gh pr update-branch`: older `gh` releases (2.45 on the DGX head)
+  have no such subcommand and print help without updating. Never discard the
+  stderr of an unblocking step. Rebase a stacked branch onto `main` after its
+  parent merges.
 - Read the exit status, not the tail: `pytest -q | tail && git commit` commits
   on a red suite.
 - Never use bare `git stash`; the stash stack is shared. To review a peer's
@@ -762,8 +765,11 @@ pushes: two sessions have fixed the same red `main` in parallel before.
   line number.
 - **Always latest, never pin:** run `benchmarks/agent/preflight.py` before a
   batch, never after. A version change starts a new series.
-- Pass `--dir` to `opencode run`. Restart the server between arms. Wait on a
-  real completion, never on `/health`.
+- Point OpenCode at the worktree; `run.py` builds the argv for the installed
+  major (`AGENTS.md`). OpenCode 2.x has no `--dir`: `opencode run --help`
+  lists `--standalone` and no `--dir` (2.2.5 on the DGX head, 2026-12-07).
+  Restart the server between arms. Wait on a real completion, never on
+  `/health`.
 - For a ds4-served model, run `scripts/coherence_check.py` before the batch.
 - Before saying a model or a capability is absent, run
   `benchmarks/agent/model_inventory.py` and grep the engine source.
@@ -786,7 +792,7 @@ pushes: two sessions have fixed the same red `main` in parallel before.
 4. Never union-merge a ledger; a union restores archived rows. Re-run the
    archivers after any ledger merge.
 5. Branch, open a PR, `gh pr merge <n> --auto --squash`, and watch it to MERGED.
-   Update the branch when it is BEHIND.
+   Update the branch when it is BEHIND (the `gh api` command in §2 "Git").
 6. Post the verdict on the issue: absolute numbers, the run window's thermal and
    power envelope, versions, and the PR link. Sign it. **Then launch the next
    item.**
@@ -1065,9 +1071,11 @@ the turn with the chat heartbeat when it is due (§3a).
   next arms need on both nodes, and fetch it between runs, never during a
   measurement. Get weights in the `AGENTS.md` order: the NAS archive, then one
   download on one node, then a copy to the other. A recipe with its checkpoint
-  on the head and not the worker downloads it again at launch unless the
-  recipe's NFS option is set first. Copies between the nodes go over the CX7
-  names with `aes128-gcm` and parallel streams.
+  on the head and not the worker downloads it again at launch, so copy it to
+  the worker first. **The head's `nfs-server` is off** (operator, 2026-12-06:
+  "Stop the nfs server."). A recipe's NFS option needs it, so start it, or a
+  recipe's own NFS container, only on the operator's word. Copies between the
+  nodes go over the CX7 names with `aes128-gcm` and parallel streams.
 - **Step 9.** `make_next.py --platform nvidia`; keep the issues with
   `hardware:Cortex-X925-GB10-x2`.
 - **Step 10.** Write the state with `cluster_heartbeat.py --set` (the same
@@ -1276,7 +1284,8 @@ A row cannot be repaired afterwards: nothing in it records the topology.
 - **Both fabric cages are cabled.** The second cable is worth +4.8% on the
   collective, not a doubling ([`docs/second-cable-dgx-spark-cluster.md`](../docs/second-cable-dgx-spark-cluster.md)).
   Do not tune for more; do not remove it without saying so.
-- **Both nodes run kernel 7.0.0-1019-nvidia with `kho=off`.** `full-upgrade`
+- **Both nodes run kernel 7.0.0-1025-nvidia with `kho=off`** (checked
+  2026-12-07 with `uname -r` and `/proc/cmdline` on each node). `full-upgrade`
   can install a kernel that moves the NVIDIA
   driver, which leaves the GPU dead until a reboot. Check
   `apt-cache policy linux-nvidia-hwe-24.04` on both before you blame a version

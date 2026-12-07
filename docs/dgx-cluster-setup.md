@@ -198,7 +198,9 @@ The constants across the recipes:
 - Docker on both nodes, containers run `--network host --ipc=host`.
 - The worker rank starts first, then the head.
 - Weights are copied to both nodes at the same path, or shared from the head
-  over NFS on the fabric (gotchas 21, 24 and 25).
+  over NFS on the fabric (gotchas 21, 24 and 25). The head's `nfs-server` is
+  off since 2026-12-06 (operator: "Stop the nfs server."); NFS needs the
+  operator's word, so copy.
 - The health poll needs a timeout in the thousands of seconds. A large MoE
   took 9 min 7 s from launch to a live API.
 - Memory is the first thing to check (gotchas 1 and 16).
@@ -491,9 +493,10 @@ its own Hugging Face cache, so the worker downloads the checkpoint again.
 Interface counters during the copy: 48 MiB/s on the worker's management
 interface, 0 on every fabric path. The pair spent 2 × 157 GiB of WAN.
 
-*Fix:* share the head's cache over NFS on the fabric
-(`DSPARK_WORKER_HF_NFS=1`, or `--nfs` in sibling recipes), or copy over the
-fabric (gotcha 24). **Set it before the first download.** The standing rule
+*Fix:* copy over the fabric (gotcha 24). Sharing the head's cache over NFS
+on the fabric (`DSPARK_WORKER_HF_NFS=1`, or `--nfs` in sibling recipes) also
+works, but the head's `nfs-server` is off since 2026-12-06 (operator: "Stop
+the nfs server."), so it needs the operator's word first. **Set it before the first download.** The standing rule
 (AGENTS.md): look in the NAS archive first, then download once on one node,
 then copy node to node and check the sha256 on each.
 

@@ -317,10 +317,14 @@ and only one can hold rpcbind, statd and :2049. One recipe's NFS container
 blocked the other's. After the run, the second container could not be
 stopped: `rpcbind` was stuck in state D, and it needed a head reboot.
 
-The head now exports the cache with the host's kernel `nfs-server`
+The head's kernel `nfs-server` is **off** (operator, 2026-12-06: "Stop the
+nfs server."). From 2026-11-20 it exported the cache and held :2049 and
+rpcbind
 ([`howto.md`](../hardware/Cortex-X925-128GB-GB10-x2/howto.md#the-most-hidden-tests-passed-deepseek-v41-flash-1017-exl3-eaq-v1-29-bpw-on-tensorfold),
-step 1), which holds :2049 and rpcbind; it was active on the head on
-2026-11-20. Do not start a recipe's own NFS container beside it.
+step 1). Do not start it, and do not start a recipe's own NFS container,
+without the operator's word. Until then, copy weights to the worker over the
+fabric (AGENTS.md: download once, copy node to node, sha256 on both nodes),
+and set a recipe's NFS option off.
 Stop a recipe's NFS server while its clients are still healthy, before you
 remove the worker's mounts.
 

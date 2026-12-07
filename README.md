@@ -124,7 +124,7 @@ generated index of every script, with its platform, is
 ## Develop
 
 ```sh
-uv run pytest -q          # the full suite (about 4,800 tests); read the exit code
+uv run pytest -q          # the full suite (7,393 tests, 2026-12-07); read the exit code
 uv run mypy               # scope in [tool.mypy]
 uv run ruff format --check . && uv run ruff check .
 ```
