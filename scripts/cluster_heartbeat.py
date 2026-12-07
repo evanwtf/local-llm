@@ -288,6 +288,13 @@ READY_TIMEOUT_S = 5
 #: So a server that is silent for 20 min after the start is stuck, not
 #: loading, and the grace also keeps a restart from warning on its first tick.
 READY_GRACE_MIN = 20
+#: Consecutive `readiness == UNKNOWN` ticks before raising a warning (#1588).
+#: One bad tick never alarms; sustained unknown reads mean the readiness probe
+#: is broken and checking nothing.
+READY_UNKNOWN_WARN_TICKS = 6
+#: Elapsed minutes of continuous `readiness == UNKNOWN` (with >= 2 reads)
+#: before warning (#1588), so the 30-min systemd timer also warns after 1 h.
+READY_UNKNOWN_WARN_MIN = 60
 
 
 #: Seconds for each node's `machine_claim.py status --json` (#1574). A warm
@@ -646,6 +653,95 @@ def readiness(u: UnitState | None, now: dt.datetime) -> str | None:
 def not_answering(u: UnitState | None, now: dt.datetime) -> bool:
     """Warn-worthy (#1575): `readiness` is NOT_ANSWERING."""
     return readiness(u, now) == NOT_ANSWERING
+
+
+def _unknown_streak(entry: object) -> tuple[int, str] | None:
+    """Validate one `readiness_unknown` entry: `(count, since)` or None."""
+    if not isinstance(entry, Mapping):
+        return None
+    count, since = entry.get("count"), entry.get("since")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        return None
+    if not isinstance(since, str):
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(since)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return count, since
+
+
+def readiness_unknown_updates(
+    state: Mapping[str, object], head: Node, worker: Node, now: dt.datetime
+) -> dict[str, dict[str, object]]:
+    """Updated per-unit consecutive `readiness == UNKNOWN` streaks (#1588).
+
+    Counts consecutive ticks where an active unit's readiness probe reads
+    `UNKNOWN`. Any valid readiness reading (`ANSWERS`, `LOADING`,
+    `NOT_ANSWERING`) or non-active unit state resets that unit's count. An
+    unread unit (for example an unreachable node) holds its prior streak so a
+    transient ssh hiccup neither erases nor inflates it.
+    """
+    raw_prev = state.get("readiness_unknown")
+    prev = raw_prev if isinstance(raw_prev, Mapping) else {}
+    nodes = _nodes(head, worker)
+    out: dict[str, dict[str, object]] = {}
+    for spec in current(head):
+        u = _unit_state(spec, nodes[spec.node])
+        prior = _unknown_streak(prev.get(spec.unit))
+        if u is None:
+            if prior is not None:
+                out[spec.unit] = {"count": prior[0], "since": prior[1]}
+            continue
+        if readiness(u, now) == UNKNOWN:
+            if prior is not None:
+                out[spec.unit] = {"count": prior[0] + 1, "since": prior[1]}
+            else:
+                out[spec.unit] = {
+                    "count": 1,
+                    "since": now.isoformat(timespec="seconds"),
+                }
+    return out
+
+
+def readiness_unknown_alerts(
+    state: Mapping[str, object], head: Node, worker: Node, now: dt.datetime
+) -> list[str]:
+    """Warn when an active unit's readiness probe has read `UNKNOWN` for 1 h
+    (6 ticks, or >= 60 min across >= 2 reads) (#1588)."""
+    raw = state.get("readiness_unknown")
+    if not isinstance(raw, Mapping):
+        return []
+    nodes = _nodes(head, worker)
+    out: list[str] = []
+    now_ny = now.astimezone(NEW_YORK).date()
+    for spec in current(head):
+        u = _unit_state(spec, nodes[spec.node])
+        if readiness(u, now) != UNKNOWN:
+            continue
+        streak = _unknown_streak(raw.get(spec.unit))
+        if streak is None:
+            continue
+        count, since = streak
+        age_min = hb.minutes_since(since, now)
+        if count < READY_UNKNOWN_WARN_TICKS and not (
+            count >= 2 and age_min is not None and age_min >= READY_UNKNOWN_WARN_MIN
+        ):
+            continue
+        local = dt.datetime.fromisoformat(since).astimezone(NEW_YORK)
+        when = (
+            f"{local:%H:%M}"
+            if local.date() == now_ny
+            else f"{local:%b} {local.day} {local:%H:%M}"
+        )
+        out.append(
+            f"**Readiness probe unknown:** readiness probe for {spec.label}"
+            f" has read unknown since {when} ({count} ticks)."
+            " Check curl and the unit's arms/probe output on that node (#1588)."
+        )
+    return out
 
 
 def _readiness(u: UnitState, now: dt.datetime) -> str:
@@ -1630,6 +1726,7 @@ def render(
             stale_min=STALE_NOTES_MIN,
         )
         + unit_alerts(head, worker, now, stop)
+        + readiness_unknown_alerts(state, head, worker, now)
         + [a for a in [rewrite_alert(rewrites), preflight_alert(head)] if a],
         extra=extra,
         on_gpu=occupant,
@@ -1708,6 +1805,13 @@ def gather(
     merged = state | hb.idle_power_updates(state, idle, now)
     merged["single_node"] = single_node(merged, service_claim.held())
     book_keys = ["idle_power_since"]
+    unknown = readiness_unknown_updates(merged, head, worker, now)
+    if unknown:
+        merged["readiness_unknown"] = unknown
+        book_keys.append("readiness_unknown")
+    elif merged.get("readiness_unknown"):
+        merged["readiness_unknown"] = None
+        book_keys.append("readiness_unknown")
     stop = operator_stop(merged, now)
     if stop is not None and (recovered := _stop_over_specs(stop, head, worker)):
         # The operator's stop is over (#1579): drop the key, so a later stop

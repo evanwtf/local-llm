@@ -2537,3 +2537,141 @@ def test_gather_surfaces_a_failed_daily_preflight(monkeypatch, tmp_path):
     body, _book = hb.gather("peer", "rtt", {"issue": 1}, dry_run=True)
     assert seen_head_cmd and hb.PREFLIGHT_UNIT in seen_head_cmd[0]
     assert "**Daily preflight failed:**" in body
+
+
+# --- sustained readiness unknown alert (#1588) --------------------------------
+
+
+def test_readiness_unknown_counts_warns_after_six_ticks_and_resets():
+    """#1588: count consecutive UNKNOWN reads per unit, warn at 6 ticks (or
+    1 h across >= 2 reads), and reset on any valid readiness read or stop."""
+    head = with_unit(node(51), ready_unit(FASTWAN, READY_OK))
+    worker_unknown = with_unit(node(5), ready_unit(REWRITE, READY_NO_CURL))
+    state: dict[str, object] = {}
+
+    for tick in range(1, 6):
+        t = NOW + dt.timedelta(minutes=10 * (tick - 1))
+        unknown = hb.readiness_unknown_updates(state, head, worker_unknown, t)
+        assert unknown == {
+            REWRITE: {"count": tick, "since": NOW.isoformat(timespec="seconds")}
+        }
+        state = {"readiness_unknown": unknown}
+        assert hb.readiness_unknown_alerts(state, head, worker_unknown, t) == []
+
+    # 6th consecutive unknown tick warns and preserves the initial timestamp.
+    t6 = NOW + dt.timedelta(minutes=50)
+    unknown6 = hb.readiness_unknown_updates(state, head, worker_unknown, t6)
+    assert unknown6 == {
+        REWRITE: {"count": 6, "since": NOW.isoformat(timespec="seconds")}
+    }
+    state = {"readiness_unknown": unknown6}
+    [alert] = hb.readiness_unknown_alerts(state, head, worker_unknown, t6)
+    assert alert.startswith(
+        "**Readiness probe unknown:** readiness probe for worker rewrite LLM"
+        " (#1566) has read unknown since 09:40 (6 ticks)."
+    )
+    body = hb.render(t6, head, worker_unknown, 0.4, {}, "idle", state, None)
+    assert f"⚠ {alert}" in body
+
+    # Any valid readiness read (answers, loading, not answering) resets the count.
+    for good in (READY_OK, READY_REFUSED, READY_HUNG):
+        worker_good = with_unit(
+            node(5),
+            ready_unit(REWRITE, good, active_min=5 if good == READY_REFUSED else 120),
+        )
+        assert hb.readiness_unknown_updates(state, head, worker_good, t6) == {}
+        assert hb.readiness_unknown_alerts(state, head, worker_good, t6) == []
+
+    # Stopping the unit also clears the streak.
+    assert hb.readiness_unknown_updates(state, head, stopped_worker(None), t6) == {}
+
+
+def test_readiness_unknown_warns_after_one_hour_on_30min_timer_but_never_on_one_tick():
+    """On the 30-min systemd timer, 3 ticks span 60 min and warn; a single
+    unknown read never warns even after an hour."""
+    head = with_unit(node(51), ready_unit(FASTWAN, READY_OK))
+    worker_unknown = with_unit(node(5), ready_unit(REWRITE, READY_NO_CURL))
+
+    # 1 tick, even evaluated 2 h later: never alarms.
+    one = {
+        "readiness_unknown": {
+            REWRITE: {"count": 1, "since": NOW.isoformat(timespec="seconds")}
+        }
+    }
+    assert (
+        hb.readiness_unknown_alerts(
+            one, head, worker_unknown, NOW + dt.timedelta(hours=2)
+        )
+        == []
+    )
+
+    # 30-min timer ticks: 09:40 (1), 10:10 (2, 30 min -> quiet), 10:40 (3, 60 min -> warns).
+    state: dict[str, object] = {}
+    for minutes, expect_warn in ((0, False), (30, False), (60, True)):
+        t = NOW + dt.timedelta(minutes=minutes)
+        state = {
+            "readiness_unknown": hb.readiness_unknown_updates(
+                state, head, worker_unknown, t
+            )
+        }
+        alerts = hb.readiness_unknown_alerts(state, head, worker_unknown, t)
+        assert bool(alerts) is expect_warn
+        if expect_warn:
+            assert "has read unknown since 09:40 (3 ticks)" in alerts[0]
+
+    # When `since` was on a previous New York date, include the date.
+    next_day = NOW + dt.timedelta(days=1)
+    [dated] = hb.readiness_unknown_alerts(state, head, worker_unknown, next_day)
+    assert "has read unknown since Sep 24 09:40 (3 ticks)" in dated
+
+
+def test_readiness_unknown_holds_streak_when_node_is_unreachable():
+    head = with_unit(node(51), ready_unit(FASTWAN, READY_OK))
+    down = node(5)
+    down.reachable = False
+    state = {
+        "readiness_unknown": {
+            REWRITE: {"count": 4, "since": NOW.isoformat(timespec="seconds")}
+        }
+    }
+    later = NOW + dt.timedelta(minutes=10)
+    assert (
+        hb.readiness_unknown_updates(state, head, down, later)
+        == state["readiness_unknown"]
+    )
+    assert hb.readiness_unknown_alerts(state, head, down, later) == []
+
+
+def test_gather_tracks_warns_and_clears_readiness_unknown(monkeypatch, tmp_path):
+    """gather() end to end: persists readiness_unknown in book, warns on the
+    6th unknown tick, and clears the key to None once the server answers."""
+    worker_ready = [READY_NO_CURL]
+
+    def run(cmd, timeout=60):
+        if cmd[0] == "bash":
+            return PROBE_IDLE + ready_unit(FASTWAN, READY_OK)
+        if cmd[0] == "ssh":
+            return PROBE_IDLE + ready_unit(REWRITE, worker_ready[0])
+        return ""
+
+    _stub_gather_env(monkeypatch, tmp_path, run)
+    real_now = dt.datetime.now().astimezone()
+    prior_since = (real_now - dt.timedelta(minutes=50)).isoformat(timespec="seconds")
+    state = {
+        "issue": 1,
+        "readiness_unknown": {REWRITE: {"count": 5, "since": prior_since}},
+    }
+    body, book = hb.gather("peer", "rtt", state)
+    assert book["readiness_unknown"] == {REWRITE: {"count": 6, "since": prior_since}}
+    assert (
+        "⚠ **Readiness probe unknown:** readiness probe for worker rewrite LLM (#1566)"
+        in body
+    )
+
+    # Recovery clears the persisted state key and drops the warning.
+    worker_ready[0] = READY_OK
+    body2, book2 = hb.gather(
+        "peer", "rtt", {"issue": 1, "readiness_unknown": book["readiness_unknown"]}
+    )
+    assert book2["readiness_unknown"] is None
+    assert "**Readiness probe unknown:**" not in body2
