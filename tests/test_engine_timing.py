@@ -125,3 +125,56 @@ def test_render_when_everything_was_cached_says_so() -> None:
     cached = "slot print_timing: id 0 | task 9 | total time = 5.0 ms / 1 tokens\n"
     lines = engine_timing.render(engine_timing.parse(cached))
     assert any("no request logged a prompt eval" in line for line in lines)
+
+
+def test_zero_token_prompt_eval_line_counts_as_cached() -> None:
+    """At llama.cpp d3f38111 (server-context.cpp:642-644), print_timings()
+    prints `prompt eval time` unconditionally, including `0.00 ms / 0 tokens`
+    for a fully cached prompt."""
+    text = """\
+41.02.545.285 I slot print_timing: id  0 | task 77 | prompt eval time =       0.00 ms /     0 tokens (    0.00 ms per token,      inf tokens per second)
+41.02.545.289 I slot print_timing: id  0 | task 77 |        eval time =     500.00 ms /    20 tokens (   25.00 ms per token,    40.00 tokens per second)
+41.02.545.289 I slot print_timing: id  0 | task 77 |       total time =     500.00 ms /    20 tokens
+"""
+    (r,) = engine_timing.parse(text)
+    assert r.prompt_cached is True
+    assert r.prompt_tokens == 0
+    assert r.engine_ttft_ms == 0.0
+    table = "\n".join(engine_timing.render([r]))
+    assert "| 77 | 0 | 0 | cached |" in table
+    assert "no request logged a prompt eval; 1 cached" in table
+
+
+def test_engine_timing_and_llama_log_requests_agree_on_real_log() -> None:
+    """Both tools share `llama_log_requests.parse_timing_line` (#1604), so
+    they agree on every finished task in the real llama-server log fixture."""
+    import llama_log_requests as llr
+
+    fixture = (
+        pathlib.Path(__file__).resolve().parent
+        / "fixtures"
+        / "logs"
+        / "llama-server-cancel-and-five.log"
+    )
+    text = fixture.read_text()
+    et_reqs = engine_timing.parse(text)
+    llr_finished = [r for r in llr.parse(text.splitlines(), 0.0).requests if r.finished]
+
+    # Task 19024 was cancelled (progress line only, no timing summary) and must
+    # not appear in either finished set.
+    assert [r.task for r in et_reqs] == [19138, 19176, 19207, 19344, 19396]
+    assert [
+        (
+            r.task,
+            r.slot,
+            r.prompt_ms,
+            r.prompt_tokens,
+            r.eval_ms,
+            r.eval_tokens,
+            r.total_ms,
+        )
+        for r in et_reqs
+    ] == [
+        (r.task, r.slot, r.prompt_ms, r.prompt_n, r.eval_ms, r.eval_n, r.total_ms)
+        for r in llr_finished
+    ]
