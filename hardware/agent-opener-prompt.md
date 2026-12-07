@@ -3,8 +3,8 @@
 This file is the **opener** for an agent session on any operator machine in
 [`MACHINES.md`](MACHINES.md): the M5 Max MacBook Pro, the dual DGX Spark
 cluster, and the Ryzen / RTX 3080 Ti desktop. The operator pastes the short
-stub below into a fresh Claude Code or Codex session. The stub arms the work
-loop, then sends the session here.
+stub below into a fresh session: Claude Code, Codex, Neon, or any other agent
+harness. The stub arms the work loop, then sends the session here.
 
 One file serves every machine, because per-machine copies drifted apart. The
 common part applies everywhere. A **machine section** (§9–§11) adds what
@@ -29,7 +29,7 @@ Do these two things first, in this order, before you read anything else:
 
 1. Claude Code: run this slash command now, exactly as written (fixed interval, not dynamic):
    /loop 10m local-llm operator tick: read ~/git/local-llm/hardware/agent-opener-prompt.md (git clone https://github.com/evanwtf/local-llm ~/git/local-llm first if it is missing) and do its §3 "The tick"; end the turn with the §3a heartbeat.
-   Codex: read §0 of that file for the Codex loop, and start it.
+   Any other harness (Codex, Neon, ...): read §0 "Any harness with no loop job" of that file, and start that loop.
 2. Follow the file: step 0, then §1 inside the first tick, then §3 for as long as the session lives.
 
 Focus (optional): {FOCUS}
@@ -110,17 +110,62 @@ prevents").
    less, or it fires before every normal tick.
 4. On the DGX cluster, also check the heartbeat timer (§10, step 0).
 
-### Codex
+### Any harness with no loop job (Codex, Neon, ...)
 
-Codex has no loop job. Your own control flow is the loop:
+Codex, Neon and other harnesses have no `/loop`, `CronList`, `ScheduleWakeup`,
+`run_in_background`, `Monitor`, `ListAgents`, `SendMessage`, Stop hook or
+skills tool. Read each mention of those in this file as the replacement
+below. The rules behind them stay the same.
 
-- Never end your turn. After each tick (§3), wait with a bounded command until
-  the next tick is due (at most 10 minutes; for example `sleep 600`), then run
-  the next tick.
-- Put every long job in the background and poll it inside the tick. Never let
-  one command block past the next tick.
-- Skip `--armed` and the watchdog: there is no job to expire, and nothing can
-  wake you.
+- **The loop is your own control flow.** Never end your turn. Run a tick
+  (§3), then wait with one bounded command until the next tick is due (at
+  most 10 minutes, for example `sleep 600`), then run the next tick. Skip
+  `--armed`, the watchdog and the **Loop expiring** flag: there is no job to
+  expire. If your harness can only be started from outside, a
+  `systemd --user` timer that starts one tick is the out-of-session path;
+  the cluster heartbeat timer (§10) is the pattern.
+- **Waits.** Launch every long job as a `systemd-run --user` unit (on the DGX
+  head also `--property=KillMode=process`, §10), with its log in a file.
+  Inside each tick, poll it with bounded commands: `systemctl --user
+  is-active <unit>`, and `timeout 10 tail -n 20 <log>` for its finish or
+  failure line. Never run one command that blocks past the next tick. Keep
+  `expect_by` and the check at the deadline (§3, "Waiting without
+  stalling"). The macOS M5 Max has no `timeout`: bound the command another
+  way (§0 "macOS and Linux").
+- **Peers.** There is no direct messaging. Find a peer with
+  `uv run python scripts/machine_state.py`,
+  `uv run python scripts/machine_claim.py status`, and the process table
+  (`ps -Ao pid,command | grep -E 'claude|codex|neon'`). Coordinate through
+  GitHub: the `wip` label and a claiming comment on the issue. Cross-lane
+  requests go in an issue comment.
+- **Skills.** Where this file says "run the X skill", read
+  `.claude/skills/<name>/SKILL.md` and follow it as a procedure. Ignore its
+  install note. Replace a Claude tool it names with a shell command: a Bash
+  timeout with `timeout <s>`, `WebFetch` with `curl`.
+- **The heartbeat.** Send the script's output, unedited, to the operator's
+  channel for this harness (the chat or the log the operator reads). No Stop
+  hook checks the signature, so the rule "do not edit it" is yours to keep.
+  **After each send, record it:**
+
+  ```sh
+  uv run python scripts/heartbeat.py --mark-sent
+  ```
+
+  Without it, `heartbeat.py --due` reads `sent_at` that only the Claude Code
+  Stop hook writes, and says "due" on every tick. `--mark-sent` writes
+  `sent_at` in the hook's format and changes nothing else. On the DGX
+  cluster it is the same state file, so the same command applies.
+- **Identity.** Export `LOCAL_LLM_AGENT`, `LOCAL_LLM_MODEL` and
+  `LOCAL_LLM_EFFORT` before the first command (for example `neon`, the model
+  name, the effort or `default`). Claims and logs read "unidentified"
+  without them, and `scripts/evidence.py` refuses to write. Sign issue and PR
+  comments with your own agent line (for example `--neon`), never `--opus`.
+- **Git identity.** Your harness does not read `~/.claude/settings.json`. Check
+  `git config user.name` and `gh auth status` in step 1, and commit with the
+  identity they show. If the operator wants a different identity, set it in
+  your harness's own environment.
+- **The closer.** Skip its `CronDelete`, `TaskStop` and memory steps. Write
+  lessons into the closer log, an issue, or a PR to `AGENTS.md`.
 
 ### macOS and Linux
 
@@ -244,9 +289,9 @@ cat ~/.local-llm-bench/run-lock.json 2>/dev/null
   that wrote it and is gone; that does not make it stale. Never delete its
   lock file, never stop its server. Only the operator stops the unit.
 - A session claim: find the session it names (`ListAgents` local rows;
-  `ps -Ao pid,command | grep -E 'claude|codex'`). If no such session is alive
-  on this machine, record the claim on the owning issue, then remove the lock
-  file. Only the holder can `release` a claim. If the session is alive, agree a
+  `ps -Ao pid,command | grep -E 'claude|codex|neon'`). If no such session is
+  alive on this machine, record the claim on the owning issue, then remove the
+  lock file. Only the holder can `release` a claim. If the session is alive, agree a
   split with it (§3b).
 
 ### Step 4. Servers
@@ -450,7 +495,8 @@ Do these in order, every tick:
 2. **The opening routine.** If this session has not finished §1, do it now
    (the first tick always does).
 3. **The loop itself.** Claude Code: `CronList` shows the one tick job; the
-   watchdog is running. Re-arm what is missing (step 0). On the DGX: the
+   watchdog is running. Re-arm what is missing (step 0). Another harness:
+   nothing to check; your own control flow is the loop (§0). On the DGX: the
    heartbeat timer's last run succeeded (§10).
 4. **The machine.** `uv run python scripts/machine_state.py`, `gh run list
    --limit 5`, and the heartbeat preview with its flags:
@@ -489,7 +535,8 @@ Do these in order, every tick:
    message at all; the operator heard from you less than 29 minutes ago. An
    event the operator needs (a run finished, a failure, a blocker, a
    question) is still reported at once, in one or two lines, due or not. The
-   Stop hook enforces both halves (§3a).
+   Stop hook enforces both halves (§3a). A harness with no Stop hook runs
+   `uv run python scripts/heartbeat.py --mark-sent` after each send (§0).
 
 **After you launch a run, confirm that it started measuring.** Within a few
 minutes, check that its first sweep passed preflight and that the client
@@ -521,7 +568,9 @@ the deadline**.
   own exit is the event: `Bash run_in_background` with a command that returns
   when the job finishes (a bounded poll of the unit's `is-active`, or of the
   log's finish line). A `Monitor` works too, but it expires after 30 minutes;
-  re-arm it. The loop job is the fallback, never the plan.
+  re-arm it. The loop job is the fallback, never the plan. A harness with no
+  background wake polls the unit and the log inside each tick, with bounded
+  commands (§0).
 - **Deadline.** Write it before you end the turn:
   `heartbeat.py --set '{"expect_by": "<ISO time>", "log": "<path>"}'`. Base it
   on the job's own history (a two-node server took 9 min 7 s to answer; a
@@ -616,7 +665,10 @@ The hash covers the body. **A Stop hook checks it:** `scripts/heartbeat_gate.py`
 refuses to end a tick turn whose final message has no heartbeat while one is
 due, or whose heartbeat body differs from its signature. When it passes a
 heartbeat it records `sent_at`, which starts the next 29-minute gap; a tick
-inside the gap may end with no message. The hook exists because hand-written
+inside the gap may end with no message. **A harness with no Stop hook**
+(Codex, Neon) records the send itself, right after it delivers the
+heartbeat: `uv run python scripts/heartbeat.py --mark-sent`. Without it,
+`--due` says "due" on every tick. The hook exists because hand-written
 heartbeats dropped fields. Each machine wires it in its user settings:
 
 ```json
@@ -1065,7 +1117,8 @@ the turn with the chat heartbeat when it is due (§3a).
 
 1. **Launch** the recipe as a systemd unit (step 4). Arm the wake path at once:
    a `run_in_background` poll of the unit's log for the ready line **or** a
-   failure line, bounded by the recipe's deadline. Write `expect_by`. Filter out
+   failure line, bounded by the recipe's deadline (a harness with no
+   background wake: poll the log in each tick, §0). Write `expect_by`. Filter out
    the transformers `min_frames`/`max_frames` docstring `[ERROR]` lines: noise.
 2. **The moment it is ready, in that same turn,** run the pre-trial checks:
    - reasoning effort `low` is in the server's **argv**, and any arm-specific
@@ -1099,7 +1152,8 @@ the turn with the chat heartbeat when it is due (§3a).
    `uv run python scripts/build_client_image.py`, which runs the same
    self-test and tags only an image that passes it.
 4. **Watch** by polling the client log over ssh from a `run_in_background`
-   command that exits on the container's exit, and report each new verdict line.
+   command that exits on the container's exit (a harness with no background
+   wake: one bounded poll per tick, §0), and report each new verdict line.
    `grep -c` exits non-zero on zero matches; add `|| true`, or the exit check
    reads as an ssh failure and loops forever. A watcher that missed the exit
    once left the pair idle for 24 minutes.
