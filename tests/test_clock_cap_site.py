@@ -16,8 +16,8 @@ REPO = Path(__file__).resolve().parent.parent
 def write_session(d: Path, run_id: str) -> None:
     d.mkdir()
     (d / "runs.csv").write_text(
-        "run_id,round,arm,start_utc,wall_s,pair_wh,inlet_f\n"
-        f"{run_id},1,1900,2026-10-31T01:00:00Z,1500.0,127.5,\n"
+        "run_id,round,arm,start_utc,wall_s,pair_wh,inlet_f,inlet_at_utc\n"
+        f"{run_id},1,1900,2026-10-31T01:00:00Z,1500.0,127.5,,2026-10-30T21:00:00Z\n"
     )
     cols = ",".join(site.SERIES_COLUMNS)
     (d / "timeseries.csv").write_text(
@@ -46,6 +46,7 @@ def test_build_tags_each_run_with_its_session_and_keeps_types(tmp_path: Path) ->
     assert first["label"] == "night" and second["runs"][0]["session"] == "day"
     run = first["runs"][0]
     assert run["arm"] == "1900" and run["round"] == "1"  # text stays text
+    assert run["inlet_at_utc"] == "2026-10-30T21:00:00Z"
     assert run["pair_wh"] == 127.5 and run["inlet_f"] is None  # numbers; empty is None
     assert first["series"]["head_sm_clock_mhz"] == [1889.0]
     assert first["series"]["head_fan2_rpm"] == [None]

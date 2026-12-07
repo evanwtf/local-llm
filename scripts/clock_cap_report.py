@@ -64,16 +64,21 @@ def promql(reducer: str, metric: str, selector: str, w: int, t: int) -> str:
     return f"{reducer}_over_time({metric}{{{selector}}}[{w}s] @ {t})"
 
 
+#: Look back 24 h for the sparse inlet sensor (#1617), matching the heartbeat's
+#: `dgx_metrics.INLET_WINDOW` (#1616). Home Assistant writes the sensor only on
+#: change; a 30-day review found 7 steady stretches past 2 h (max 4.68 h).
+INLET_LOOKBACK_S = 24 * 3600
+
 #: (column, Home Assistant entity, unit, Flux reducer, seconds to look back
 #: before the run's start). Home Assistant writes the inlet sensor only when
 #: its value changes, so a quiet room leaves a 25-min window empty: the inlet
-#: is the last reading at or before the run's end, from up to 2 h before.
+#: is the last reading at or before the run's end, from up to 24 h before.
 FLUX: tuple[tuple[str, str, str, str, int], ...] = (
     ("head_outlet_w_avg", dgx_metrics.OUTLET_ENTITY, "W", "mean", 0),
     ("head_outlet_w_max", dgx_metrics.OUTLET_ENTITY, "W", "max", 0),
     ("worker_outlet_w_avg", dgx_metrics.WORKER_OUTLET_ENTITY, "W", "mean", 0),
     ("worker_outlet_w_max", dgx_metrics.WORKER_OUTLET_ENTITY, "W", "max", 0),
-    ("inlet_f", dgx_metrics.AMBIENT_ENTITY, "°F", "last", 7200),
+    ("inlet_f", dgx_metrics.AMBIENT_ENTITY, "°F", "last", INLET_LOOKBACK_S),
 )
 
 
@@ -104,19 +109,34 @@ def sensors(
     row: Mapping[str, Any],
     prom: Callable[[str], float | None],
     flux: Callable[[str], float | None],
-) -> dict[str, float | None]:
+    *,
+    flux_point: Callable[[str], tuple[float, datetime.datetime] | None] | None = None,
+) -> dict[str, Any]:
     w, t = window(row)
-    out: dict[str, float | None] = {
+    end = parse_utc(row["end_utc"])
+    out: dict[str, Any] = {
         name: prom(promql(red, metric, dgx_hosts.fill(sel), w, t))
         for name, red, metric, sel in PROM
     }
     for name, entity, unit, agg, back in FLUX:
         start = parse_utc(row["start_utc"]) - datetime.timedelta(seconds=back)
-        out[name] = flux(
-            absolute_flux(
-                entity, unit, start.strftime("%Y-%m-%dT%H:%M:%SZ"), row["end_utc"], agg
-            )
+        q = absolute_flux(
+            entity, unit, start.strftime("%Y-%m-%dT%H:%M:%SZ"), row["end_utc"], agg
         )
+        if name == "inlet_f" and flux_point is not None:
+            pt = flux_point(q)
+            if pt is None:
+                out["inlet_f"] = None
+                out["inlet_at_utc"] = None
+                out["inlet_age_s"] = None
+            else:
+                val, at = pt
+                at_utc = at.astimezone(datetime.UTC)
+                out["inlet_f"] = val
+                out["inlet_at_utc"] = at_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+                out["inlet_age_s"] = round(max(0.0, (end - at_utc).total_seconds()))
+        else:
+            out[name] = flux(q)
     head, worker = out["head_outlet_w_avg"], out["worker_outlet_w_avg"]
     pair = head + worker if head is not None and worker is not None else None
     out["pair_outlet_w_avg"] = pair
@@ -124,7 +144,7 @@ def sensors(
     return out
 
 
-def flatten(row: Mapping[str, Any], sens: Mapping[str, float | None]) -> dict[str, Any]:
+def flatten(row: Mapping[str, Any], sens: Mapping[str, Any]) -> dict[str, Any]:
     """One run as flat columns: throughput by phase, wall time, sensors."""
     flat: dict[str, Any] = {"round": row["round"], "arm": row["arm"]}
     total = 0.0
@@ -177,6 +197,14 @@ SUMMARY_COLS = (
 )
 
 
+def _format_age(seconds: float) -> str:
+    mins = round(max(0.0, seconds) / 60)
+    if mins < 60:
+        return f"{mins} min"
+    h, rest = divmod(mins, 60)
+    return f"{h} h" if not rest else f"{h} h {rest} min"
+
+
 def render(runs: Sequence[Mapping[str, Any]], arms: Sequence[str]) -> str:
     stats = per_arm(runs, arms, [c for c, _, _ in SUMMARY_COLS])
     base = stats.get(UNCAPPED, {})
@@ -200,10 +228,21 @@ def render(runs: Sequence[Mapping[str, Any]], arms: Sequence[str]) -> str:
         lines.append(f"| {label} | " + " | ".join(cells) + " |")
     lines += ["", "Per run:", ""]
     run_cols = [c for c, _, _ in SUMMARY_COLS]
-    lines.append("| round | arm | " + " | ".join(run_cols) + " |")
-    lines.append("|---|---|" + "---|" * len(run_cols))
+    show_inlet_at = any(r.get("inlet_at_utc") for r in runs)
+    headers = [*run_cols, *(["inlet_at_utc"] if show_inlet_at else [])]
+    lines.append("| round | arm | " + " | ".join(headers) + " |")
+    lines.append("|---|---|" + "---|" * len(headers))
     for r in sorted(runs, key=lambda r: (r["round"], arms.index(r["arm"]))):
         vals = ["n/a" if r.get(c) is None else f"{float(r[c]):,.1f}" for c in run_cols]
+        if show_inlet_at:
+            at = r.get("inlet_at_utc")
+            age_s = r.get("inlet_age_s")
+            if not at:
+                vals.append("n/a")
+            elif age_s is not None:
+                vals.append(f"{at} ({_format_age(float(age_s))})")
+            else:
+                vals.append(str(at))
         lines.append(f"| {r['round']} | {r['arm']} | " + " | ".join(vals) + " |")
     return "\n".join(lines) + "\n"
 
@@ -251,7 +290,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     def flux(q: str) -> float | None:
         return flux_value(dgx_metrics.flux_query(q))
 
-    runs = [flatten(r, sensors(r, prom, flux)) for r in rows]
+    def flux_point(q: str) -> tuple[float, datetime.datetime] | None:
+        return dgx_metrics.last_point(dgx_metrics.flux_query(q))
+
+    runs = [flatten(r, sensors(r, prom, flux, flux_point=flux_point)) for r in rows]
     args.out.write_text(render(runs, arms))
     if args.json_out:
         args.json_out.write_text(json.dumps(runs, indent=1))
