@@ -21,6 +21,7 @@ no side effect on stack_agent_report's own defaults.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import logging
 import math
@@ -30,6 +31,7 @@ import re
 import statistics
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from typing import Any
 
 import stack_agent_report as rep
@@ -39,6 +41,15 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 import logs
 
 logger = logging.getLogger(__name__)
+
+
+_REP_GLOBALS = (
+    "NEW_BACKEND",
+    "OLD_BACKEND",
+    "REFERENCE_ARM",
+    "QUESTION",
+    "BACKENDS",
+)
 
 
 def configure() -> None:
@@ -54,6 +65,18 @@ def configure() -> None:
     rep.REFERENCE_ARM = os.environ.get("REFERENCE_ARM", "the ds4 stack")
     rep.QUESTION = os.environ.get("QUESTION", "#191's agent question")
     rep.BACKENDS = {rep.NEW_BACKEND: "new", rep.OLD_BACKEND: "old"}
+
+
+@contextlib.contextmanager
+def configured() -> Iterator[None]:
+    """Run with #191's arm globals and restore stack_agent_report on exit (#1396)."""
+    saved = {name: getattr(rep, name) for name in _REP_GLOBALS}
+    configure()
+    try:
+        yield
+    finally:
+        for name, value in saved.items():
+            setattr(rep, name, value)
 
 
 def pinned_head(run_dir: pathlib.Path) -> str | None:
@@ -147,7 +170,11 @@ def pairs_by_task(sweeps: list[rep.Sweep]) -> list[tuple[str, float, float]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    configure()
+    with configured():
+        return _run_main(argv)
+
+
+def _run_main(argv: list[str] | None = None) -> int:
     logs.configure(fmt=logs.PLAIN)
     collapsed = rep.check_arms()
     if collapsed:
