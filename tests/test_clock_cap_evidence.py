@@ -104,6 +104,11 @@ def test_held_value_is_the_last_reading_before() -> None:
     assert ev.held_value(pts, t("2026-10-31T00:59:59Z")) == 66.0
     assert ev.held_value(pts, t("2026-10-31T01:00:00Z")) == 67.5
     assert ev.held_value(pts, t("2026-10-30T23:00:00Z")) is None
+    assert ev.held_point(pts, t("2026-10-31T00:59:59Z")) == (
+        t("2026-10-31T00:00:00Z"),
+        66.0,
+    )
+    assert ev.held_point(pts, t("2026-10-30T23:00:00Z")) is None
 
 
 def series_rows() -> list[dict[str, str]]:
@@ -126,7 +131,7 @@ def test_summarize_builds_a_run_from_the_raw_series() -> None:
         "head": [(start + datetime.timedelta(seconds=s), 160.0) for s in range(0, 1501, 5)],
         "worker": [(start + datetime.timedelta(seconds=s), 143.0) for s in range(0, 1501, 5)],
     }  # fmt: skip
-    inlet = [(t("2026-10-30T23:40:00Z"), 69.1)]
+    inlet = [(t("2026-10-30T20:55:00Z"), 69.1)]
     (rec,) = ev.summarize([run()], series_rows(), plugs, inlet)
     assert rec["wall_s"] == 1500.0
     assert rec["prefill_tps"] == 1850.0 and rec["c2_tps"] == 109.0
@@ -135,7 +140,11 @@ def test_summarize_builds_a_run_from_the_raw_series() -> None:
     assert rec["pair_outlet_w_avg"] == 303.0
     assert rec["pair_wh"] == pytest.approx(303.0 * 1500 / 3600)  # 126.25 Wh
     assert rec["inlet_f"] == 69.1
+    assert rec["inlet_at_utc"] == "2026-10-30T20:55:00Z"
     assert rec["start_new_york"] == "2026-10-30T21:00:00-0400"
+    tables = ev.render_tables([rec])
+    assert "inlet reading (UTC)" in tables
+    assert "2026-10-30T20:55:00Z (4 h 30 min)" in tables
 
 
 def test_export_writes_every_file_and_refuses_a_missing_series(
@@ -151,11 +160,18 @@ def test_export_writes_every_file_and_refuses_a_missing_series(
         values = [[ts, "1889"] for ts in range(a, b + 1, step)]
         return json.dumps({"data": {"result": [{"values": values}]}})
 
+    inlet_starts: list[str] = []
+
     def flux(q: str) -> str:
         start = q.split("range(start: ")[1].split(",")[0]
+        if "pws_inside" in q:
+            inlet_starts.append(start)
         return json.dumps({"columns": ["Time", "Value"], "rows": [[start, 150.0]]})
 
     counts = ev.export(rows, tmp_path, prom, flux)
+    assert ev.INLET_LOOKBACK_S == 24 * 3600
+    # 10 min pre-pad before 01:00Z is 00:50Z; 24 h back is 2026-10-30T00:50:00Z (#1617).
+    assert inlet_starts[0] == "2026-10-30T00:50:00Z"
     assert set(counts) == {"timeseries.csv", "outlets.csv", "inlet.csv", "phases.csv"}
     with (tmp_path / "timeseries.csv").open() as fh:
         ts = list(csv.DictReader(fh))

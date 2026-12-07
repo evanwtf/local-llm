@@ -34,7 +34,16 @@ logger = logging.getLogger(__name__)
 
 #: Columns of runs.csv kept as text; every other non-empty value is a number.
 TEXT_COLUMNS = frozenset(
-    ("run_id", "round", "arm", "start_utc", "end_utc", "start_new_york", "end_new_york")
+    (
+        "run_id",
+        "round",
+        "arm",
+        "start_utc",
+        "end_utc",
+        "start_new_york",
+        "end_new_york",
+        "inlet_at_utc",
+    )
 )
 SERIES_COLUMNS = (
     "head_sm_clock_mhz", "worker_sm_clock_mhz", "head_gpu_temp_c",

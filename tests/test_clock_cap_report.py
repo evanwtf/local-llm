@@ -46,8 +46,10 @@ def test_sensors_pin_every_prom_query_to_the_run_and_sum_the_outlets() -> None:
         return 2400.0
 
     def flux(q: str) -> float | None:
-        if "pws_inside" in q:  # sparse: the last reading, from up to 2 h before
-            assert "range(start: 2026-10-30T23:00:00Z, stop: 2026-10-31T01:25:00Z)" in q
+        if (
+            "pws_inside" in q
+        ):  # sparse: the last reading, from up to 24 h before (#1617)
+            assert "range(start: 2026-10-30T01:00:00Z, stop: 2026-10-31T01:25:00Z)" in q
             assert "last()" in q
             return 66.0
         assert "range(start: 2026-10-31T01:00:00Z, stop: 2026-10-31T01:25:00Z)" in q
@@ -106,3 +108,45 @@ def test_flux_value_reads_mean_and_max_columns() -> None:
     assert rep.flux_value(peak) == 216.5
     assert rep.flux_value('{"columns": ["_value"], "rows": []}') is None
     assert rep.flux_value("") is None
+
+
+def test_sensors_and_render_record_inlet_time_across_steady_stretch() -> None:
+    """#1617: a steady stretch over 2 h (here 4 h 25 min) still records inlet_f,
+    its timestamp, and its age in the per-run table."""
+    import datetime
+
+    at = datetime.datetime(2026, 10, 30, 21, 0, tzinfo=datetime.UTC)
+    seen_inlet_q: list[str] = []
+
+    def flux_point(q: str) -> tuple[float, datetime.datetime] | None:
+        seen_inlet_q.append(q)
+        return (68.0, at)
+
+    sens = rep.sensors(
+        row("2200", 1, 80.0),
+        lambda q: 2200.0,
+        lambda q: 150.0,
+        flux_point=flux_point,
+    )
+    assert len(seen_inlet_q) == 1
+    assert (
+        "range(start: 2026-10-30T01:00:00Z, stop: 2026-10-31T01:25:00Z)"
+        in seen_inlet_q[0]
+    )
+    assert sens["inlet_f"] == 68.0
+    assert sens["inlet_at_utc"] == "2026-10-30T21:00:00Z"
+    assert sens["inlet_age_s"] == 4 * 3600 + 25 * 60
+
+    text = rep.render([rep.flatten(row("2200", 1, 80.0), sens)], ["2200"])
+    assert "inlet_at_utc" in text
+    assert "2026-10-30T21:00:00Z (4 h 25 min)" in text
+
+    missing = rep.sensors(
+        row("2200", 1, 80.0),
+        lambda q: 2200.0,
+        lambda q: 150.0,
+        flux_point=lambda q: None,
+    )
+    assert missing["inlet_f"] is None
+    assert missing["inlet_at_utc"] is None
+    assert missing["inlet_age_s"] is None
