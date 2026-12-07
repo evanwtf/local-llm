@@ -345,7 +345,6 @@ def script_checks(worktree, entrypoint, checks, timeout):
         return False, f"{entrypoint} was never created"
 
     env = clean_env()
-    env["PATH"] = trial_path(env.get("PATH", ""), worktree)
     failures = []
     exact = True
     for arg, want in checks:
