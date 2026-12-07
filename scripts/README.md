@@ -185,4 +185,3 @@ Each script explains itself in full at the top of its own file -- what it comput
 | `ds4-vanilla.sh` | mac | Reference kernels: bit-exact, slower. See scripts/ds4_serve.py. |
 | `install-metal-ceiling.sh` | mac | Persist the Metal wired limit across reboots. |
 | `local-agent.sh` | any | Start a recommended local stack and drop into a coding agent (see RECOMMENDATIONS.md). |
-

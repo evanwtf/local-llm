@@ -124,3 +124,30 @@ repos:
         entry: python scripts/refuse_session_ids.py
         language: python
         stages: [commit-msg]
+
+  # Standard safety hooks (#1628). Declared AFTER `repo: local` so
+  # `refuse-commit-during-benchmark` stays first (tests/test_refuse_commit_hook.py)
+  # and nothing rewrites a file while a pinned run holds the lock.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # v6.0.0
+    hooks:
+      - id: check-added-large-files
+        # The tracked hardware ledgers are 1.3–26 MB and grow by append (#1628).
+        exclude: ^hardware/[^/]+/results\.jsonl$
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: detect-private-key
+      # The two whitespace rewriters below skip generated files (PROMPTS.md,
+      # tested byte-for-byte against gen_prompts.py) and preserved historical
+      # records / evidence / fixtures (CONVENTIONS.md, "Keep the historical
+      # record honest"). The read-only safety hooks above still scan everything.
+      - id: end-of-file-fixer
+        exclude: ^(benchmarks/agent/PROMPTS\.md$|hardware/|logs/sweeps/|docs/archive/|docs/clock-cap-1319/|benchmarks/(ds4|clock-cap)/|evidence/|vault/|tests/fixtures/)
+      - id: trailing-whitespace
+        args: ["--markdown-linebreak-ext=md"]
+        exclude: ^(benchmarks/agent/PROMPTS\.md$|hardware/|logs/sweeps/|docs/archive/|docs/clock-cap-1319/|benchmarks/(ds4|clock-cap)/|evidence/|vault/|tests/fixtures/)
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # v8.30.1
+    hooks:
+      - id: gitleaks

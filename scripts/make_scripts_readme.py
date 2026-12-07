@@ -148,7 +148,6 @@ def render() -> str:
     for path in script_paths():
         first = first_doc_line(path) or "(no description)"
         out.append(f"| `{path.name}` | {platform_for(path.name)} | {first} |")
-    out.append("")
     return "\n".join(out) + "\n"
 
 
