@@ -118,9 +118,18 @@ def test_shell_state_does_not_reach_a_trial() -> None:
     for key in run.LEAKY_ENV:
         os.environ[key] = "/should/not/reach/the/agent"
     try:
-        env = run.agent_env({"model": "m", "context_tokens": 1})
-        for key in run.LEAKY_ENV:
-            assert key not in env, f"{key} leaked into the agent environment"
+        for backend in (
+            {"model": "m", "context_tokens": 1},
+            {
+                "model": "m",
+                "context_tokens": 1,
+                "base_url": "http://127.0.0.1:8888/v1",
+                "auth_token": "local-tok",
+            },
+        ):
+            env = run.agent_env(backend)
+            for key in run.LEAKY_ENV:
+                assert key not in env, f"{key} leaked into the agent environment"
     finally:
         for key in run.LEAKY_ENV:
             os.environ.pop(key, None)

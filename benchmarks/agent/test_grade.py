@@ -356,3 +356,44 @@ def test_the_patch_is_taken_against_the_base_commit(worktree, tmp_path):
     )
     got = grade.save_solution(tmp_path / "s", "t1", worktree, base=base)
     assert "return a + b" in pathlib.Path(got["solution_patch"]).read_text()
+
+
+def test_gates_scrubs_uv_project_environment_and_keeps_uv_frozen(
+    worktree, monkeypatch, tmp_path
+):
+    """#1601: grade.gates must not inherit UV_PROJECT_ENVIRONMENT=/opt/harness-venv."""
+    import os
+    import types
+
+    import env_scrub
+
+    harness_bin = tmp_path / "harness" / "bin"
+    harness_bin.mkdir(parents=True)
+    trial_bin = worktree / ".venv" / "bin"
+    trial_bin.mkdir(parents=True)
+    monkeypatch.setattr(env_scrub, "harness_venv_bin", lambda: harness_bin)
+    monkeypatch.setenv("PATH", f"{harness_bin}{os.pathsep}/usr/bin")
+    for key in env_scrub.LEAKY_ENV:
+        monkeypatch.setenv(key, "/opt/harness-venv")
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", "/opt/uv/python")
+
+    seen: dict[str, object] = {}
+
+    def fake_run(argv, **kw):
+        seen["env"] = kw.get("env")
+        return types.SimpleNamespace(returncode=0, stdout="[]\n", stderr="")
+
+    monkeypatch.setattr(grade.subprocess, "run", fake_run)
+    got = grade.gates(worktree, timeout=30, tools=["ruff"])
+    assert got == {"ruff": 0}
+    env = seen["env"]
+    assert isinstance(env, dict)
+    assert env["UV_FROZEN"] == "1"
+    assert env["UV_PYTHON_INSTALL_DIR"] == "/opt/uv/python"
+    for key in env_scrub.LEAKY_ENV:
+        if key == "UV_FROZEN":
+            continue
+        assert key not in env, f"{key} leaked into grade.gates"
+    path_parts = env["PATH"].split(os.pathsep)
+    assert str(harness_bin) not in path_parts
+    assert path_parts[0] == str(trial_bin)
