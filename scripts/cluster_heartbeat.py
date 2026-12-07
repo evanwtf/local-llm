@@ -164,6 +164,9 @@ REWRITE_SPEC = AlwaysLoaded(
 #: rewrite LLM on the worker. The Units line, the warnings and the power
 #: reason read `current`: the enabled video unit and the rewrite LLM.
 ALWAYS_LOADED = (*VIDEO_SPECS, REWRITE_SPEC)
+#: The head's daily preflight oneshot unit (#726, #1625). Probed with
+#: `systemctl --user is-failed`; a `failed` state warns in the heartbeat.
+PREFLIGHT_UNIT = "local-llm-preflight.service"
 #: `systemctl show -p UnitFileState` values that start the unit at boot.
 ENABLED = frozenset({"enabled", "enabled-runtime"})
 #: The UnitFileState values that mean the operator took the unit off
@@ -339,7 +342,9 @@ def ready_command(spec: AlwaysLoaded) -> str:
     )
 
 
-def probe(units: Sequence[str] = (), claim: bool = False) -> str:
+def probe(
+    units: Sequence[str] = (), claim: bool = False, preflight: bool = False
+) -> str:
     """PROBE, plus each unit's state as `unit:<unit>.<Prop>=<value>` lines.
 
     `systemctl --user` needs the user's bus: the heartbeat timer is a user
@@ -351,6 +356,9 @@ def probe(units: Sequence[str] = (), claim: bool = False) -> str:
     call, on the head locally. One call on both nodes, so preflight's lock
     rules judge both claims. It runs in a subshell, because FIND_UV exits 127
     when uv is absent, and that must not end the probe.
+
+    `preflight` adds `preflight=<state>` from `systemctl --user is-failed
+    local-llm-preflight.service` on the head (#1625).
     """
     props = " ".join(f"-p {p}" for p in UNIT_PROPS)
     out = PROBE + "".join(
@@ -361,6 +369,11 @@ def probe(units: Sequence[str] = (), claim: bool = False) -> str:
         for u in units
     )
     out += "".join(ready_command(s) for s in ALWAYS_LOADED if s.unit in units)
+    if preflight:
+        out += (
+            f"; echo preflight=$(timeout -k {KILL_AFTER_S} {UNIT_SHOW_TIMEOUT_S}"
+            f" systemctl --user is-failed {PREFLIGHT_UNIT} 2>/dev/null || true)"
+        )
     if claim:
         out += (
             f"; ( {worker_claim.status_command(CLAIM_TIMEOUT_S, KILL_AFTER_S)} )"
@@ -488,6 +501,9 @@ class Node:
     units: dict[str, UnitState] = field(default_factory=dict)
     #: The node's claim (#1574). None: not read, or not readable (unknown).
     claim: Claim | None = None
+    #: `systemctl --user is-failed local-llm-preflight.service` on the head
+    #: (#1625). None when not probed or unreadable.
+    preflight: str | None = None
     reachable: bool = True
 
 
@@ -524,6 +540,7 @@ def parse_probe(text: str) -> Node:
         n.disk_total_gb = d / 1e9
     n.fans = [f for v in kv.get("fans", "").split(",") if (f := _num(v)) is not None]
     n.earlyoom = kv.get("earlyoom") or None
+    n.preflight = kv.get("preflight", "").strip() or None
     try:
         n.nvme_coalescing = int(kv.get("nvme_coalescing", ""), 16)
     except ValueError:
@@ -1243,6 +1260,17 @@ def rewrite_alert(share: RewriteShare | None) -> str | None:
     )
 
 
+def preflight_alert(head: Node) -> str | None:
+    """A warning when the head's daily preflight service failed (#1625)."""
+    if head.reachable and head.preflight == "failed":
+        return (
+            f"**Daily preflight failed:** {PREFLIGHT_UNIT} is failed on the"
+            " head (stale recipe, image, or client). Check"
+            f" `journalctl --user -u {PREFLIGHT_UNIT} -n 40` (#1625)."
+        )
+    return None
+
+
 def parse_rtt(ping_output: str) -> float | None:
     """Average RTT in ms from `ping -q` output, or None if no reply."""
     m = re.search(r"= [\d.]+/([\d.]+)/", ping_output)
@@ -1565,7 +1593,7 @@ def render(
             stale_min=STALE_NOTES_MIN,
         )
         + unit_alerts(head, worker, now, stop)
-        + [a for a in [rewrite_alert(rewrites)] if a],
+        + [a for a in [rewrite_alert(rewrites), preflight_alert(head)] if a],
         extra=extra,
         on_gpu=occupant,
     )
@@ -1583,11 +1611,17 @@ def _run(cmd: Sequence[str], timeout: int = 60) -> str:
     return p.stdout + p.stderr
 
 
-def read_node(peer: str | None, units: Sequence[str] = (), claim: bool = False) -> Node:
+def read_node(
+    peer: str | None,
+    units: Sequence[str] = (),
+    claim: bool = False,
+    preflight: bool = False,
+) -> Node:
     """Probe the head (`peer` None) or the worker over ssh, with the state of
-    `units` on that node, and its claim record when `claim`. An ssh failure
-    gives an unreachable node."""
-    cmd = probe(units, claim)
+    `units` on that node, its claim record when `claim`, and the daily
+    preflight unit's `is-failed` state when `preflight`. An ssh failure gives
+    an unreachable node."""
+    cmd = probe(units, claim, preflight)
     if peer is None:
         return parse_probe(_run(["bash", "-c", cmd]))
     out = _run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", peer, cmd])
@@ -1608,7 +1642,7 @@ def gather(
     import dgx_metrics  # gcx transport; imported here so tests need no token
 
     now = dt.datetime.now().astimezone()
-    head = read_node(None, units_on("head"), claim=True)
+    head = read_node(None, units_on("head"), claim=True, preflight=True)
     worker = read_node(peer, units_on("worker"), claim=True)
     rtt = parse_rtt(_run(["ping", "-c5", "-q", "-W2", rtt_target]))
     try:

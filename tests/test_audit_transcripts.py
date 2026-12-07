@@ -819,3 +819,120 @@ def test_the_post_run_audit_still_faults_a_quick_exit_with_no_answer(
     assert summary["quick_exits"] == 1
     assert summary["harness_fault"] is True
     assert verdict == 1
+
+
+# --- #1400: tool-call envelopes returned as plain text (DSML and others) -----
+
+
+def test_dsml_call_returned_as_text_is_a_format_break_not_a_fault(
+    tmp_path: pathlib.Path,
+) -> None:
+    """#1400 / #1399 batch 9680cc8cf485: DeepSeek-V4.1 emitted a whole spaced
+    DSML call to `bash` (undeclared in OpenCode 2.x, which declares `shell`),
+    and TensorFold's tool_parse.zig returned it as text with finish_reason=stop.
+    """
+    dsml_call = (
+        "<\uff5cDSML\uff5c calls>\n"
+        '<\uff5cDSML\uff5c invoke name="bash">\n'
+        '<\uff5cDSML\uff5c parameter name="command" string="true">'
+        "uv run pytest -q</\uff5cDSML\uff5c parameter>\n"
+        "</\uff5cDSML\uff5c invoke>\n"
+        "</\uff5cDSML\uff5c calls>"
+    )
+    # 0-step quick stop (like mbox-scan trial 2 in #1399, ~7 s, 92 output tokens)
+    zero_step = write(
+        tmp_path,
+        [step(0), text(dsml_call, at=7)],
+        name=stem(task="mbox-scan", backend="dsv41f1017tfzigjay", trial=2),
+    )
+    # 1-step failure (one real read call, then DSML bash call returned as text)
+    one_step = write(
+        tmp_path,
+        [step(0), tool("read", at=3), text(dsml_call, at=12)],
+        name=stem(task="parser-mbox-quoting-nodoc", backend="dsv41f1017tfzigjay"),
+    )
+    trials = [
+        audit.load_trial(zero_step, backend="b", wall_seconds=7.0, model_answered=True),
+        audit.load_trial(one_step, backend="b", wall_seconds=12.0, model_answered=True),
+    ]
+    report = audit.audit_group("b", trials, audit.Thresholds())
+    assert report["harness_fault"] is False
+    assert report["format_break_trials"] == 2
+    assert report["format_break_markup"]["<\uff5cDSML\uff5c"] == 6
+    assert report["format_break_markup"]["</\uff5cDSML\uff5c"] == 6
+    assert report["quick_exits"] == 0
+    assert report["model_stops"] == 0
+
+
+@pytest.mark.parametrize(
+    ("family", "body", "expected_marker"),
+    [
+        (
+            "deepseek-v4-dsml",
+            (
+                '<\uff5cDSML\uff5ctool_calls><\uff5cDSML\uff5cinvoke name="shell">'
+                "</\uff5cDSML\uff5cinvoke></\uff5cDSML\uff5ctool_calls>"
+            ),
+            "<\uff5cDSML\uff5c",
+        ),
+        (
+            "ascii-dsml",
+            '<|DSML|function_calls><|DSML|invoke name="bash"></|DSML|function_calls>',
+            "<|DSML|",
+        ),
+        (
+            "deepseek-v3",
+            (
+                "<\uff5ctool\u2581calls\u2581begin\uff5c><\uff5ctool\u2581call\u2581begin\uff5c>"
+                "function<\uff5ctool\u2581calls\u2581end\uff5c>"
+            ),
+            "<\uff5ctool\u2581calls\u2581begin\uff5c>",
+        ),
+        (
+            "gemma4",
+            '<|tool_call>call:shell{command:"uv run pytest"}<tool_call|>',
+            "<|tool_call>",
+        ),
+        (
+            "minimax-namespaced",
+            '<minimax:tool_call><invoke name="bash"></invoke></minimax:tool_call>',
+            "<ns:tool_call>",
+        ),
+        (
+            "kimi",
+            "<|tool_calls_section_begin|><|tool_call_begin|>functions.shell:0",
+            "<|tool_calls_section_begin|>",
+        ),
+        (
+            "harmony",
+            '<|call|>{"command": "pytest"}',
+            "<|call|>",
+        ),
+    ],
+)
+def test_other_tool_call_envelope_families_are_flagged_as_format_breaks(
+    tmp_path: pathlib.Path,
+    family: str,
+    body: str,
+    expected_marker: str,
+) -> None:
+    events = clean_events() + [text(body, at=95)]
+    report = report_for([write(tmp_path, events, name=stem(task=f"t-{family}"))])
+    assert report["harness_fault"] is False
+    assert report["format_break_trials"] == 1
+    assert report["format_break_markup"][expected_marker] >= 1
+
+
+def test_ordinary_code_and_xml_prose_are_not_format_breaks(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Prose mentioning DSML, pipes, generics, or ordinary tags must not false-trigger."""
+    prose = (
+        "Updated `<div>` markup and `<function>` docs; note `dict[str, int] | None` "
+        "handles DSML mentions and `<invoke>` examples without calling tools."
+    )
+    events = clean_events() + [text(prose, at=95)]
+    report = report_for([write(tmp_path, events)])
+    assert report["harness_fault"] is False
+    assert report["format_break_trials"] == 0
+    assert report["format_break_markup"] == {}
