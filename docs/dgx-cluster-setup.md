@@ -598,8 +598,7 @@ fetches it over plain resolve URLs and verifies every file.
 The pool is unified; a container limit does not bound CUDA allocations, which
 are not charged to the cgroup v2 memory controller that `--memory` and
 `MemoryMax` use ([`incidents/2026-09-17-oom-lockup-earlyoom-swap.md`](incidents/2026-09-17-oom-lockup-earlyoom-swap.md),
-lines 67-70; #450, #456). Seen again on 2026-10-04 (41,098 MiB). Guard on
-`MemAvailable` (gotcha 1).
+lines 67-70; #450, #456). Guard on `MemAvailable` (gotcha 1).
 
 ### 29. Copying a registry image with `docker save | docker load` doubles its size on the worker — **HIT**
 
