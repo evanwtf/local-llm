@@ -116,4 +116,4 @@
 2026-09-13T20:37:54-0400 INFO [89007d5@M5-Max-128GB none pld=n/a] 15 result(s) hidden as unloadable on gb10 (mlx, rocm, exl2, exl3). Re-run with --all to see them.
 2026-09-13T20:37:54-0400 INFO [89007d5@M5-Max-128GB none pld=n/a] 
 Legend:  (blank) loads here   ? unclassified, check it   x hidden
-2026-09-13T20:37:54-0400 INFO [89007d5@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/hf-sweep-M5-Max-128GB-20260914T003753Z.log
+2026-09-13T20:37:54-0400 INFO [89007d5@M5-Max-128GB none pld=n/a] log: logs/sweeps/hf-sweep-M5-Max-128GB-20260914T003753Z.log

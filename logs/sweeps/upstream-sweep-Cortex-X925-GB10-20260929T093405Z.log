@@ -195,4 +195,4 @@
 2026-09-29T05:34:26-0400 INFO [93ac3c8-dirty@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/DeepSeek-v4.1-Flash-EXL3-2x-DGX-Sparks -- DeepSeek V4.1 Flash EXL3 on two Sparks: a candidate arm, not yet run
 2026-09-29T05:34:26-0400 INFO [93ac3c8-dirty@Cortex-X925-GB10 none pld=n/a]    (quiet)
 2026-09-29T05:34:26-0400 INFO [93ac3c8-dirty@Cortex-X925-GB10 none pld=n/a] 
-2026-09-29T05:34:26-0400 INFO [93ac3c8-dirty@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/upstream-sweep-Cortex-X925-GB10-20260929T093405Z.log
+2026-09-29T05:34:26-0400 INFO [93ac3c8-dirty@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/upstream-sweep-Cortex-X925-GB10-20260929T093405Z.log

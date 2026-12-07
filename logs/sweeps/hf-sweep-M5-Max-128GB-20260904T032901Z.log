@@ -228,4 +228,4 @@
 2026-09-03 23:29:02,474 INFO [8bb4f23@M5-Max-128GB] 
 2026-09-03 23:29:02,474 INFO [8bb4f23@M5-Max-128GB] 
 Legend:  (blank) loads here   ? unclassified, check it   x hidden
-2026-09-03 23:29:02,474 INFO [8bb4f23@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/hf-sweep-M5-Max-128GB-20260904T032901Z.log
+2026-09-03 23:29:02,474 INFO [8bb4f23@M5-Max-128GB] log: logs/sweeps/hf-sweep-M5-Max-128GB-20260904T032901Z.log

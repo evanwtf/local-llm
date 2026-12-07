@@ -6,4 +6,4 @@
 2026-09-07 21:13:41,952 INFO [f4b65e1@M5-Max-128GB] Verified 1: 1 confirmed, 0 not.
 2026-09-07 21:13:41,952 INFO [f4b65e1@M5-Max-128GB] Paste onto the issue:
 2026-09-07 21:13:41,952 INFO [f4b65e1@M5-Max-128GB]   **Verified** 2026-09-08: post exists, authored by @Beamsters1, posted Tue Sep 08 00:22:35 +0000 2026.
-2026-09-07 21:13:41,952 INFO [f4b65e1@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260908T011341Z.log
+2026-09-07 21:13:41,952 INFO [f4b65e1@M5-Max-128GB] log: logs/sweeps/verify-posts-M5-Max-128GB-20260908T011341Z.log

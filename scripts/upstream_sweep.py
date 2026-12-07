@@ -325,7 +325,7 @@ def main() -> int:
             "UNREACHABLE (renamed, private, or gh not authed): %s",
             ", ".join(unreachable),
         )
-    logger.info("log: %s", log_file)
+    logger.info("log: %s", provenance.display_path(log_file))
     return 0
 
 

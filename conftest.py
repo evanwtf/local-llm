@@ -438,6 +438,7 @@ FAST_MODULES = frozenset(
         "benchmarks/agent/test_active_params.py",  # the #762 Stage 0 field
         "tests/test_currency.py",  # the version gate refuses stale and unknown
         "tests/test_no_lan_addresses.py",  # no LAN address in a public repo (#1151)
+        "tests/test_no_home_paths_in_logs.py",  # no home paths in committed logs (#1484)
         "tests/test_recommendations_budget.py",  # every picks page <= 2,000 words
         "benchmarks/agent/test_subprocess_decode_contract.py",  # no strict decode
         "tests/test_no_media_files.py",  # no video or stray image bytes (#1404)

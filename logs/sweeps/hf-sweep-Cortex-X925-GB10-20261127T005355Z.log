@@ -39,4 +39,4 @@
 2026-11-26T19:53:55-0500 INFO [d6920f7@Cortex-X925-GB10 none pld=n/a] 2 result(s) hidden as unloadable on gb10 (mlx, rocm, exl2). Re-run with --all to see them.
 2026-11-26T19:53:55-0500 INFO [d6920f7@Cortex-X925-GB10 none pld=n/a] 
 Legend:  (blank) loads here   ? unclassified, check it   x hidden
-2026-11-26T19:53:55-0500 INFO [d6920f7@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/hf-sweep-Cortex-X925-GB10-20261127T005355Z.log
+2026-11-26T19:53:55-0500 INFO [d6920f7@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/hf-sweep-Cortex-X925-GB10-20261127T005355Z.log

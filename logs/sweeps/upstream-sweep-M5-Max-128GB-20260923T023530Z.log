@@ -253,4 +253,4 @@
 2026-09-22T22:35:53-0400 INFO [e359828@M5-Max-128GB none pld=n/a]    PR #850 chat: keep tool-call parameter text verbatim, type it by the schema
 2026-09-22T22:35:53-0400 INFO [e359828@M5-Max-128GB none pld=n/a]    PR #796 Metal 4
 2026-09-22T22:35:53-0400 INFO [e359828@M5-Max-128GB none pld=n/a] 
-2026-09-22T22:35:53-0400 INFO [e359828@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260923T023530Z.log
+2026-09-22T22:35:53-0400 INFO [e359828@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260923T023530Z.log

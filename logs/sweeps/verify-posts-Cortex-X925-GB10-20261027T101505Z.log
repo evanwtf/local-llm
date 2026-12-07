@@ -7,4 +7,4 @@
 2026-10-27T06:15:05-0400 INFO [75b5a54-dirty@Cortex-X925-GB10 none pld=n/a] Verified 1: 1 confirmed, 0 not.
 2026-10-27T06:15:05-0400 INFO [75b5a54-dirty@Cortex-X925-GB10 none pld=n/a] Paste onto the issue:
 2026-10-27T06:15:05-0400 INFO [75b5a54-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-27: post exists, authored by @ivanfioravanti, posted Tue Oct 27 06:37:54 +0000 2026.
-2026-10-27T06:15:05-0400 INFO [75b5a54-dirty@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/verify-posts-Cortex-X925-GB10-20261027T101505Z.log
+2026-10-27T06:15:05-0400 INFO [75b5a54-dirty@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/verify-posts-Cortex-X925-GB10-20261027T101505Z.log

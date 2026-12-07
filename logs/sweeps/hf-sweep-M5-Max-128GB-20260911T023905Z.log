@@ -111,4 +111,4 @@
 2026-09-10T22:39:06-0400 INFO [c395803@M5-Max-128GB none pld=n/a] 28 result(s) hidden as unloadable on Metal (NVFP4/FP8/ROCm/AWQ/GPTQ/EXL). Re-run with --all to see them.
 2026-09-10T22:39:06-0400 INFO [c395803@M5-Max-128GB none pld=n/a] 
 Legend:  (blank) loads here   ? unclassified, check it   x hidden
-2026-09-10T22:39:06-0400 INFO [c395803@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/hf-sweep-M5-Max-128GB-20260911T023905Z.log
+2026-09-10T22:39:06-0400 INFO [c395803@M5-Max-128GB none pld=n/a] log: logs/sweeps/hf-sweep-M5-Max-128GB-20260911T023905Z.log

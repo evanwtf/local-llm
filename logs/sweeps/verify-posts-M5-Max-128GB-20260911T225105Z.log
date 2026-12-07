@@ -29,4 +29,4 @@
 2026-09-11T18:51:07-0400 INFO [f64e580@M5-Max-128GB none pld=n/a]   **Verified** 2026-09-11: post exists, authored by @Oluwaphilemon1, posted Fri Sep 11 02:20:23 +0000 2026.
 2026-09-11T18:51:07-0400 INFO [f64e580@M5-Max-128GB none pld=n/a]   **Verified** 2026-09-11: post exists, authored by @HealthRanger, posted Fri Sep 11 05:23:13 +0000 2026.
 2026-09-11T18:51:07-0400 INFO [f64e580@M5-Max-128GB none pld=n/a]   **Verified** 2026-09-11: post exists, authored by @MiaAI_lab, posted Fri Sep 11 08:21:25 +0000 2026.
-2026-09-11T18:51:07-0400 INFO [f64e580@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260911T225105Z.log
+2026-09-11T18:51:07-0400 INFO [f64e580@M5-Max-128GB none pld=n/a] log: logs/sweeps/verify-posts-M5-Max-128GB-20260911T225105Z.log

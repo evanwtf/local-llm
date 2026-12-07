@@ -267,4 +267,4 @@
 2026-10-13T23:17:35-0400 INFO [028ec87@Cortex-X925-GB10 none pld=n/a]    PR #74 Add gate/longreply.py: flags decode drifting from prefill as a long reply grow
 2026-10-13T23:17:35-0400 INFO [028ec87@Cortex-X925-GB10 none pld=n/a]    PR #75 DGX Spark OOM-hardening: safe KV/batch/seqs defaults + ray _host.py diagnostic
 2026-10-13T23:17:35-0400 INFO [028ec87@Cortex-X925-GB10 none pld=n/a] 
-2026-10-13T23:17:35-0400 INFO [028ec87@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261014T031710Z.log
+2026-10-13T23:17:35-0400 INFO [028ec87@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261014T031710Z.log

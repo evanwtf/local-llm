@@ -206,4 +206,4 @@
 2026-09-25T14:44:11-0400 INFO [fa53523@M5-Max-128GB none pld=n/a]    PR #864 Support Mirai S weights
 2026-09-25T14:44:11-0400 INFO [fa53523@M5-Max-128GB none pld=n/a]    PR #831 HF
 2026-09-25T14:44:11-0400 INFO [fa53523@M5-Max-128GB none pld=n/a] 
-2026-09-25T14:44:11-0400 INFO [fa53523@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260925T184344Z.log
+2026-09-25T14:44:11-0400 INFO [fa53523@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260925T184344Z.log

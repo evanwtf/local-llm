@@ -22,4 +22,4 @@
 2026-09-03 16:55:42,837 INFO [757fa1b@M5-Max-128GB]   **Verified** 2026-09-03: post exists, authored by @TheDavidTai, posted Thu Sep 03 09:04:23 +0000 2026.
 2026-09-03 16:55:42,837 INFO [757fa1b@M5-Max-128GB]   **Verified** 2026-09-03: post exists, authored by @Beamsters1, posted Thu Sep 03 08:28:51 +0000 2026.
 2026-09-03 16:55:42,837 INFO [757fa1b@M5-Max-128GB]   **Verified** 2026-09-03: post exists, authored by @Beamsters1, posted Thu Sep 03 07:28:41 +0000 2026.
-2026-09-03 16:55:42,837 INFO [757fa1b@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260903T205541Z.log
+2026-09-03 16:55:42,837 INFO [757fa1b@M5-Max-128GB] log: logs/sweeps/verify-posts-M5-Max-128GB-20260903T205541Z.log

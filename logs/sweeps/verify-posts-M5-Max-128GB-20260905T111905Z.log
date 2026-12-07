@@ -12,4 +12,4 @@
 2026-09-05 07:19:06,091 INFO [cb25103-dirty@M5-Max-128GB]   **Verified** 2026-09-05: post exists, authored by @ivanfioravanti, posted Sat Sep 05 06:55:29 +0000 2026.
 2026-09-05 07:19:06,091 INFO [cb25103-dirty@M5-Max-128GB]   **Verified** 2026-09-05: post exists, authored by @ivanfioravanti, posted Fri Sep 04 13:59:51 +0000 2026.
 2026-09-05 07:19:06,091 INFO [cb25103-dirty@M5-Max-128GB]   **Verified** 2026-09-05: post exists, authored by @TheDavidTai, posted Fri Sep 04 12:12:25 +0000 2026.
-2026-09-05 07:19:06,091 INFO [cb25103-dirty@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260905T111905Z.log
+2026-09-05 07:19:06,091 INFO [cb25103-dirty@M5-Max-128GB] log: logs/sweeps/verify-posts-M5-Max-128GB-20260905T111905Z.log

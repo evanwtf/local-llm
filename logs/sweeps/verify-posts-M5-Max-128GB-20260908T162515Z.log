@@ -6,4 +6,4 @@
 2026-09-08 12:25:15,581 INFO [c503d2d@M5-Max-128GB none pld=n/a] Verified 1: 1 confirmed, 0 not.
 2026-09-08 12:25:15,581 INFO [c503d2d@M5-Max-128GB none pld=n/a] Paste onto the issue:
 2026-09-08 12:25:15,581 INFO [c503d2d@M5-Max-128GB none pld=n/a]   **Verified** 2026-09-08: post exists, authored by @ivanfioravanti, posted Tue Sep 08 15:19:00 +0000 2026.
-2026-09-08 12:25:15,581 INFO [c503d2d@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260908T162515Z.log
+2026-09-08 12:25:15,581 INFO [c503d2d@M5-Max-128GB none pld=n/a] log: logs/sweeps/verify-posts-M5-Max-128GB-20260908T162515Z.log

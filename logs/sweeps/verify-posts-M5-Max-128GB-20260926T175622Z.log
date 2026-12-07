@@ -6,4 +6,4 @@
 2026-09-26T13:56:22-0400 INFO [745bac5@M5-Max-128GB sushi/27ca1c8 pld=n/a] Verified 1: 1 confirmed, 0 not.
 2026-09-26T13:56:22-0400 INFO [745bac5@M5-Max-128GB sushi/27ca1c8 pld=n/a] Paste onto the issue:
 2026-09-26T13:56:22-0400 INFO [745bac5@M5-Max-128GB sushi/27ca1c8 pld=n/a]   **Verified** 2026-09-26: post exists, authored by @Beamsters1, posted Sat Sep 26 15:10:44 +0000 2026.
-2026-09-26T13:56:22-0400 INFO [745bac5@M5-Max-128GB sushi/27ca1c8 pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260926T175622Z.log
+2026-09-26T13:56:22-0400 INFO [745bac5@M5-Max-128GB sushi/27ca1c8 pld=n/a] log: logs/sweeps/verify-posts-M5-Max-128GB-20260926T175622Z.log

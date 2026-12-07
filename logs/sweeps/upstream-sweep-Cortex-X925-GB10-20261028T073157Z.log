@@ -239,4 +239,4 @@
 2026-10-28T03:32:25-0400 INFO [b7bfb25@Cortex-X925-GB10 none pld=n/a]    PR #71 zig/patches/0030: the Anthropic frontend accepts any clear_thinking context ed
 2026-10-28T03:32:25-0400 INFO [b7bfb25@Cortex-X925-GB10 none pld=n/a]    PR #70 fix(zig): cap the dsv41 CUDA graph cache (GRAPH_CAP, patch 0031)
 2026-10-28T03:32:25-0400 INFO [b7bfb25@Cortex-X925-GB10 none pld=n/a] 
-2026-10-28T03:32:25-0400 INFO [b7bfb25@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261028T073157Z.log
+2026-10-28T03:32:25-0400 INFO [b7bfb25@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261028T073157Z.log

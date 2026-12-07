@@ -146,4 +146,4 @@
 2026-09-04 07:29:40,653 INFO [dcda4b7-dirty@M5-Max-128GB]    Release 0.5.23
 2026-09-04 07:29:40,653 INFO [dcda4b7-dirty@M5-Max-128GB]    Hotfix memory usage (#794)
 2026-09-04 07:29:40,654 INFO [dcda4b7-dirty@M5-Max-128GB] 
-2026-09-04 07:29:40,654 INFO [dcda4b7-dirty@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260904T112926Z.log
+2026-09-04 07:29:40,654 INFO [dcda4b7-dirty@M5-Max-128GB] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260904T112926Z.log

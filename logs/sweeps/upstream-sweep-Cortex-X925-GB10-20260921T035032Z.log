@@ -154,4 +154,4 @@
 2026-09-20T23:50:45-0400 INFO [300c189@Cortex-X925-GB10 none pld=n/a]    PR #40131 [NPU] Add opt-in FIA for MLA prefix prefill and use torch_npu quant APIs
 2026-09-20T23:50:45-0400 INFO [300c189@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
 2026-09-20T23:50:45-0400 INFO [300c189@Cortex-X925-GB10 none pld=n/a] 
-2026-09-20T23:50:45-0400 INFO [300c189@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/upstream-sweep-Cortex-X925-GB10-20260921T035032Z.log
+2026-09-20T23:50:45-0400 INFO [300c189@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/upstream-sweep-Cortex-X925-GB10-20260921T035032Z.log

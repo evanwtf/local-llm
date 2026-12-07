@@ -21,4 +21,4 @@
 2026-10-31T06:21:50-0400 INFO [d575f27-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-31: post exists, authored by @andersjw_, posted Sat Oct 31 09:32:26 +0000 2026.
 2026-10-31T06:21:50-0400 INFO [d575f27-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-31: post exists, authored by @MiaAI_lab, posted Sat Oct 31 08:15:54 +0000 2026.
 2026-10-31T06:21:50-0400 INFO [d575f27-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-31: post exists, authored by @MiaAI_lab, posted Sat Oct 31 08:15:12 +0000 2026.
-2026-10-31T06:21:50-0400 INFO [d575f27-dirty@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/verify-posts-Cortex-X925-GB10-20261031T102149Z.log
+2026-10-31T06:21:50-0400 INFO [d575f27-dirty@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/verify-posts-Cortex-X925-GB10-20261031T102149Z.log

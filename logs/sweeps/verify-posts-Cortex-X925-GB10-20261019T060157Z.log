@@ -24,4 +24,4 @@
 2026-10-19T02:01:58-0400 INFO [df73ad3-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-19: post exists, authored by @yasutoshi_lab, posted Mon Oct 19 01:26:14 +0000 2026.
 2026-10-19T02:01:58-0400 INFO [df73ad3-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-19: post exists, authored by @evilpsycho42, posted Sun Oct 18 10:42:41 +0000 2026.
 2026-10-19T02:01:58-0400 INFO [df73ad3-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-19: post exists, authored by @0xSero, posted Sun Oct 18 20:34:19 +0000 2026.
-2026-10-19T02:01:58-0400 INFO [df73ad3-dirty@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/verify-posts-Cortex-X925-GB10-20261019T060157Z.log
+2026-10-19T02:01:58-0400 INFO [df73ad3-dirty@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/verify-posts-Cortex-X925-GB10-20261019T060157Z.log

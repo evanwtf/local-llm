@@ -77,4 +77,4 @@
 2026-09-24T12:43:14-0400 INFO [4142043@M5-Max-128GB none pld=n/a] 13 result(s) hidden as unloadable on m5-max (nvfp4, fp8, rocm, awq, gptq, exl2, exl3, marlin, int4, w4a16, w8a8, tensorrt, vllm, sglang). Re-run with --all to see them.
 2026-09-24T12:43:14-0400 INFO [4142043@M5-Max-128GB none pld=n/a] 
 Legend:  (blank) loads here   ? unclassified, check it   x hidden
-2026-09-24T12:43:14-0400 INFO [4142043@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/hf-sweep-M5-Max-128GB-20260924T164313Z.log
+2026-09-24T12:43:14-0400 INFO [4142043@M5-Max-128GB none pld=n/a] log: logs/sweeps/hf-sweep-M5-Max-128GB-20260924T164313Z.log

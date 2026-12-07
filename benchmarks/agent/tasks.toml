@@ -3362,6 +3362,7 @@ topology = "remote"
 
 
 [backend.qwen3827bsglangdflash2nothink1017dgx]
+retired = "#1091 closed; lmsysorg/sglang:nightly-cu134-20261017-a126e8d is pruned from the DGX nodes (2026-12-07, #1625)"
 description = "S5 refresh (#1091) of qwen3827bsglangdflash2nothinkfmrcdgx on the worker Spark, the same recipe with IMAGE=lmsysorg/sglang:nightly-cu134-20261017-a126e8d (sha256:522ef38b7b0a), the latest nightly on 2026-10-19. The old stack: Qwen3.8-27B NVFP4 (RadixArk/Qwen3.8-27B-NVFP4-BF16-LMHead) on SGLang via MiaAI-Lab/Qwen3.8-27B-SGLang-DGX-Spark @9fb18ed start-dflash.sh: DFlash2 drafter z-lab/Qwen3.8-27B-DFlash2 @50307d4, 8 draft tokens, official lmsysorg dev image pinned by digest; mem-fraction-static 0.85, NOT the recipe's 0.90: at 0.90 this server runs the box down to 6351 MiB MemAvailable under load, below earlyoom's own SIGTERM line (5% of 121.7 GiB, ~6.2 GiB), so the box-wide killer would take it mid-batch (#582); thinking off via --default-chat-template-kwargs. Speculative decoding on but not declared `speculative`: no SGLang draft-counter reader exists; REMOTE CLIENT (#562): OpenCode and the harness run on another machine and reach this server over the LAN; FULL MEMORY (#562): server-only box, harness memory gates off, per-server watcher floor 8 GiB"
 tier = "gb10-spark"
 base_url = "http://127.0.0.1:8888"
@@ -3379,6 +3380,7 @@ image = "lmsysorg/sglang:nightly-cu134-20261017-a126e8d"
 recipe_dir = "~/engines/miaai-qwen3827b-sglang"
 
 [backend.qwen3827bsglangdflash2nothink1021dgx]
+retired = "#1220 closed; lmsysorg/sglang:nightly-cu134-20261017-a126e8d is pruned from the DGX nodes (2026-12-07, #1625)"
 description = "#1220 arm A: the S5 stack (qwen3827bsglangdflash2nothink1017dgx, #1091) on the worker Spark on S5's own image IMAGE=lmsysorg/sglang:nightly-cu134-20261017-a126e8d (sha256:522ef38b7b0a, Triton 3.8.0): the 20261020 and 20261021 nightlies ship Triton 3.9.0, which removed tl.make_block_ptr, and SGLang's fla l2norm kernel for the gated-delta attention dies at its first compile (#1220); the BF16-LM-head control for arm B. The old stack: Qwen3.8-27B NVFP4 (RadixArk/Qwen3.8-27B-NVFP4-BF16-LMHead) on SGLang via MiaAI-Lab/Qwen3.8-27B-SGLang-DGX-Spark @9fb18ed start-dflash.sh: DFlash2 drafter z-lab/Qwen3.8-27B-DFlash2 @50307d4, 8 draft tokens, official lmsysorg dev image pinned by digest; mem-fraction-static 0.85, NOT the recipe's 0.90: at 0.90 this server runs the box down to 6351 MiB MemAvailable under load, below earlyoom's own SIGTERM line (5% of 121.7 GiB, ~6.2 GiB), so the box-wide killer would take it mid-batch (#582); thinking off via --default-chat-template-kwargs. Speculative decoding on but not declared `speculative`: no SGLang draft-counter reader exists; REMOTE CLIENT (#562): OpenCode and the harness run on another machine and reach this server over the LAN; FULL MEMORY (#562): server-only box, harness memory gates off, per-server watcher floor 8 GiB"
 tier = "gb10-spark"
 base_url = "http://127.0.0.1:8888"
@@ -3397,6 +3399,7 @@ recipe_dir = "~/engines/miaai-qwen3827b-sglang"
 
 
 [backend.qwen3827bnvfp4headsglangdflash2nothink1021dgx]
+retired = "#1220 closed; lmsysorg/sglang:nightly-cu134-20261017-a126e8d is pruned from the DGX nodes (2026-12-07, #1625)"
 description = "#1220 arm B: arm A with only the checkpoint changed, to nvidia/Qwen3.8-27B-NVFP4@482ca0f3 (NVFP4 LM head, 20.4 GiB; served as a local dir in the recipe cache, --model-path via DF_EXTRA). Arm A is the S5 stack (qwen3827bsglangdflash2nothink1017dgx, #1091) on the worker Spark with only the image changed, to IMAGE=lmsysorg/sglang:nightly-cu134-20261021-2e7c9d8 (sha256:ad578bff8703), the latest nightly on 2026-10-23. The old stack: Qwen3.8-27B NVFP4 (RadixArk/Qwen3.8-27B-NVFP4-BF16-LMHead) on SGLang via MiaAI-Lab/Qwen3.8-27B-SGLang-DGX-Spark @9fb18ed start-dflash.sh: DFlash2 drafter z-lab/Qwen3.8-27B-DFlash2 @50307d4, 8 draft tokens, official lmsysorg dev image pinned by digest; mem-fraction-static 0.85, NOT the recipe's 0.90: at 0.90 this server runs the box down to 6351 MiB MemAvailable under load, below earlyoom's own SIGTERM line (5% of 121.7 GiB, ~6.2 GiB), so the box-wide killer would take it mid-batch (#582); thinking off via --default-chat-template-kwargs. Speculative decoding on but not declared `speculative`: no SGLang draft-counter reader exists; REMOTE CLIENT (#562): OpenCode and the harness run on another machine and reach this server over the LAN; FULL MEMORY (#562): server-only box, harness memory gates off, per-server watcher floor 8 GiB"
 tier = "gb10-spark"
 base_url = "http://127.0.0.1:8888"
@@ -3803,6 +3806,7 @@ topology = "remote"
 # containers before a trial runs -- a silent no-op is indistinguishable from
 # a negative result.
 [backend.qwen38fnnvfp4dual2xrcflags]
+retired = "#717/#721 closed; vllm/vllm-openai:qwen38-flash-next is pruned from the DGX nodes (2026-12-07, #1625)"
 description = "qwen38fnnvfp4dual2xrc with the published two-node vLLM flags applied: --cap-add IPC_LOCK plus VLLM_NVFP4_GEMM_BACKEND=marlin, VLLM_FLASHINFER_ALLREDUCE_BACKEND=trtllm and VLLM_USE_FLASHINFER_MOE_FP4=0 on both nodes. Everything else identical to that arm -- nvidia/Qwen3.8-Flash-Next-NVFP4 across two DGX Sparks, vLLM TP=2 + expert parallel + MTP 3, fp8 KV, 262144 context, GPU_MEMORY_UTILIZATION 0.78, reasoning_effort low server-side. KV pool with the flags: 3,422,516 tokens against the baseline's 3,413,729, a 0.3% difference, so any effect is throughput and not capacity. The allreduce backend is the one expected to matter: it is on the critical path for every token on a two-node MoE. REMOTE CLIENT (#562/#649)"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -3903,6 +3907,7 @@ image = "vllm/vllm-openai:v0.31.0"
 # (start-v030.sh), launched with OVERRIDE_IMAGE=<image below> and
 # OVERRIDE_GPU_MEMORY_UTILIZATION=0.78; the treatment adds OVERRIDE_MODEL_ID.
 [backend.qwen38fnnvfp4nv2xspecmain]
+retired = "#865 closed; vllm/vllm-openai:nightly-fe4df3df0eb703862c686b256e9fe44fa94c8945 is absent locally and no longer on Docker Hub (2026-12-07, #1625)"
 description = "#865 control on vLLM main (nightly fe4df3df, 2026-10-12): nvidia/Qwen3.8-Flash-Next-NVFP4 across TWO DGX Sparks, MiaAI-Lab dual recipe start-v030.sh with OVERRIDE_IMAGE, vLLM TP=2 + expert parallel + MTP 3, GPU_MEMORY_UTILIZATION 0.78, reasoning_effort low server-side, 262144 context. REMOTE CLIENT: the Core i9-13900H, 12 GiB kernel-enforced client container"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -3922,6 +3927,7 @@ recipe_dir = "~/qwen38-dual-latest"
 image = "vllm/vllm-openai:nightly-fe4df3df0eb703862c686b256e9fe44fa94c8945"
 
 [backend.qwen38fnnvfp4rh2xspecmain]
+retired = "#865 closed; vllm/vllm-openai:nightly-fe4df3df0eb703862c686b256e9fe44fa94c8945 is absent locally and no longer on Docker Hub (2026-12-07, #1625)"
 description = "#865 treatment on vLLM main (nightly fe4df3df, 2026-10-12): RedHatAI/Qwen3.8-Flash-Next-NVFP4 (snapshot c8f2fb1b, compressed-tensors, BF16 PLE) via OVERRIDE_MODEL_ID; everything else as qwen38fnnvfp4nv2xspecmain. REMOTE CLIENT: the Core i9-13900H, 12 GiB kernel-enforced client container"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -4001,6 +4007,7 @@ topology = "remote"
 # declare `speculative` with `draft_engine = "vllm"` and pass `--metrics-url`
 # (#680 finding 7). Not changed on this arm, so its rows stay one series.
 [backend.glm53fexl3dual2xrc]
+retired = "#680 closed; superseded by TensorFold GLM pick (#1095) and ghcr.io/miaai-lab/glm-5.3-flash-2x-dgx-sparks:exl3-instanttensor is pruned (2026-12-07, #1625)"
 description = "GLM-5.3-Flash EXL3 4bpw (Mia-AiLab/GLM-5.3-Flash-EXL3-TR3-4bpw rev 25a44fd, 164 GiB) across TWO DGX Sparks: EXL3 vLLM TP=2 over 200 Gb/s ConnectX-7 RoCE via MiaAI-Lab/GLM-5.3-Flash-2x-DGX-Sparks @c1b7d4c, image ghcr.io/miaai-lab/glm-5.3-flash-2x-dgx-sparks:exl3-instanttensor built from the recipe Dockerfile (sha256:6cb72b36), DFlash speculative decoding with incoai/GLM-5.3-Flash-DFlash2 rev dc77ff1 (7 tokens, draft TP=2), fp8 KV, 262144 context, max-num-seqs 4, GPU_MEM_UTIL 0.86, reasoning_effort low as a server default. Measured KV pool on the pair: 393,928 tokens, 1.50x concurrency at a 262k request; MemAvailable with the server idle 3.3 GiB head, 4.0 GiB worker. REMOTE CLIENT (#562/#649): OpenCode and the harness run on the Core i3-7100 client over the LAN. The single-Spark comparison is #298, GLM-5.3-Flash Q2 on ds4 at 16k context"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -4061,6 +4068,7 @@ topology = "remote"
 #     finding 8); it now runs in a 12 GiB container the kernel enforces (#683).
 # Its own name so the rows never pool with the 64k-client rows.
 [backend.glm53fexl3dual2xrcctx]
+retired = "#683 closed; superseded by TensorFold GLM pick (#1095) and ghcr.io/miaai-lab/glm-5.3-flash-2x-dgx-sparks:exl3-instanttensor is pruned (2026-12-07, #1625)"
 description = "glm53fexl3dual2xrc re-run with the client fixed: same GLM-5.3-Flash EXL3 4bpw server across TWO DGX Sparks (MiaAI-Lab recipe @c1b7d4c, EXL3 vLLM TP=2, DFlash2 7 tokens, fp8 KV, 262144 context, GPU_MEM_UTIL 0.86, reasoning_effort low server-side), but OpenCode's limit.context for the model is 262144 (was 65536 in the first arm) and the client runs in a 12 GiB memory-limited container with the kernel enforcing it (#683). REMOTE CLIENT (#562/#649)"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -4090,6 +4098,7 @@ image = "ghcr.io/miaai-lab/glm-5.3-flash-2x-dgx-sparks:exl3-instanttensor"
 # GLM53_TF_DEFAULT_EFFORT=low. Client entry tf8888: context 262,144 like every
 # GLM arm, output 32,768 = the recipe's MAX_TOKENS.
 [backend.glm53ftfjaydual2xrc]
+retired = "#840 closed; superseded by MiaAI TensorFold GLM pick (#1095) and ~/jay-tensorfold is no longer tracked live (2026-12-07, #1625)"
 description = "GLM-5.3-Flash (abliterated EXL3, neko-legends/GLM-5.3-Flash-Uncensored-EXL3 @07135ec) on TensorFold v0.3.4 + 57 patches across TWO DGX Sparks via jayleaton/glm53-tensorfold-spark @e9c8cbb: 4 requests over a shared 1,048,576-token FP8 latent KV pool, RoCE all-gather, DFlash2 drafter @7d74cdd, reasoning effort low server-side, :8888. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768 (the recipe's MAX_TOKENS)"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -4117,6 +4126,7 @@ recipe_dir = "~/jay-tensorfold"
 # real coding work; this tests that on our agent suite. A separate backend name,
 # because a row records only the client's effort, never the server's.
 [backend.glm53ftfjaydual2xrchigh]
+retired = "#840/#892 closed; superseded by MiaAI TensorFold GLM pick (#1095) and ~/jay-tensorfold is no longer tracked live (2026-12-07, #1625)"
 description = "GLM-5.3-Flash (abliterated EXL3, neko-legends/GLM-5.3-Flash-Uncensored-EXL3 @07135ec) on TensorFold v0.3.4 + 57 patches across TWO DGX Sparks via jayleaton/glm53-tensorfold-spark @ad63acf: 4 requests over a shared 1,048,576-token FP8 latent KV pool, RoCE all-gather, DFlash2 drafter @7d74cdd, reasoning effort HIGH server-side (GLM53_TF_DEFAULT_EFFORT=high), tool fixes all (GLM53_TF_TOOL_FIXES=all), :8888. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768 (the recipe's MAX_TOKENS)"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -4355,6 +4365,7 @@ recipe_dir = "~/miaai-tf-glm"
 
 # #999 (operator-approved 2026-10-08): SparkGLM, the NVIDIA NVFP4 weights on Enntity's Atlas fork.
 [backend.glm53fnvfp4sparkglmdual2xrc]
+retired = "#997/#999 closed; screened historical NVFP4 run, ~/sparkglm is no longer tracked live (2026-12-07, #1625)"
 description = "#999: GLM-5.3-Flash NVFP4 (nvidia/GLM-5.3-Flash-NVFP4 @423acf37) with incoai/GLM-5.3-Flash-DFlash2 @7d74cdd8 drafts, across TWO DGX Sparks via Enntity/sparkglm @cd6b47d on the Atlas engine fork Enntity/atlas @7838b34c (branch sparkglm/atlas-20261007-strings; AGPL-3.0), image built locally from source (BUILD=1), tagged ghcr.io/enntity/atlas-sparkglm:7f3caf44f308 but never pulled. Tensor and expert parallel over RoCE, FP8-latent KV pool shared with the prefix cache, recipe default profile 4x512k (4 requests, 512K each), GPU_MEMORY_UTILIZATION default, prefix cache on disk off, display carveout off; FABRIC_HCA set to the cabled port. The engine listens on loopback only, so a plain TCP relay on the head's LAN address carries the remote client to the same port. reasoning_effort low sent per request by the client; no temperature sent. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768, context 262,144 (as the other cluster arms)"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8893"
@@ -4941,6 +4952,7 @@ engine_tree = "~/tensorfold-native/tensorfold-1.3.4-linux-aarch64"
 # #1358 (operator-approved 2026-11-05): MiaAI's new 1104 recipe, the native Zig engine on the pick's own weights.
 # Its control is glm53fexl3tfqmiaai20261010dual2xrc (same weights, older Python-engine recipe, #1337 capped).
 [backend.glm53fexl3tfmiaai1104dual2x]
+retired = "#1358 closed (133%-135% of GLM pick time); ~/miaai-glm-1104 is no longer tracked live (2026-12-07, #1625)"
 description = "#1358: GLM-5.3-Flash EXL3 4bpw TensorFold quant (Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold @76c0b517, the pick's weights) across TWO DGX Sparks via MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104 @94b72f5 (a new recipe, not a commit to the #892 one): TensorFold native Zig engine (ashhart/TensorFold f350cd3e + 105 MiaAI patches, Zig 0.17.0, sm_121), image built locally, tagged tensorfold-glm53-spark:74e19a63a9a5. TP2, one rank per Spark, RoCE all-gather over the cable. The recipe's served-pair settings: 8 requests, CONTEXT=auto (up to 1,048,576), fp8 KV on shared pages, q8 dense and head, ABSORB_MMA=1, MEMORY_RESERVE_GIB=10.7 (the recipe's 9.5 left this pair 17.27 GiB of room and the KV pool took all of it, prompt cache 0; 10.7 gives the README's split: 4,098 pages, 12.47 GiB, plus a 3.6 GiB prompt cache), DFlash2 drafts at 4 bits (incoai bf582e4e). THINKING=1 and reasoning_effort low as a server default, for parity with the control (whose recipe thinks by default); the client also sends low per request. Served as GLM-5.3-Flash-EXL3 on :8888. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768 (the recipe's MAX_TOKENS)"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -4961,6 +4973,7 @@ recipe_dir = "~/miaai-glm-1104"
 # #1358 arm B (operator 2026-11-05 14:15): the same recipe at the control's serving shape, 4 streams and a
 # 262,144-token window, so the engine is compared without the 8-stream / 1M settings in the way.
 [backend.glm53fexl3tfmiaai1104p4dual2x]
+retired = "#1358 closed (133%-135% of GLM pick time); ~/miaai-glm-1104 is no longer tracked live (2026-12-07, #1625)"
 description = "#1358 arm B: GLM-5.3-Flash EXL3 4bpw TensorFold quant (Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold @76c0b517) across TWO DGX Sparks via MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104 @620ad29: TensorFold native Zig engine (ashhart/TensorFold f350cd3e + 106 MiaAI patches; patch 0107 TF_TOOL_CALL_GUARD is opt-in and left off), image built locally. Arm A's settings (fp8 KV on shared pages, q8 dense and head, ABSORB_MMA=1, MEMORY_RESERVE_GIB=10.7, DFlash2 drafts at 4 bits, THINKING=1, reasoning_effort low) with PARALLEL=4 and CONTEXT=262144, the control glm53fexl3tfqmiaai20261010dual2xrc's shape. Served as GLM-5.3-Flash-EXL3 on :8888. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -4980,6 +4993,7 @@ recipe_dir = "~/miaai-glm-1104"
 # #1358 arm C (operator 2026-11-05 16:05): arm B with CLEAR_THINKING=0, which keeps earlier turns' reasoning
 # in the prompt, to test whether dropped reasoning causes the extra agent turn arm B showed.
 [backend.glm53fexl3tfmiaai1104p4ct0dual2x]
+retired = "#1358/#1432 closed (133%-135% of GLM pick time); ~/miaai-glm-1104 is no longer tracked live (2026-12-07, #1625)"
 description = "#1358 arm C: GLM-5.3-Flash EXL3 4bpw TensorFold quant (Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold @76c0b517) across TWO DGX Sparks via MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104 @620ad29: TensorFold native Zig engine (ashhart/TensorFold f350cd3e + 106 MiaAI patches; patch 0107 TF_TOOL_CALL_GUARD is opt-in and left off), image built locally. Arm A's settings (fp8 KV on shared pages, q8 dense and head, ABSORB_MMA=1, MEMORY_RESERVE_GIB=10.7, DFlash2 drafts at 4 bits, THINKING=1, reasoning_effort low) with PARALLEL=4, CONTEXT=262144 and CLEAR_THINKING=0 (earlier turns keep their reasoning; arm B dropped it), the control glm53fexl3tfqmiaai20261010dual2xrc's shape. Served as GLM-5.3-Flash-EXL3 on :8888. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -4999,6 +5013,7 @@ recipe_dir = "~/miaai-glm-1104"
 # #1432 (operator 2026-11-20; run after #1435): #1358 arm B on the 1104 recipe's TensorFold 1.3.0 head.
 # One change against arm B: the engine and recipe (f350cd3e + 106 patches -> 81de26f6 + 16). Control: glm53fexl3tfqmiaai20261010dual2xrc.
 [backend.glm53fexl3tfmiaai1104tf130p4dual2x]
+retired = "#1358/#1432/#1435 closed (133%-135% of GLM pick time); ~/miaai-glm-1104 is no longer tracked live (2026-12-07, #1625)"
 description = "#1432: GLM-5.3-Flash EXL3 4bpw TensorFold quant (Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold @76c0b517) across TWO DGX Sparks via MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104 @a691916c: TensorFold native Zig engine 1.3.0 (ashhart/TensorFold 81de26f6 + 16 MiaAI patches; patch 0010 TF_TOOL_CALL_GUARD is opt-in and left off), Zig 0.17.0, sm_121, image built locally, tagged tensorfold-glm53-spark:748a4e4e3e89. #1358 arm B's settings (fp8 KV on shared pages, q8 dense and head, ABSORB_MMA=1, MEMORY_RESERVE_GIB=10.7, DFlash2 drafts at 4 bits (incoai bf582e4e), THINKING=1, reasoning_effort low, PARALLEL=4, CONTEXT=262144) plus the recipe's new defaults CACHE_FIRST=1 and PROMPT_CACHE_GIB=5; PDL on the GLM kernels (the recipe default). Served as GLM-5.3-Flash-EXL3 on :8888. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -5017,6 +5032,7 @@ recipe_dir = "~/miaai-glm-1104"
 
 # #1032 (operator-approved 2026-10-24): the speed candidate from the 2026-10-24 two-Spark sweep.
 [backend.mimov26flashrlexl3tfdflashdual2x]
+retired = "#940/#1032 closed; historical MiMo-V2.6 TensorFold screen, ~/mimo-tf is no longer tracked live (2026-12-07, #1625)"
 description = "#1032: Xiaomi MiMo-V2.6-Flash-RL (309B MoE, 15B active) EXL3 3.0 bpw (ajensenwaud/MiMo-V2.6-Flash-RL-exl3-3.0bpw @139d9a4e1e; the same 34 weight files as the recipe pin f2d8d10010) across TWO DGX Sparks, tensor parallel 2, via ajensenwaud/MiMo-V2.6-2x-DGX-Spark-TensorFold @a6292a2f92: TensorFold python-0.6 @ed78d6f + 30 patches, exllamav3 1.6.0, image built locally (mimo-tf:4df8c51482). Recipe defaults: DFlash drafter on (the pack's, 8-token blocks), 4 streams, context sized from free memory; only local overrides are the worker, the fabric addresses, the model path, and NCCL named on all four fabric paths; REMOTE CLIENT"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8891"
@@ -5060,6 +5076,7 @@ recipe_dir = "~/miaai-tf-glm"
 # loaded on the worker. Clients call vLLM on :8002, model "glm53": mentatd-serve
 # (:6381) refuses to start without a shared secret, and one model needs no router.
 [backend.glm53fnvfp4kindlingdual2xrc]
+retired = "#896 closed; historical kindlingai GLM NVFP4 screen, ~/glm-5.3-flash-gx10 is no longer tracked live (2026-12-07, #1625)"
 description = "#896: GLM-5.3-Flash NVFP4 (nvidia/GLM-5.3-Flash-NVFP4) + DFlash2 (incoai/GLM-5.3-Flash-DFlash2) on vLLM nightly-ddd6fbca148a + kindlingai overlays (adaptive-k DFlash, RDMA collectives) across TWO DGX Sparks via kindlingai/glm-5.3-flash-gx10 @c748079, mentat 0.17.1 launcher (mentatd-serve not used: it needs a shared secret; clients call vLLM on :8002), TP=2, 524,288-token window, fp8 KV. Image spark-glm53:v9 built locally. reasoning_effort low sent per request by the client (the server default is max). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768, as the pick"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8002"
@@ -5088,6 +5105,7 @@ recipe_dir = "~/glm-5.3-flash-gx10"
 # else as shipped: MTP K=5, bf16 KV, qwen3_xml tool parser, the recipe's own
 # single interconnect pick.
 [backend.qwen38fnhibrid48dual2xrc]
+retired = "#806/#977 closed; myllmbox/qwen38-flash-next-cluster-vllm:v6 is pruned from the DGX nodes (2026-12-07, #1625)"
 description = "Qwen3.8-Flash-Next hibrid48 (myllmbox/Qwen3.8-Flash-Next-hibrid48, custom quant with an NVFP4 output head) across TWO DGX Sparks on vr8vr8's recipe myllmbox/qwen38-flash-next-cluster-recipe v4.1: image myllmbox/qwen38-flash-next-cluster-vllm:v6 (vLLM 0.30.0 + patches), MTP K=5 (block rejection, probabilistic draft), bf16 KV, 262144 context, tool parser qwen3_xml, reasoning_effort low server-side; served as qwen3.8-flash-next on :8888. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -5117,6 +5135,7 @@ image = "myllmbox/qwen38-flash-next-cluster-vllm:v6"
 # reasoning_effort xhigh, so the ON arm sets low (as #806 did and as every large
 # model here runs), and the OFF arm sets enable_thinking false.
 [backend.qwen38fnhibrid48v52dual2xrc]
+retired = "#806/#977 closed; myllmbox/qwen38-flash-next-cluster-vllm:v5.2 is pruned from the DGX nodes (2026-12-07, #1625)"
 description = "Qwen3.8-Flash-Next hibrid48 (myllmbox/Qwen3.8-Flash-Next-hibrid48 @e316057d) across TWO DGX Sparks on myllmbox/qwen38-flash-next-cluster-recipe v5.2 @d2721ec: image myllmbox/qwen38-flash-next-cluster-vllm:v5.2 (vLLM 0.30.0 + patches), MTP up to 7 with dynamic depth, RoCE all-reduce, dual rail, 33G KV per box, 262144 context, tool parser qwen3_xml; thinking ON with reasoning_effort low server-side (default-chat-template-kwargs); served as qwen3.8-flash-next on :8888. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -5136,6 +5155,7 @@ image = "myllmbox/qwen38-flash-next-cluster-vllm:v5.2"
 # #977, the OFF arm: the same server as qwen38fnhibrid48v52dual2xrc except
 # default-chat-template-kwargs '{"enable_thinking": false}'.
 [backend.qwen38fnhibrid48v52nothinkdual2xrc]
+retired = "#897/#977 closed; myllmbox/qwen38-flash-next-cluster-vllm:v5.2 is pruned from the DGX nodes (2026-12-07, #1625)"
 description = "Qwen3.8-Flash-Next hibrid48 (myllmbox/Qwen3.8-Flash-Next-hibrid48 @e316057d) across TWO DGX Sparks on myllmbox/qwen38-flash-next-cluster-recipe v5.2 @d2721ec: image myllmbox/qwen38-flash-next-cluster-vllm:v5.2 (vLLM 0.30.0 + patches), MTP up to 7 with dynamic depth, RoCE all-reduce, dual rail, 33G KV per box, 262144 context, tool parser qwen3_xml; thinking OFF server-side (default-chat-template-kwargs enable_thinking false); served as qwen3.8-flash-next on :8888. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -5162,6 +5182,7 @@ image = "myllmbox/qwen38-flash-next-cluster-vllm:v5.2"
 # server default, so the client sends low per request (vector's tfmia8888 entry), as
 # for the GLM TensorFold arms. WORKER_WEIGHTS=copy, no NFS export.
 [backend.qwen38fnnvfp4tfmiaaidual2xrc]
+retired = "historical Qwen3.8 TensorFold screen closed; ~/miaai-tf-qwen is no longer tracked live (2026-12-07, #1625)"
 description = "Qwen3.8-Flash-Next NVFP4 (nvidia/Qwen3.8-Flash-Next-NVFP4 @fc694b54, ~124 GiB) across TWO DGX Sparks on TensorFold's Zig engine via MiaAI-Lab/Qwen3.8-Flash-Dual-DGX-Sparks-TensorFold @cbfc429: tensorfold-native (zig-flashnext @db281878 + recipe patches 0001-0009) on nvcr.io/nvidia/pytorch:26.07-py3, image built locally (PULL=0) as tensorfold-qwen38fn:zig-db28187. Recipe defaults: 16 requests, FP8 KV, 1,048,576-token window, MTP + copy drafts, RoCE all-gather, thinking on; reasoning_effort low sent per request by the client (no server default); served as Qwen3.8-Flash-Next on :8888. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode context 262,144 and output cap 32,768 (the recipe's MAX_TOKENS)"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -5191,6 +5212,7 @@ recipe_dir = "~/miaai-tf-qwen"
 # The cap moves through a second OpenCode provider entry, `vllm8888out64k`, so
 # the 16,384 entry and every earlier row stay reproducible.
 [backend.glm53fexl3dual2xrclatestout64k]
+retired = "#717 closed; superseded by TensorFold GLM pick (#1095) and ghcr.io/miaai-lab/glm-5.3-flash-2x-dgx-sparks:exl3-instanttensor is pruned (2026-12-07, #1625)"
 description = "GLM-5.3-Flash EXL3 4bpw across TWO DGX Sparks on the latest of everything: MiaAI-Lab GLM-5.3-Flash-2x-DGX-Sparks @94ae731, GHCR image digest 447114ee, the recipe's @94ae731 defaults adopted (GPU_MEM_UTIL 0.85, 11.8 GB KV pool, GLM53_DENSE_FP8=all, GLM53_KDA_BF16_LARGE_M=1, loader clone on, prefetch off, host memory hygiene on) with our own 262144 context, four-interface fabric and reasoning_effort low server-side (EXL3 vLLM TP=2, DFlash2, fp8 KV), client image local-llm-client:1.18.33 (OpenCode 1.18.33, uv 0.12.20, CPython 3.14.7), and OpenCode limit.output 65,536 instead of 16,384 (provider entry vllm8888out64k, same baseURL). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -5215,6 +5237,7 @@ image = "ghcr.io/miaai-lab/glm-5.3-flash-2x-dgx-sparks:exl3-instanttensor"
 # tail-seed stride fix (vLLM #57477 backport), loader v2, the degenerate-engine
 # warmup canary and the boot-time changes. Its own name so the rows never pool.
 [backend.glm53fexl3dual2xrclatest]
+retired = "#685/#717 closed; superseded by TensorFold GLM pick (#1095) and ghcr.io/miaai-lab/glm-5.3-flash-2x-dgx-sparks:exl3-instanttensor is pruned (2026-12-07, #1625)"
 description = "glm53fexl3dual2xrcctx on the latest MiaAI-Lab GLM-5.3-Flash-2x-DGX-Sparks recipe @943912c (was 0f49cfd): same GHCR image (:exl3-instanttensor, digest 447114ee), same weights and .env (EXL3 vLLM TP=2, DFlash2, fp8 KV, 262144 context, GPU_MEM_UTIL 0.86, reasoning_effort low server-side); the new launcher adds host-mounted overlays incl. the #264 KV tail-seed stride fix, loader v2 and a warmup canary. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -5274,6 +5297,7 @@ recipe_dir = "~/dsv41-exl3"
 # 262,144 like the other two-Spark arms, output 32,768 like the GLM TensorFold arm.
 # DSpark drafting is on and not declared `speculative`, as for dsv41fexl3dual2xrc.
 [backend.dsv41ftfzigjaydual2xrc]
+retired = "#672 closed; superseded by DeepSeek-V4.1-Flash-1017 pick (#1160) and ~/deepseek-v41-tensorfold-spark is no longer tracked live (2026-12-07, #1625)"
 description = "DeepSeek V4.1 Flash EXL3 2.8 bpw (jayleaton/DeepSeek-V4.1-Flash-EXL3-2.8bpw @915e1d0, q28-v2) plus packed native Engram shards (deepseek-ai/DeepSeek-V4.1-Flash @52544481) on the TensorFold CUDA Zig engine across TWO DGX Sparks via jayleaton/deepseek-v41-tensorfold-spark @2dcce03 (image built locally): TP=2 over RoCE, DSpark drafting, CUDA graphs, 1,048,576-token context, reasoning effort low server-side, :8888. REMOTE CLIENT: the Core i9-13900H, 12 GiB kernel-enforced client container; OpenCode context 262,144, output cap 32,768"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -5661,6 +5685,7 @@ engine_tree = "~/engines/llama.cpp-b11642"
 # thinking off, against #1103's llama.cpp + DFlash arm. The recipe is built
 # locally (PULL=0), so the recipe pin is the currency check.
 [backend.nemotron35bolttfnothinkrcdgx]
+retired = "#1127/#1143 closed; historical single-Spark Bolt TensorFold screen, ~/engines/bolt-tf-recipe is no longer tracked live (2026-12-07, #1625)"
 description = "#1127: NVIDIA Nemotron 3.5 Bolt 74B-A9B 24GB (nvidia rev a326822a, IQ2_XXS+NVFP4+Q8_0) + LiLiCorr drafter (rev 4c6a5613) on TensorFold zig 46a08c18 via MiaAI-Lab Bolt recipe @6f61d77 (image tensorfold-nemotron-bolt:zig-46a08c1, built locally), one Spark: THINKING=0, DRAFTS=1, PARALLEL=16, ctx 262144, temperature 1.0 / top_p 0.95 (the recipe's); REMOTE CLIENT"
 tier = "gb10-spark"
 base_url = "http://127.0.0.1:8888"
@@ -5681,6 +5706,7 @@ recipe_dir = "~/engines/bolt-tf-recipe"
 # #1143 (2026-10-20): the FP4-Local weights of #1108 on TensorFold's Zig engine
 # instead of vLLM b12x, via MiaAI-Lab's single-Spark TensorFold recipe. Head node.
 [backend.qwen38fnfp4localtfnothinkrcdgx]
+retired = "#1108/#1143 closed; historical single-Spark Qwen3.8 TensorFold screen, ~/engines/miaai-qwen38fn-tf is no longer tracked live (2026-12-07, #1625)"
 description = "#1143: nvidia/Qwen3.8-Flash-Next-FP4-Local rev b9ce18a688 (the #1108 weights) on TensorFold zig db281878 + patches 0001-0015 via MiaAI-Lab single-Spark TensorFold recipe @656879f (image tensorfold-qwen38:zig-db28187, built locally, PULL=0), one Spark (head): THINKING=0, PARALLEL=5, fp8 KV, MTP drafts, 262k ctx; remote client"
 tier = "gb10-spark"
 base_url = "http://127.0.0.1:8888"
@@ -5702,6 +5728,7 @@ recipe_dir = "~/engines/miaai-qwen38fn-tf"
 # #919, with jayleaton's own 1017 pack (flash17) and its profile: the 1017 Engram
 # shards, the pack's own image biases, and a 2.1M-token pool. Same served name.
 [backend.dsv41f1017tfzigjaydual2xrc]
+retired = "#1142/#1160 closed; superseded by sudoingX pick (#1160) and ~/deepseek-v41-tensorfold-spark is no longer tracked live (2026-12-07, #1625)"
 description = "DeepSeek V4.1 Flash 1017 EXL3 2.8 bpw (jayleaton/DeepSeek-V4.1-Flash-1017-EXL3-2.8bpw @9e7c02ec06, flash17 / q28-v3a) plus packed native 1017 Engram shards (deepseek-ai/DeepSeek-V4.1-Flash-1017 @1bae0e10) on the TensorFold CUDA Zig engine across TWO DGX Sparks via jayleaton/deepseek-v41-tensorfold-spark @853310d (image built locally), prod-zig-flash17 profile: TP=2 over RoCE, 2.1M-token pool, 1,048,576-token context, :8888. REMOTE CLIENT: the Core i9-13900H; OpenCode context 262,144, output cap 32,768"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -5722,6 +5749,7 @@ recipe_dir = "~/deepseek-v41-tensorfold-spark"
 # the recipe's newer engine pin. Compute lane and runners off (no server-side
 # code execution), effort low, as #1142 and #1160 ran.
 [backend.dsv41f1017tfzigjay176024bdual2xrc]
+retired = "#1142/#1329 closed; superseded by sudoingX pick (#1160) and ~/deepseek-v41-tensorfold-spark is no longer tracked live (2026-12-07, #1625)"
 description = "#1329: DeepSeek V4.1 Flash 1017 EXL3 2.8 bpw (jayleaton/DeepSeek-V4.1-Flash-1017-EXL3-2.8bpw @9e7c02ec06, flash17) plus packed native 1017 Engram shards (deepseek-ai/DeepSeek-V4.1-Flash-1017 @1bae0e10) on the TensorFold CUDA Zig engine @1ea71240a (jayleaton/TensorFold fork) across TWO DGX Sparks via jayleaton/deepseek-v41-tensorfold-spark @176024b (image built locally, no runner image), prod-zig-flash17 profile with TF_DSV41_COMPUTE_LANE/RUNNER/COMPUTE_LANE_RUNNER/COMPUTE_LANE_DEFAULT=0 and DEFAULT_EFFORT=low: TP=2 over RoCE, 2.1M-token pool, 1,048,576-token context, :8888, no MTP. REMOTE CLIENT: the Core i9-13900H; OpenCode context 262,144, output cap 32,768"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -5743,6 +5771,7 @@ recipe_pin_reason = "#1329 split (operator 2026-11-18): the 176024b engine on th
 # #1329 rerun: the same pack and envelope at recipe 13db91e, whose engine
 # (patches 0071-0072) returns a call to an undeclared tool name as a tool call.
 [backend.dsv41f1017tfzigjay13db91edual2xrc]
+retired = "#1329 closed; superseded by sudoingX pick (#1160) and ~/deepseek-v41-tensorfold-spark is no longer tracked live (2026-12-07, #1625)"
 description = "#1329 rerun at the recipe's undeclared-tool fix: DeepSeek V4.1 Flash 1017 EXL3 2.8 bpw (jayleaton/DeepSeek-V4.1-Flash-1017-EXL3-2.8bpw @9e7c02ec06, flash17) plus packed native 1017 Engram shards (deepseek-ai/DeepSeek-V4.1-Flash-1017 @1bae0e10) on the TensorFold CUDA Zig engine built from upstream ashhart/TensorFold @f212eeabd plus the recipe patch series 0001-0091 (engine tree d73f715c) across TWO DGX Sparks via jayleaton/deepseek-v41-tensorfold-spark @13db91e (image built locally, no runner image), prod-zig-flash17 profile with TF_DSV41_COMPUTE_LANE/RUNNER/COMPUTE_LANE_RUNNER/COMPUTE_LANE_DEFAULT=0 and DEFAULT_EFFORT=low: TP=2 over RoCE, 2.1M-token pool, 1,048,576-token context, :8888, no MTP. REMOTE CLIENT: the Core i9-13900H; OpenCode context 262,144, output cap 32,768"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
@@ -5961,6 +5990,7 @@ recipe_pin_reason = "v0.2.0, the approved recipe (2026-10-29) and the tip on 202
 # (the template defaults to high; #1142 ran low). DSpark drafting is on and,
 # as for the other DeepSeek arms, not declared `speculative`.
 [backend.glm53ffp4localdual2xrc]
+retired = "#1128 closed; eugr/spark-vllm-b12x:latest is pruned from the DGX nodes (2026-12-07, #1625)"
 description = "#1128: nvidia/GLM-5.3-Flash-FP4-Local (rev 76348ddb2b, QAD FP4, 165.3 GiB) across TWO DGX Sparks: vLLM TP=2 in eugr/spark-vllm-b12x (pulled by the recipe's build-and-copy.sh --exp-b12x) via the eugr/spark-vllm-docker recipe recipes/glm-5.3-flash.yaml @0bdc9c9 (block 256, max-model-len 500000, max-num-seqs 4, MTP 5, fp8 KV, glm45 reasoning = thinking on like C1, glm47 tools); changed the model path (~/models copy), served name, port 8888, and GMU 0.87 -> 0.79 (at 0.87 MemAvailable fell to 3.6 GiB on the head and 5.4 GiB on the worker, under the 14 GiB floor; 0.77 failed at startup, its KV smaller than one 500k request; 0.79 gives 649,253 KV tokens and 15.6 / 17.4 GiB available); launched with the recipe's launch-cluster.sh from the head; REMOTE CLIENT; operator approval 2026-10-17 (#1128)"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"

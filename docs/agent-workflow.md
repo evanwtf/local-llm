@@ -362,7 +362,7 @@ that holds the lock; `conftest.py` refuses the suite there.
 
 ## Cutting a release (2026-09-07)
 
-Two gates in `.github/workflows/release.yml` run on the tag push:
+Three gates in `.github/workflows/release.yml` run on the tag push:
 
 ```sh
 # 1. bump the version in pyproject.toml          version = "X.Y.Z"
@@ -379,21 +379,28 @@ test keeps it that way.
 
 **The gates refuse a bad release rather than warn:**
 
-- `scripts/check_release_version.py vX.Y.Z` refuses a tag that disagrees with
-  any declared version. It *finds* the declarations (`pyproject.toml`, any
-  `__version__`), so a new one cannot escape the check.
-- `scripts/release_notes.py vX.Y.Z` refuses a version with no changelog
-  section. An empty release note reads as trivial work rather than undocumented
-  work.
+- **Checks** (`.github/workflows/test.yml`, called as a reusable workflow):
+  runs the full CI suite — `pre-commit install`, `ffmpeg`/`ffprobe`, `pytest`
+  with `LOCAL_LLM_STRICT_SKIPS=1`, `scripts/validate_ledgers.py`,
+  `sh -n claude-ollama`, `ruff format --check`, `ruff check`, and `mypy` —
+  before the release job starts (#1629).
+- **Version** (`scripts/check_release_version.py vX.Y.Z`): refuses a tag that
+  disagrees with any declared version. It *finds* the declarations
+  (`pyproject.toml`, any `__version__`), so a new one cannot escape the check.
+- **Changelog** (`scripts/release_notes.py vX.Y.Z`): refuses a version with no
+  changelog section. An empty release note reads as trivial work rather than
+  undocumented work.
 
 `tests/test_release.py` weights the **negative** cases: these scripts run
 unattended, and a gate that passes everything looks exactly like one that
-works. Two drift guards run on every commit: the declared version must already
-have a changelog section, and the workflow must still call both scripts.
+works. Three drift guards run on every commit: the declared version must
+already have a changelog section, the release workflow must still call both
+scripts, and it must still call `test.yml` as a reusable workflow before
+publishing.
 
 **`${{ runner.temp }}` in a workflow-level `env:` fails with no logs.** The
-`runner` context exists only inside a step. Set `UV_CACHE_DIR` from a step that
-appends to `$GITHUB_ENV`, as `test.yml` does.
+`runner` context exists only inside a step. Pass `cache-local-path` to
+`astral-sh/setup-uv` inside a step, as `test.yml` and `release.yml` do.
 `test_no_workflow_uses_the_runner_context_outside_a_step` keeps it that way.
 
 **`docs/changelog.md` holds releases; `docs/history.md` holds everything

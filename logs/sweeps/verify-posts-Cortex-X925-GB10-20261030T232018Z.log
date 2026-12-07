@@ -14,4 +14,4 @@
 2026-10-30T19:20:18-0400 INFO [8776e93@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-30: post exists, authored by @wei_wang, posted Fri Oct 30 00:14:00 +0000 2026.
 2026-10-30T19:20:18-0400 INFO [8776e93@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-30: post exists, authored by @wei_wang, posted Fri Oct 30 15:09:01 +0000 2026.
 2026-10-30T19:20:18-0400 INFO [8776e93@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-30: post exists, authored by @wei_wang, posted Fri Oct 30 15:09:02 +0000 2026.
-2026-10-30T19:20:18-0400 INFO [8776e93@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/verify-posts-Cortex-X925-GB10-20261030T232018Z.log
+2026-10-30T19:20:18-0400 INFO [8776e93@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/verify-posts-Cortex-X925-GB10-20261030T232018Z.log

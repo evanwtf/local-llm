@@ -135,4 +135,4 @@
 2026-09-02 18:31:55,193 INFO [20ebf30@M5-Max-128GB]    Merge PR #69: Radeon 780M iGPU row and apu sweep
 2026-09-02 18:31:55,193 INFO [20ebf30@M5-Max-128GB]    Merge PR #65: mismatched 2070+5060 Ti x1-riser row and multi-gpu findings
 2026-09-02 18:31:55,193 INFO [20ebf30@M5-Max-128GB] 
-2026-09-02 18:31:55,193 INFO [20ebf30@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260902T223142Z.log
+2026-09-02 18:31:55,193 INFO [20ebf30@M5-Max-128GB] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260902T223142Z.log
