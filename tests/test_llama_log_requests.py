@@ -67,6 +67,9 @@ def test_window_totals_match_gyms_independent_count() -> None:
     assert out["prompt_tokens_evaluated"] == 992
     assert out["prompt_eval_ms"] == pytest.approx(3275.87)
     assert out["decode_ms"] == pytest.approx(11040.01)
+    # Selection-to-launch cache-save time across the five requests:
+    # 878.382 ms on 19138 (f_keep=0.160) + 0.658 + 0.785 + 0.705 + 0.753 ms.
+    assert out["cache_save_ms"] == pytest.approx(881.28, abs=0.01)
     assert (out["straddling"], out["unfinished"]) == (0, 0)
 
 
@@ -287,3 +290,126 @@ def test_process_start_epoch_of_this_process_is_recent() -> None:
 
     started = llr.process_start_epoch(os.getpid())
     assert time.time() - 3600 < started <= time.time()
+
+
+def test_cache_save_time_is_measured_per_request_and_clears_on_defer() -> None:
+    reqs = {r.task: r for r in parsed().requests}
+    # 40.58.465.927 select -> 40.59.344.309 launch (f_keep=0.160 trial boundary)
+    assert reqs[19138].slot == 0
+    assert reqs[19138].cache_save_ms == pytest.approx(878.382, abs=0.002)
+    assert reqs[19138].total_ms == pytest.approx(3200.95)
+    # 41.02.662.383 select -> 41.02.663.041 launch (f_keep=1.000)
+    assert reqs[19176].cache_save_ms == pytest.approx(0.658, abs=0.002)
+
+    # Multi-slot selections stay isolated by slot id, and a deferred task drops
+    # the stale selection so the next launch does not inherit it.
+    synthetic = [
+        "0.01.000.000 I slot get_availabl: id  0 | task -1 | selected slot by LRU, t_last = -1",
+        "0.01.100.000 I slot get_availabl: id  1 | task -1 | selected slot by id (1)",
+        "0.01.250.000 I slot launch_slot_: id  1 | task 2 | processing task, is_child = 0",
+        "0.01.500.000 I slot launch_slot_: id  0 | task 1 | processing task, is_child = 0",
+        "0.02.000.000 I slot get_availabl: id  0 | task -1 | selected slot by LRU, t_last = 1",
+        "0.02.050.000 D srv  update_slots: not enough free slots for child tasks, defer task, id_task = 3",
+        "0.05.000.000 I slot launch_slot_: id  0 | task 3 | processing task, is_child = 0",
+    ]
+    by_task = {r.task: r for r in llr.parse(synthetic, 0.0).requests}
+    assert by_task[1].cache_save_ms == pytest.approx(500.0)
+    assert by_task[2].cache_save_ms == pytest.approx(150.0)
+    assert by_task[3].cache_save_ms is None
+
+
+def test_parse_timing_line_handles_real_and_rejected_shapes() -> None:
+    real = lines()
+    t_prompt = llr.parse_timing_line(real[7])
+    assert t_prompt == llr.TimingLine(
+        slot=0, task=19138, kind="prompt", ms=1895.93, tokens=628
+    )
+    t_eval = llr.parse_timing_line(real[8])
+    assert t_eval == llr.TimingLine(
+        slot=0, task=19138, kind="eval", ms=1305.03, tokens=34
+    )
+    t_total = llr.parse_timing_line(real[9])
+    assert t_total == llr.TimingLine(
+        slot=0, task=19138, kind="total", ms=3200.95, tokens=662
+    )
+    # Progress line, graphs reused line, and task -1 are not summary timings.
+    assert llr.parse_timing_line(real[2]) is None
+    assert llr.parse_timing_line(real[10]) is None
+    assert (
+        llr.parse_timing_line(
+            "slot print_timing: id 0 | task -1 | prompt eval time = 1.0 ms / 1 tokens"
+        )
+        is None
+    )
+
+
+def test_warn_overlapping_windows_flags_widened_overlaps(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Touching at slack=0 or cleanly separated at slack=1 do not overlap.
+    touching = [llr.Window(0.0, 10.0, "a"), llr.Window(10.0, 20.0, "b")]
+    with caplog.at_level(logging.WARNING):
+        assert llr.warn_overlapping_windows(touching, slack=0.0) == []
+        assert (
+            llr.warn_overlapping_windows(
+                [llr.Window(0.0, 10.0, "a"), llr.Window(12.0, 20.0, "b")], slack=1.0
+            )
+            == []
+        )
+    assert caplog.text == ""
+
+    # Disjoint raw windows [0, 10] and [11, 20] overlap by 1.0 s once widened by 1.0 s.
+    with caplog.at_level(logging.WARNING):
+        got = llr.warn_overlapping_windows(
+            [llr.Window(11.0, 20.0, "second"), llr.Window(0.0, 10.0, "first")],
+            slack=1.0,
+        )
+    assert len(got) == 1
+    assert (got[0][0].label, got[0][1].label) == ("first", "second")
+    assert got[0][2] == pytest.approx(1.0)
+    assert "WARNING widened windows first and second overlap by 1.000 s" in caplog.text
+
+    # A spanning window catches every nested window it overlaps.
+    caplog.clear()
+    nested = [
+        llr.Window(0.0, 100.0, "outer"),
+        llr.Window(10.0, 20.0, "inner1"),
+        llr.Window(30.0, 40.0, "inner2"),
+    ]
+    with caplog.at_level(logging.WARNING):
+        pairs = llr.warn_overlapping_windows(nested, slack=0.0)
+    assert [(a.label, b.label) for a, b, _ in pairs] == [
+        ("outer", "inner1"),
+        ("outer", "inner2"),
+    ]
+
+
+def test_cli_warns_when_widened_windows_overlap(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    wfile = tmp_path / "overlap.jsonl"
+    mid = (ROLLOUT.start + ROLLOUT.end) / 2
+    wfile.write_text(
+        json.dumps({"start": ROLLOUT.start, "end": mid, "label": "w1"})
+        + "\n"
+        + json.dumps({"start": mid + 0.5, "end": ROLLOUT.end, "label": "w2"})
+        + "\n"
+    )
+    out = tmp_path / "out.jsonl"
+    with caplog.at_level(logging.WARNING):
+        rc = llr.main(
+            [
+                str(FIXTURE),
+                "--start-epoch",
+                str(START),
+                "--windows",
+                str(wfile),
+                "--slack",
+                "1.0",
+                "--out",
+                str(out),
+            ]
+        )
+    assert rc == 0
+    assert "WARNING widened windows w1 and w2 overlap by 1.500 s" in caplog.text
+    assert len(out.read_text().splitlines()) == 2

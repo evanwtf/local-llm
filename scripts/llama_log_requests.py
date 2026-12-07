@@ -40,10 +40,40 @@ to the log's last stamp) and its task ID are reported apart, because a timeout
 is part of the harness under test.
 
 Each window prints one JSON line (or appends it to `--out`; warnings carry a
-`WARNING` prefix, so `--out` keeps the JSON clean for `jq`).
-`prompt_tokens_incl_cache` is the full prompt (cached and evaluated). It equals
-the `n_tokens` of the release line, less the generated tokens, plus one, and it
-matched NeMo Gym's `input_tokens` exactly on 6 rollouts and 216 requests.
+`WARNING` prefix, so `--out` keeps the JSON clean for `jq`). When multiple
+windows overlap after widening by `--slack`, the CLI warns that requests in the
+overlap will be counted twice.
+
+**Cache-save time.** Between slot selection (`slot get_availabl: ... selected
+slot by ...`) and slot launch (`slot launch_slot_: ...`), `get_available_slot`
+synchronously saves and reloads the prompt cache when needed
+(`tools/server/server-context.cpp:1642-1656` at `llama.cpp d3f38111`). That
+time falls outside both `prompt_eval_ms` and `decode_ms`, so each request
+records it as `cache_save_ms` and each window sums it into `cache_save_ms`.
+
+**Full prompt length (`prompt_tokens_incl_cache`).** `prompt_tokens_incl_cache`
+is the full prompt (cached and evaluated): `n_tokens - eval_n + 1`, which
+matched NeMo Gym's `input_tokens` exactly on 6 rollouts and 216 requests. Why
+`+ 1`: prefill appends every prompt token to `slot.prompt.tokens`
+(`tools/server/server-context.cpp:3548` at `llama.cpp d3f38111`). During
+non-speculative decode, each generated token increments `slot.stats.n_gen`
+(`tools/server/server-context.cpp:3867`) and is saved in `slot.sampled` by
+`process_token` (`tools/server/server-context.cpp:1836`), then pushed onto
+`slot.prompt.tokens` only on the *next* step in `handle_last_sampled_token`
+(`tools/server/server-context.cpp:540`). When the last generated token hits a
+stop condition (`tools/server/server-context.cpp:3886-3890`), `slot.release()`
+logs `n_tokens = prompt.n_tokens()` (`tools/server/server-context.cpp:548`),
+holding all prompt tokens plus `eval_n - 1` generated tokens.
+
+*Speculative decoding caveat:* under speculative decoding,
+`tools/server/server-context.cpp:3993-3994` at `llama.cpp d3f38111` trims
+`n_draft` speculative tokens and inserts all `ids.size() - 1` accepted tokens
+into `slot.prompt.tokens` before the stop loop at
+`tools/server/server-context.cpp:4001-4019` increments `slot.stats.n_gen`
+(line 4010) and checks `process_token` / `slot.release()` (lines 4012-4015). If
+a stop triggers on `ids[i]` before the last accepted token (`i < ids.size() - 1`),
+`n_tokens - eval_n + 1` is inflated by `ids.size() - 1 - i` extra tokens (up to
+`n_accepted`, at most `n_draft`).
 """
 
 from __future__ import annotations
@@ -56,8 +86,9 @@ import pathlib
 import re
 import sys
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
@@ -71,8 +102,29 @@ TIMESTAMP = re.compile(r"^(\d+)\.(\d{2})\.(\d{3})\.(\d{3}) ")
 LAUNCH_HEADER = re.compile(r"^launch \d{4}-\d{2}-\d{2}T")
 TASK = re.compile(r"\| task (-?\d+) \|")
 LAUNCH = "launch_slot_"
-PROMPT_EVAL = re.compile(r"prompt eval time =\s+([\d.]+) ms /\s+(\d+) tokens")
-DECODE = re.compile(r"(?<!prompt )eval time =\s+([\d.]+) ms /\s+(\d+) tokens")
+#: Slot selection before cache save/load (`server-context.cpp:1556,1601,1630` at `d3f38111`).
+SLOT_SELECT = re.compile(
+    r"slot get_availabl:\s*id\s+(?P<slot>\d+)\s*\|\s*task\s+-1\s*\|\s*selected slot by "
+)
+#: Slot launch paired with the preceding `SLOT_SELECT` on the same slot id.
+SLOT_LAUNCH = re.compile(
+    r"slot launch_slot_:\s*id\s+(?P<slot>\d+)\s*\|\s*task\s+(?P<task>\d+)\s*\|"
+)
+#: Single canonical parser for `slot print_timing:` summary lines, shared with
+#: `scripts/engine_timing.py`. At `llama.cpp d3f38111`
+#: (`tools/server/server-context.cpp:642-652`), all three lines are printed
+#: unconditionally for every finished request.
+PRINT_TIMING = re.compile(
+    r"slot print_timing:\s*id\s+(?P<slot>\d+)\s*\|\s*task\s+(?P<task>-?\d+)\s*\|\s*"
+    r"(?P<kind>prompt eval time|eval time|total time)\s*=\s*"
+    r"(?P<ms>[\d.]+)\s*ms\s*/\s*(?P<tokens>\d+)\s*tokens"
+)
+TimingKind = Literal["prompt", "eval", "total"]
+_TIMING_KIND: dict[str, TimingKind] = {
+    "prompt eval time": "prompt",
+    "eval time": "eval",
+    "total time": "total",
+}
 #: Anchored on the line's end, so a half-written last line cannot match.
 RELEASE = re.compile(r"release: .*n_tokens = (\d+), truncated = \d+\s*$")
 
@@ -82,6 +134,38 @@ DEFAULT_SLACK_S = 1.0
 
 class LogError(ValueError):
     """The log cannot give one honest answer: several lifetimes, or no launch."""
+
+
+@dataclass(frozen=True)
+class TimingLine:
+    """One parsed `slot print_timing:` line (prompt eval, eval, or total)."""
+
+    slot: int
+    task: int
+    kind: TimingKind
+    ms: float
+    tokens: int
+
+
+def parse_timing_line(line: str) -> TimingLine | None:
+    """Parse one `slot print_timing:` line, or return None.
+
+    Shared by this module and `scripts/engine_timing.py` so both agree on
+    every timing line shape. Negative task IDs (such as `-1`) return None.
+    """
+    m = PRINT_TIMING.search(line)
+    if m is None:
+        return None
+    task = int(m["task"])
+    if task < 0:
+        return None
+    return TimingLine(
+        slot=int(m["slot"]),
+        task=task,
+        kind=_TIMING_KIND[m["kind"]],
+        ms=float(m["ms"]),
+        tokens=int(m["tokens"]),
+    )
 
 
 @dataclass
@@ -96,6 +180,9 @@ class Request:
     eval_n: int | None = None
     eval_ms: float | None = None
     ctx_tokens: int | None = None
+    slot: int | None = None
+    total_ms: float | None = None
+    cache_save_ms: float | None = None
 
     @property
     def finished(self) -> bool:
@@ -181,6 +268,7 @@ def parse(lines: Iterable[str], start_epoch: float, segment: int | None = None) 
     out = Log(segments=len(segments))
     requests: dict[int, Request] = {}
     orphans: set[int] = set()
+    pending_select: dict[int, float] = {}
     for line in segments[segment]:
         rel = relative_seconds(line)
         if rel is None:
@@ -188,12 +276,33 @@ def parse(lines: Iterable[str], start_epoch: float, segment: int | None = None) 
         at = start_epoch + rel
         out.first = at if out.first is None else out.first
         out.last = at
+        if (sel := SLOT_SELECT.search(line)) is not None:
+            pending_select[int(sel["slot"])] = at
+            continue
+        if "defer task" in line or "failed to launch slot" in line:
+            pending_select.clear()
+            continue
         m = TASK.search(line)
         if m is None or m.group(1) == "-1":
             continue
         task = int(m.group(1))
         if LAUNCH in line:
-            requests[task] = Request(task=task, start=at)
+            launch = SLOT_LAUNCH.search(line)
+            slot_id = int(launch["slot"]) if launch is not None else None
+            selected_at = (
+                pending_select.pop(slot_id, None) if slot_id is not None else None
+            )
+            cache_save_ms = (
+                (at - selected_at) * 1000.0
+                if selected_at is not None and at >= selected_at
+                else None
+            )
+            requests[task] = Request(
+                task=task,
+                start=at,
+                slot=slot_id,
+                cache_save_ms=cache_save_ms,
+            )
             continue
         req = requests.get(task)
         if req is None:
@@ -203,13 +312,20 @@ def parse(lines: Iterable[str], start_epoch: float, segment: int | None = None) 
                     "WARNING task %d has lines but no launch in this log", task
                 )
             continue
-        if (p := PROMPT_EVAL.search(line)) is not None:
-            req.prompt_ms, req.prompt_n = float(p.group(1)), int(p.group(2))
-        elif (d := DECODE.search(line)) is not None:
-            req.eval_ms, req.eval_n = float(d.group(1)), int(d.group(2))
+        if (timing := parse_timing_line(line)) is not None:
+            if req.slot is None:
+                req.slot = timing.slot
+            if timing.kind == "prompt":
+                req.prompt_ms, req.prompt_n = timing.ms, timing.tokens
+            elif timing.kind == "eval":
+                req.eval_ms, req.eval_n = timing.ms, timing.tokens
+            else:
+                req.total_ms = timing.ms
         elif (r := RELEASE.search(line)) is not None:
             req.end, req.ctx_tokens = at, int(r.group(1))
-        elif "prompt eval time" in line or " eval time" in line:
+        elif (
+            "prompt eval time" in line or " eval time" in line or " total time" in line
+        ):
             logger.warning(
                 "WARNING unparseable timing line for task %d: %s", task, line
             )
@@ -217,10 +333,45 @@ def parse(lines: Iterable[str], start_epoch: float, segment: int | None = None) 
     return out
 
 
+def _window_name(window: Window) -> str:
+    return window.label or f"{window.start}-{window.end}"
+
+
+def warn_overlapping_windows(
+    windows: Sequence[Window], slack: float
+) -> list[tuple[Window, Window, float]]:
+    """Warn for every pair of windows whose slack-widened spans overlap.
+
+    Requests inside an overlap match both windows and are therefore counted
+    twice. Returns the overlapping `(earlier, later, overlap_s)` pairs.
+    """
+    widened = sorted(
+        ((w.start - slack, w.end + slack, idx, w) for idx, w in enumerate(windows)),
+        key=lambda item: (item[0], item[1], item[2]),
+    )
+    overlaps: list[tuple[Window, Window, float]] = []
+    for i, (_lo_a, hi_a, _idx_a, win_a) in enumerate(widened):
+        for lo_b, hi_b, _idx_b, win_b in widened[i + 1 :]:
+            if lo_b >= hi_a:
+                break
+            overlap = min(hi_a, hi_b) - lo_b
+            if overlap > 0.0:
+                overlaps.append((win_a, win_b, overlap))
+                logger.warning(
+                    "WARNING widened windows %s and %s overlap by %.3f s "
+                    "(slack=%.3f s); requests in the overlap will be counted twice",
+                    _window_name(win_a),
+                    _window_name(win_b),
+                    overlap,
+                    slack,
+                )
+    return overlaps
+
+
 def summarize(log: Log, window: Window, slack: float) -> dict[str, object]:
     """The engine's totals for one window."""
     lo, hi = window.start - slack, window.end + slack
-    name = window.label or f"{window.start}-{window.end}"
+    name = _window_name(window)
     if (
         log.first is not None
         and log.last is not None
@@ -265,6 +416,7 @@ def summarize(log: Log, window: Window, slack: float) -> dict[str, object]:
         "generated_tokens": sum(r.eval_n or 0 for r in inside),
         "prompt_eval_ms": round(sum(r.prompt_ms or 0.0 for r in inside), 2),
         "decode_ms": round(sum(r.eval_ms or 0.0 for r in inside), 2),
+        "cache_save_ms": round(sum(r.cache_save_ms or 0.0 for r in inside), 2),
         "straddling": straddling,
         "unfinished": len(unfinished),
         "unfinished_tasks": [r.task for r in unfinished],
@@ -379,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
             "ERROR %s: no slot launch found; is this a llama-server log?", args.log
         )
         return 1
+    warn_overlapping_windows(windows, args.slack)
     lines = [json.dumps(summarize(log, w, args.slack)) for w in windows]
     if args.out is not None:
         with args.out.open("a") as fh:
