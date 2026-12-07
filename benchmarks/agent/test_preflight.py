@@ -1507,3 +1507,30 @@ def test_a_retired_backend_is_not_gated(tmp_path):
     assert [i.installed for i in preflight.engine_release_items(backends, run)] == [
         "v0.31.0"
     ]
+
+
+def test_engine_releases_cover_pulled_images_without_recipe_dir():
+    """#1475: a backend with no recipe_dir (such as nvcr.io TensorRT-LLM) is
+    gated when its image is pulled locally, and skipped when absent."""
+    trt_pulled = "nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc4"
+    trt_absent = "nvcr.io/nvidia/tensorrt-llm/release:1.3.0"
+    backends = {
+        "trt_here": {"image": trt_pulled},
+        "trt_gone": {"image": trt_absent},
+        "nightly": {"image": "vllm/vllm-openai:nightly-abc123"},
+        "local": {"image": "vllm/vllm-openai:v0.30.0", "image_source": "local"},
+    }
+    run = _fake_run(
+        {
+            f"docker image inspect {trt_pulled}": (
+                '["nvcr.io/nvidia/tensorrt-llm/release@sha256:813f751b"]'
+            ),
+            "proxy_auth": '{"token": "tok"}',
+            "/tags/list": '{"tags": ["1.3.0", "1.4.0rc4", "1.4.0rc5", "1.4.0rc6.dev1"]}',
+        }
+    )
+    items = preflight.engine_release_items(backends, run)
+    assert [(i.installed, i.latest, i.state) for i in items] == [
+        ("1.4.0rc4", "1.4.0rc5", "behind")
+    ]
+    assert preflight.check_engine_releases(backends, run) is False

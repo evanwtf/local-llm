@@ -49,23 +49,39 @@ import logs
 logger = logging.getLogger(__name__)
 
 
-def targets(cfg: dict) -> tuple[set[pathlib.Path], set[str]]:
-    """The recipe checkouts present here and the images they declare."""
+def targets(
+    cfg: dict, run: currency.Runner = currency._run
+) -> tuple[set[pathlib.Path], set[str]]:
+    """The recipe checkouts present here and the registry images to check.
+
+    Covers both images attached to a local `recipe_dir` and tracked versioned
+    engine images without a `recipe_dir` that are pulled locally (#1475).
+    """
     recipes: set[pathlib.Path] = set()
     images: set[str] = set()
     for spec in cfg.get("backend", {}).values():
-        raw = spec.get("recipe_dir")
         # A retired backend is out of the matrix (run.py); its old image must
         # not hold the gate shut (#1049).
-        if not raw or spec.get("retired"):
+        if spec.get("retired"):
             continue
-        path = pathlib.Path(raw).expanduser()
-        # A locally built image has no registry: `local_images` checks it on
-        # the nodes instead (#1515).
-        if path.is_dir():
-            recipes.add(path)
-            if spec.get("image") and spec.get("image_source") != "local":
-                images.add(spec["image"])
+        raw = spec.get("recipe_dir")
+        image = spec.get("image")
+        local_image = spec.get("image_source") == "local"
+        if raw:
+            path = pathlib.Path(raw).expanduser()
+            # A locally built image has no registry: `local_images` checks it on
+            # the nodes instead (#1515).
+            if path.is_dir():
+                recipes.add(path)
+                if image and not local_image:
+                    images.add(image)
+        elif (
+            image
+            and not local_image
+            and currency.is_tracked_engine_image(image)
+            and currency.image_digest_local(image, run) is not None
+        ):
+            images.add(image)
     return recipes, images
 
 

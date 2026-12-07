@@ -2094,8 +2094,9 @@ def engine_release_items(backends: dict, run=None) -> list:
     version of all software." Until then nothing compared an engine with its
     releases: vllm/vllm-openai:v0.30.0 passed every gate for a week after
     v0.31.0 shipped. Covered here: the images of backends whose recipe is
-    checked out on this machine (the same set `preflight_daily.py` gates), and
-    each venv engine tree that exists here.
+    checked out on this machine, tracked versioned engine images without a
+    `recipe_dir` that are pulled locally (#1475), and each venv engine tree
+    that exists here.
     """
     import currency
 
@@ -2108,13 +2109,24 @@ def engine_release_items(backends: dict, run=None) -> list:
             continue
         recipe = spec.get("recipe_dir")
         image = spec.get("image")
-        if image and recipe and pathlib.Path(recipe).expanduser().is_dir():
-            if image in seen:
-                continue
-            seen.add(image)
-            item = currency.engine_release_item(image, **kwargs)
-            if item is not None:
-                items.append(item)
+        if image and spec.get("image_source") != "local":
+            if recipe:
+                present = pathlib.Path(recipe).expanduser().is_dir()
+            else:
+                # #1475: backends without a recipe_dir (e.g. nvcr.io
+                # TensorRT-LLM) are present on this machine when the image
+                # itself is pulled locally.
+                present = (
+                    currency.is_tracked_engine_image(image)
+                    and currency.image_digest_local(image, **kwargs) is not None
+                )
+            if present:
+                if image in seen:
+                    continue
+                seen.add(image)
+                item = currency.engine_release_item(image, **kwargs)
+                if item is not None:
+                    items.append(item)
             continue
         engine = str(spec.get("engine") or "").lower()
         tree = spec.get("engine_tree")

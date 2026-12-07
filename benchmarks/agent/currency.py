@@ -412,6 +412,27 @@ ENGINE_IMAGE_REPOS = {
     "lmsysorg/sglang": ("sglang", "sgl-project/sglang"),
 }
 
+#: Engine image repositories whose latest release tag is read directly from the
+#: container registry's OCI `/v2/<repo>/tags/list` endpoint, release candidates
+#: included (#1475). TensorRT-LLM's 1.4 line ships as `nvcr.io` release
+#: candidates (`1.4.0rc4`, `1.4.0rc5`, ...) ahead of GitHub's stable `v1.3.0`.
+#: repo -> (engine name, anonymous token URL, tags list URL)
+REGISTRY_ENGINE_REPOS = {
+    "nvcr.io/nvidia/tensorrt-llm/release": (
+        "trtllm",
+        "https://nvcr.io/proxy_auth?scope=repository:nvidia/tensorrt-llm/release:pull",
+        "https://nvcr.io/v2/nvidia/tensorrt-llm/release/tags/list",
+    ),
+}
+
+#: Clean release or release-candidate tags in a registry's tag list (#1475).
+#: Excludes nightly/dev/alpha builds such as `1.4.0rc6.dev202612040007` or
+#: `1.4.0a0.dev202610171236`.
+_REGISTRY_RELEASE_TAG = re.compile(
+    r"^v?\d+(?:\.\d+)+(?:[.-]?rc\d+)?(?:[.-]?post\d+)?$",
+    re.IGNORECASE,
+)
+
 #: Engines served from a venv (`engine_tree`), and their release repo (#1049).
 VENV_ENGINE_REPOS = {"vllm": "vllm-project/vllm"}
 
@@ -437,17 +458,90 @@ def _is_version_tag(tag: str) -> bool:
     return staleness.parse(tag) is not None and tag.lstrip("v")[:1].isdigit()
 
 
+def is_tracked_engine_image(ref: str) -> bool:
+    """Whether `ref` is a versioned tag from a tracked engine image repository."""
+    repo, sep, tag = ref.rpartition(":")
+    if not sep:
+        return False
+    if repo in REGISTRY_ENGINE_REPOS:
+        return _REGISTRY_RELEASE_TAG.match(tag) is not None
+    return repo in ENGINE_IMAGE_REPOS and _is_version_tag(tag)
+
+
+def latest_registry_tag(repo: str, run: Runner = _run) -> str | None:
+    """Newest release or RC tag in a registry repo's OCI tag list (#1475).
+
+    Reads anonymous pull credentials from the registry's auth endpoint, then
+    queries `/v2/.../tags/list`. Ignores `.dev*` / alpha / non-version tags and
+    returns None on any lookup or parse failure so callers fail closed as
+    `unknown`.
+    """
+    entry = REGISTRY_ENGINE_REPOS.get(repo)
+    if entry is None:
+        return None
+    _engine, token_url, tags_url = entry
+    tok_raw = run(["curl", "-fsSL", "--max-time", "20", token_url], 30)
+    if not tok_raw:
+        return None
+    try:
+        tok_body = json.loads(tok_raw)
+    except json.JSONDecodeError:
+        return None
+    token = tok_body.get("token") if isinstance(tok_body, dict) else None
+    if not isinstance(token, str) or not token:
+        return None
+    tags_raw = run(
+        [
+            "curl",
+            "-fsSL",
+            "--max-time",
+            "20",
+            "-H",
+            f"Authorization: Bearer {token}",
+            tags_url,
+        ],
+        30,
+    )
+    if not tags_raw:
+        return None
+    try:
+        tags_body = json.loads(tags_raw)
+    except json.JSONDecodeError:
+        return None
+    raw_tags = tags_body.get("tags") if isinstance(tags_body, dict) else None
+    if not isinstance(raw_tags, list):
+        return None
+    candidates: list[tuple[staleness.ReleaseVersion, str]] = []
+    for tag in raw_tags:
+        if not isinstance(tag, str) or not _REGISTRY_RELEASE_TAG.match(tag):
+            continue
+        parsed = staleness.parse_release(tag)
+        if parsed is not None:
+            candidates.append((parsed, tag))
+    if not candidates:
+        return None
+    return max(candidates, key=lambda pair: pair[0])[1]
+
+
 def engine_release_item(ref: str, run: Runner = _run) -> Item | None:
     """An engine image's version tag against the engine's newest release.
 
     None when the image is not a known engine's, or its tag is not a version
-    (a nightly or a custom build): the digest check still covers those.
+    (a nightly, dev build, or custom build): the digest check still covers those.
     """
-    repo, _, tag = ref.rpartition(":")
-    if repo not in ENGINE_IMAGE_REPOS or not _is_version_tag(tag):
+    repo, sep, tag = ref.rpartition(":")
+    if not sep:
         return None
-    engine, release_repo = ENGINE_IMAGE_REPOS[repo]
-    want = latest_release(release_repo, run)
+    if repo in REGISTRY_ENGINE_REPOS:
+        if not _REGISTRY_RELEASE_TAG.match(tag):
+            return None
+        engine = REGISTRY_ENGINE_REPOS[repo][0]
+        want = latest_registry_tag(repo, run)
+    elif repo in ENGINE_IMAGE_REPOS and _is_version_tag(tag):
+        engine, release_repo = ENGINE_IMAGE_REPOS[repo]
+        want = latest_release(release_repo, run)
+    else:
+        return None
     state = staleness.compare(tag, want)
     fix = (
         f"serve {repo}:{want} (pull it on every node, and point the backend's "
