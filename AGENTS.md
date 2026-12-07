@@ -147,6 +147,7 @@ what you are about to do.
 | write shell, a subprocess, a wait/monitor, or a `-m`/`--body` message | [`docs/automation-hazards.md`](docs/automation-hazards.md) |
 | file issues, branch, manage a peer, or cut a release | [`docs/agent-workflow.md`](docs/agent-workflow.md) |
 | download, delete, or archive model weights; commit a capture; regenerate held-out text; or merge a data file | [`CONVENTIONS.md`](CONVENTIONS.md) |
+| download or run a third-party artifact: is it approved, at this revision? | [`docs/approved-sources.md`](docs/approved-sources.md) |
 | understand the benchmark task by task | [`benchmarks/agent/METHODOLOGY.md`](benchmarks/agent/METHODOLOGY.md) |
 | operate the M5 Max: thermals, machine ops, a cross-machine comparison | [`docs/m5max-runbook.md`](docs/m5max-runbook.md) |
 | operate a DGX Spark: is it busy, Prometheus, ports, launching safely | [`docs/dgx-spark-runbook.md`](docs/dgx-spark-runbook.md) |
