@@ -1970,7 +1970,7 @@ def capture_versions(
     try:
         ps_text = preflight._capture(["ps", "-eo", "pid,rss,etime,command"])
         if ps_text:
-            env["samplers"] = preflight.samplers(ps_text)
+            env["samplers"] = preflight.detect_samplers(ps_text)
     except Exception as exc:  # noqa: BLE001 -- a sampler census must never take a run down
         logger.warning("could not list samplers for env.samplers: %s", exc)
 
