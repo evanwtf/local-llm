@@ -536,6 +536,16 @@ three full runs (operator, 2026-09-25 and 2026-09-27). Every new stack goes
 through four stages. The same rule applies on every machine; only the
 thresholds marked "per machine" differ.
 
+**Is it worth a trial?** Before a new stack's first run, name the evidence
+that it could reach the machine's top 3 for quality (pass rate, hidden-test
+re-grade included) or for speed (wall time): a field result on comparable
+hardware, a faster engine for a model already in the top 3, or a fix for a
+known failure of a current pick. No such evidence: no trial; say so on the
+issue. During a run, compare early wall times with the current pick on the
+same tasks; when a stack is clearly too slow to use, stop and report the
+numbers (operator, 2026-10-22: "practical for me to use as a local coding
+setup").
+
 **Stage 0: the card screen, before any download.** Read the model card and
 answer each item. A "no" on items 1–3 is a veto; record it on the issue and
 download nothing.
@@ -615,6 +625,16 @@ three runs.
 **Re-entry.** A veto holds for that model on that engine release. A new release
 tag or a fixed recipe starts a new series at Stage 1. A new commit on an engine
 built from git is not a new release.
+
+**The pick.** After Stage 3, the pick is the most correct stack (the
+hidden-test re-grade counts). A stack that takes about half the time of the
+pick earns its own "fast option" row (operator, 2026-10-19).
+
+**Refreshing a stack.** Use the latest release of every engine, and re-read the
+newest upstream recipe (the recipe authors listed in `SOURCES.md`) and the
+model card for new parameters. List each changed parameter, with its upstream
+commit or release, on the stack's issue. A new version or parameter set is a
+new backend name.
 
 ### The step timeout: a flat 1,800 s
 

@@ -156,16 +156,19 @@ Work that lives only in your context or in an uncommitted file is lost.
 **Rules and lessons:**
 - A rule for the repo or for every agent goes into `AGENTS.md` or the opener,
   through a PR.
-- A fact about the operator, or about how to work with them, goes into your
-  memory folder (the path your system prompt names). Update an existing memory
-  before you add one. If this machine has `~/git/claude`, publish it:
+- Claude Code only: a fact about the operator, or about how to work with
+  them, goes into your memory folder (the path your system prompt names).
+  Update an existing memory before you add one. If this machine has
+  `~/git/claude`, publish it. `sync_memories.py` lives in the operator's
+  private `~/git/claude` repo, not in this one:
   ```sh
   cd ~/git/claude
   uv run --no-project --python 3.13 scripts/sync_memories.py --dry-run
   uv run --no-project --python 3.13 scripts/sync_memories.py
   ```
   Never commit, push, stash, or switch branch in `~/git/claude` by hand.
-- A Codex session has no memory folder. It puts lessons in the log.
+- Any other harness (Codex, Neon) has no memory folder. It puts lessons in
+  the log, in an issue, or in a PR to `AGENTS.md`.
 
 ## 5. Clean the station
 
@@ -181,6 +184,10 @@ Work that lives only in your context or in an uncommitted file is lost.
 - **Stop the loop.** The opener's loop runs until the session ends, the
   machine reboots, or this step. Delete the tick job (`CronList`, then
   `CronDelete <id>`), stop the watchdog (`TaskStop`), and say so in the log.
+  Another harness: end your own loop, and stop any `systemd --user` timer that
+  starts your ticks. Every harness, Claude Code included: clear the arm time,
+  so the next harness does not see a "Loop expiring" flag for ever:
+  `uv run python scripts/heartbeat.py --set '{"loop_armed_at": null}'`.
   Then record the close, so the heartbeat names it instead of flagging an idle
   machine:
   `uv run python scripts/heartbeat.py --set '{"task": "idle: session closed, closer log <path>", "questions": []}'`.

@@ -24,6 +24,27 @@ resource here.
 The `gemma4:*-mlx-bf16` models (~77 GB) were kept under this rule when Ollama
 could not run them; Ollama later gained an MLX backend.
 
+**A model that the screen cut is the one case to propose a delete.** Say so
+once, on its issue or in the heartbeat, with its size and the free space
+before and after. Delete it only on the operator's approval (#1245: "Delete -
+no archive", 2026-10-27).
+
+**Free disk on the DGX pair as one pass over both nodes.** Cluster weights sit
+on both nodes, so a cleanup of one node leaves the other full. Inventory both,
+keep the current top picks, and delete only what the operator approved and
+what is verified in the NAS archive (sha256 against `dgx/manifest.json`).
+
+**Archive pushes run one at a time.** The archive refuses a second concurrent
+push to the same directory. Chain push, verify and delete with `&&`, so a
+refused push stops the delete. The archive's host, path and access key are in
+the private evanwtf/baseline facts, not here. Before any delete, compare the
+archived copy with `rsync --checksum --dry-run` (an empty transfer list means
+it matches) and with the sha256 manifest.
+
+**A recipe folder can hold hard links.** Some recipes hard-link shards from
+the Hugging Face cache. Deleting the folder then frees nothing. Check
+`find <dir> -links +1` and `df` before and after, not `du`.
+
 ## Do not download weights larger than 200% of the machine's memory (2026-09-17)
 
 **Hard cap:** do not download or evaluate a checkpoint larger than **200% of
@@ -38,6 +59,11 @@ one that barely works at 2 tok/s is a curiosity, not a backend. Over the cap, a
 download fills the disk with weights nobody can use. Record a lead like that
 (for example `nvidia/DeepSeek-V4.1-Flash-NVFP4`, ~492 GiB) on its issue with the
 size; do not download it and do not queue a test.
+
+**A download with no approval also needs 1.5 TB free** on the target disk
+(operator; the opener states it per machine). On the DGX pair keep both nodes
+above 600 GB free; an approval can set a lower floor for its own artifact
+only (opener §10).
 
 The cap applies before a download. It is not a reason to delete weights already
 on disk.

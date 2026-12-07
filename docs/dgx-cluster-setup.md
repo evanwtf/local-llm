@@ -198,7 +198,9 @@ The constants across the recipes:
 - Docker on both nodes, containers run `--network host --ipc=host`.
 - The worker rank starts first, then the head.
 - Weights are copied to both nodes at the same path, or shared from the head
-  over NFS on the fabric (gotchas 21, 24 and 25).
+  over NFS on the fabric (gotchas 21, 24 and 25). The head's `nfs-server` is
+  off since 2026-12-06 (operator: "Stop the nfs server."); NFS needs the
+  operator's word, so copy.
 - The health poll needs a timeout in the thousands of seconds. A large MoE
   took 9 min 7 s from launch to a live API.
 - Memory is the first thing to check (gotchas 1 and 16).
@@ -364,7 +366,8 @@ every launcher at those names. Never use `.local` for cluster traffic.
 was already the new kernel, but `apt-get upgrade` never installs *new*
 packages, and the move needs a new `linux-image-*`.
 
-*Fix:* `sudo apt-get full-upgrade`, then reboot.
+*Fix:* `sudo apt-get full-upgrade`, then a reboot. The operator reboots
+(operator, 2026-11-11): an agent asks, and upgrades just before the reboot.
 `apt-cache policy linux-nvidia-hwe-24.04` shows installed against candidate.
 Until the reboot the GPU is unusable (`Driver/library version mismatch`).
 
@@ -457,7 +460,7 @@ re-activated many times (gotchas 6 and 7) leave state that
 `nmcli con down/up` does not clear.
 
 *Fix:* **reboot both nodes after you configure the fabric, before you measure
-anything.** One reboot took the all-reduce from 24.20 to 187.10 Gb/s with no
+anything.** The operator reboots (operator, 2026-11-11); an agent asks. One reboot took the all-reduce from 24.20 to 187.10 Gb/s with no
 other change.
 
 *The trap inside the trap:* three tuning attempts agreed within 1%
@@ -491,9 +494,11 @@ its own Hugging Face cache, so the worker downloads the checkpoint again.
 Interface counters during the copy: 48 MiB/s on the worker's management
 interface, 0 on every fabric path. The pair spent 2 × 157 GiB of WAN.
 
-*Fix:* share the head's cache over NFS on the fabric
-(`DSPARK_WORKER_HF_NFS=1`, or `--nfs` in sibling recipes), or copy over the
-fabric (gotcha 24). **Set it before the first download.** The standing rule
+*Fix:* copy over the fabric (gotcha 24). Sharing the head's cache over NFS
+on the fabric (`DSPARK_WORKER_HF_NFS=1`, or `--nfs` in sibling recipes) also
+works, but the head's `nfs-server` is off since 2026-12-06 (operator: "Stop
+the nfs server."), so it needs the operator's word first. **Decide how the
+worker gets the weights before the first download.** The standing rule
 (AGENTS.md): look in the NAS archive first, then download once on one node,
 then copy node to node and check the sha256 on each.
 
@@ -570,6 +575,51 @@ symlinks, and a directory check passes (#721).
 `find -L <snapshot> -name '*.safetensors' -size +100M | wc -l` must equal the
 shard count. Copy with `rsync -L`, as in gotcha 24.
 
+### 26. `hf` login can break a recipe's NFS check — **HIT**
+
+`hf auth login` sets the Hugging Face cache directory to mode 700. A recipe's
+NFS check runs as root, which the export maps to an unprivileged user, so it
+cannot read the cache and fails. Mode 755 on the cache directory fixes it (711
+is not enough); token files stay 600. (The head's `nfs-server` is off since
+2026-12-06; see gotcha 21.)
+
+### 27. A squashed revision returns "File not found in repository" — **HIT**
+
+When an upstream repository rewrites its history, `hf download --revision
+<sha>` fails with that message and LFS objects at the old revision return
+HTTP 403. It means the revision is gone, not a transient error (#1624). The
+approval does not carry to the new revision
+([`approved-sources.md`](approved-sources.md)). A renamed repository can fail
+the same way at a revision that still exists; `scripts/hf_pinned_fetch.py`
+fetches it over plain resolve URLs and verifies every file.
+
+### 28. `docker --memory` does not cap GPU memory on GB10 — **HIT** (one Spark)
+
+The pool is unified; a container limit does not bound CUDA allocations, which
+are not charged to the cgroup v2 memory controller that `--memory` and
+`MemoryMax` use ([`incidents/2026-09-17-oom-lockup-earlyoom-swap.md`](incidents/2026-09-17-oom-lockup-earlyoom-swap.md),
+lines 67-70; #450, #456). Guard on `MemAvailable` (gotcha 1).
+
+### 29. Copying a registry image with `docker save | docker load` doubles its size on the worker — **HIT**
+
+The containerd snapshotter keeps the uncompressed layers beside the snapshots:
+72 GB for a 35 GB image (#383). Pull a registry image on each node instead.
+Use save and load only for a locally built image, with about twice its size
+free on the worker.
+
+### 30. gpt-oss needs its tokenizer vocabulary pre-seeded — **HIT** (one Spark)
+
+vLLM cannot download the harmony/o200k vocabulary at request time (#407;
+`benchmarks/agent/tasks.toml`, the `gptoss20bdgx` backend's comment). Before
+the launch, put the `o200k_base.tiktoken` file in `~/.cache/tiktoken-rs-cache`,
+named by the sha1 of its URL:
+
+```sh
+URL=https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken
+mkdir -p ~/.cache/tiktoken-rs-cache
+curl -fsSL "$URL" -o ~/.cache/tiktoken-rs-cache/"$(printf %s "$URL" | sha1sum | cut -d' ' -f1)"
+```
+
 ## Verification checklist
 
 Run it top to bottom after any change to either node. Do not skip a line
@@ -584,7 +634,7 @@ because the one above "obviously" works.
 | 5 | ping all four subnets, both directions | 0% loss, under 2 ms |
 | 6 | `ping -M do -s 8972` | no fragmentation |
 | 7 | `rp_filter` on both nodes | 2 |
-| 8 | reboot both nodes; repeat 1–7 | unchanged |
+| 8 | the operator reboots both nodes; repeat 1–7 | unchanged |
 | 9 | `ssh` both directions, by each fabric name | no password, no host-key prompt |
 | 10 | kernel, driver, `kho=off` on both | the same (README software table) |
 | 11 | `id` on both | uid 1000, gid 1000 |

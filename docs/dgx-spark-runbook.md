@@ -9,6 +9,12 @@ For the fabric and two-node launches, read
 [`dgx-cluster-howto.md`](dgx-cluster-howto.md). The agent session routine on
 the head is in [`hardware/agent-opener-prompt.md`](../hardware/agent-opener-prompt.md), §10.
 
+**Rows before 2026-09-22T04:13-0400 are one Spark.** The cluster ledger
+(`hardware/Cortex-X925-128GB-GB10-x2/results.jsonl`) starts then. Read an
+older DGX row, issue or recipe number as one node (with the client on the same
+box unless the row says `topology=remote`), and compare it with a two-node row
+only as "one Spark against two".
+
 ## Is the machine working? Power, not utilization
 
 **`nvidia-smi --query-gpu=utilization.gpu` is wrong in both directions here.**
@@ -134,6 +140,10 @@ sparkDash binds `127.0.0.1` on purpose too: its write actions run as root on
 the head ([below](#sparkdash-a-second-view-loopback-only-1206)).
 
 ## Before and after a launch
+
+**No browser on the DGX nodes.** Do not launch a browser (headless or not) to
+render or check a page. Check a page's script with `node --check` and fetch
+the deployed URL.
 
 ```sh
 uv run python scripts/machine_health.py boot                  # rebooted since last check?
@@ -317,10 +327,20 @@ and only one can hold rpcbind, statd and :2049. One recipe's NFS container
 blocked the other's. After the run, the second container could not be
 stopped: `rpcbind` was stuck in state D, and it needed a head reboot.
 
-The head now exports the cache with the host's kernel `nfs-server`
+The head's kernel `nfs-server` is **off** (operator, 2026-12-06: "Stop the
+nfs server."). From 2026-11-20 it exported the cache and held :2049 and
+rpcbind
 ([`howto.md`](../hardware/Cortex-X925-128GB-GB10-x2/howto.md#the-most-hidden-tests-passed-deepseek-v41-flash-1017-exl3-eaq-v1-29-bpw-on-tensorfold),
-step 1), which holds :2049 and rpcbind; it was active on the head on
-2026-11-20. Do not start a recipe's own NFS container beside it.
+step 1). Do not start it, and do not start a recipe's own NFS container,
+without the operator's word. Until then, copy weights to the worker over the
+fabric (AGENTS.md: download once, copy node to node, sha256 on both nodes),
+and set a recipe's NFS option off. **It is only partly off:** `rpcbind`,
+`rpc.statd`, `nfsdcld` and `nfs-blkmap`, which `nfs-server` started, still ran
+on 2026-12-07, and an export line remains in `/etc/exports`, so a start of
+`nfs-server` exports at once. Check with
+`systemctl is-active nfs-server rpcbind rpc-statd nfsdcld nfs-blkmap` and
+`cat /etc/exports`. Change neither on your own; the operator decides (filed
+privately).
 Stop a recipe's NFS server while its clients are still healthy, before you
 remove the worker's mounts.
 

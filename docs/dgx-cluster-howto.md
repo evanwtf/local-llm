@@ -131,7 +131,8 @@ sudo systemctl daemon-reload
 sudo nvme get-feature /dev/nvme0 -f 8      # Current value:00000000
 ```
 
-Then reboot, before you measure anything. Configuration churn leaves a node
+Then reboot, before you measure anything. The operator reboots (operator,
+2026-11-11); an agent stops here and asks. Configuration churn leaves a node
 in a state that passes every functional check while the collective runs at
 13% of the link, and `nmcli con down/up` does not clear it (gotcha 19).
 

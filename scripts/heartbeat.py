@@ -76,6 +76,9 @@ Modes:
     heartbeat.py --due           say whether this tick must send the heartbeat:
                                  SEND_EVERY_MIN after `sent_at`, which the Stop
                                  hook (heartbeat_gate.py) records on each send
+    heartbeat.py --mark-sent     record `sent_at` now: run it after you deliver
+                                 the heartbeat on a harness with no Stop hook
+                                 (Codex, Neon), or --due says "due" every tick
     heartbeat.py --watchdog      block until the last tick is STALE_HEARTBEAT_MIN
                                  old, then print what to do and exit. Run it in
                                  the background: its exit wakes the session.
@@ -822,6 +825,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="say whether this tick must send the heartbeat (SEND_EVERY_MIN)",
     )
+    ap.add_argument(
+        "--mark-sent",
+        action="store_true",
+        help="record sent_at now (a harness with no Stop hook) and exit",
+    )
     ap.add_argument("--watchdog", action="store_true", help="wait for a missed tick")
     ap.add_argument("--stale-min", type=float, default=STALE_HEARTBEAT_MIN)
     ap.add_argument("--poll-s", type=float, default=60.0)
@@ -832,8 +840,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     stamp = now.isoformat(timespec="seconds")
     # --armed is a tick too: step 0 starts the watchdog next, and a state
     # with no tick_at makes it fire at once (the DGX, 2026-09-30).
-    keys = ["tick_at"] + (["loop_armed_at"] if args.armed else [])
-    pulse = dict.fromkeys(keys, stamp) if args.tick or args.armed else {}
+    keys = ["tick_at"] if args.tick or args.armed else []
+    keys += ["loop_armed_at"] if args.armed else []
+    # heartbeat_gate.py is a Claude Code Stop hook and the only other writer
+    # of sent_at. Another harness has no hook, so it records the send here,
+    # in the gate's format (Neon handoff, 2026-12-07). It rides in the same
+    # write as --tick or --set, which return early below.
+    keys += ["sent_at"] if args.mark_sent else []
+    pulse = dict.fromkeys(keys, stamp)
     if args.set is not None:
         updates = json.loads(args.set)
         if not isinstance(updates, dict):

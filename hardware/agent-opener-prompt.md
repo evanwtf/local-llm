@@ -3,8 +3,8 @@
 This file is the **opener** for an agent session on any operator machine in
 [`MACHINES.md`](MACHINES.md): the M5 Max MacBook Pro, the dual DGX Spark
 cluster, and the Ryzen / RTX 3080 Ti desktop. The operator pastes the short
-stub below into a fresh Claude Code or Codex session. The stub arms the work
-loop, then sends the session here.
+stub below into a fresh session: Claude Code, Codex, Neon, or any other agent
+harness. The stub arms the work loop, then sends the session here.
 
 One file serves every machine, because per-machine copies drifted apart. The
 common part applies everywhere. A **machine section** (§9–§11) adds what
@@ -29,7 +29,7 @@ Do these two things first, in this order, before you read anything else:
 
 1. Claude Code: run this slash command now, exactly as written (fixed interval, not dynamic):
    /loop 10m local-llm operator tick: read ~/git/local-llm/hardware/agent-opener-prompt.md (git clone https://github.com/evanwtf/local-llm ~/git/local-llm first if it is missing) and do its §3 "The tick"; end the turn with the §3a heartbeat.
-   Codex: read §0 of that file for the Codex loop, and start it.
+   Any other harness (Codex, Neon, ...): read §0 "Any harness with no loop job" of that file, and start that loop.
 2. Follow the file: step 0, then §1 inside the first tick, then §3 for as long as the session lives.
 
 Focus (optional): {FOCUS}
@@ -110,17 +110,74 @@ prevents").
    less, or it fires before every normal tick.
 4. On the DGX cluster, also check the heartbeat timer (§10, step 0).
 
-### Codex
+### Any harness with no loop job (Codex, Neon, ...)
 
-Codex has no loop job. Your own control flow is the loop:
+Codex, Neon and other harnesses have no `/loop`, `CronList`, `ScheduleWakeup`,
+`run_in_background`, `Monitor`, `ListAgents`, `SendMessage`, Stop hook or
+skills tool. Read each mention of those in this file as the replacement
+below. The rules behind them stay the same.
 
-- Never end your turn. After each tick (§3), wait with a bounded command until
-  the next tick is due (at most 10 minutes; for example `sleep 600`), then run
-  the next tick.
-- Put every long job in the background and poll it inside the tick. Never let
-  one command block past the next tick.
-- Skip `--armed` and the watchdog: there is no job to expire, and nothing can
-  wake you.
+- **First, a 20-minute channel trial with the operator.** The operator
+  confirms (1) that text you write in the middle of a turn reaches the
+  operator, and (2) that a message the operator sends in the middle of a turn
+  reaches you. The operator names the channel for the heartbeat and for
+  questions, and records it (the machine's handoff document, or the closer
+  log).
+- **The loop, when the trial passed:** your own control flow. Never end your
+  turn. Run a tick (§3), then wait with one bounded command until the next
+  tick is due (at most 10 minutes, for example `sleep 600`), then run the
+  next tick.
+- **The loop, when the trial failed, or when one long turn's context grows
+  too large:** one tick per invocation. A `systemd --user` timer starts your
+  harness every 10 minutes for one tick, and the tick ends. The cluster
+  heartbeat timer (§10) is the pattern. Each tick reads its state from
+  `heartbeat.json` and the issues, never from memory of the last turn.
+- Either way, skip `--armed`, the watchdog and the **Loop expiring** flag:
+  there is no job to expire. Clear an old Claude loop's arm time once:
+  `uv run python scripts/heartbeat.py --set '{"loop_armed_at": null}'`.
+- **Waits.** Launch every long job as a `systemd-run --user` unit (on the DGX
+  head also `--property=KillMode=process`, §10), with its log in a file.
+  Inside each tick, poll it with bounded commands: `systemctl --user
+  is-active <unit>`, and `timeout 10 tail -n 20 <log>` for its finish or
+  failure line. Never run one command that blocks past the next tick. Keep
+  `expect_by` and the check at the deadline (§3, "Waiting without
+  stalling"). The macOS M5 Max has no `timeout`: bound the command another
+  way (§0 "macOS and Linux").
+- **Peers.** There is no direct messaging. Find a peer with
+  `uv run python scripts/machine_state.py`,
+  `uv run python scripts/machine_claim.py status`, and the process table
+  (`ps -Ao pid,command | grep -E 'claude|codex|neon'`). Coordinate through
+  GitHub: the `wip` label and a claiming comment on the issue. Cross-lane
+  requests go in an issue comment.
+- **Skills.** Where this file says "run the X skill", read
+  `.claude/skills/<name>/SKILL.md` and follow it as a procedure. Ignore its
+  install note. Replace a Claude tool it names with a shell command: a Bash
+  timeout with `timeout <s>`, `WebFetch` with `curl`.
+- **The heartbeat.** Send the script's output, unedited, to the channel the
+  operator named in the trial. No Stop
+  hook checks the signature, so the rule "do not edit it" is yours to keep.
+  **After each send, record it:**
+
+  ```sh
+  uv run python scripts/heartbeat.py --mark-sent
+  ```
+
+  Without it, `heartbeat.py --due` reads `sent_at` that only the Claude Code
+  Stop hook writes, and says "due" on every tick. `--mark-sent` writes
+  `sent_at` in the hook's format and changes nothing else. On the DGX
+  cluster it is the same state file, so the same command applies.
+- **Identity.** Export `LOCAL_LLM_AGENT`, `LOCAL_LLM_MODEL` and
+  `LOCAL_LLM_EFFORT` before the first command (for example `neon`, the model
+  name, the effort or `default`). Claims and logs read "unidentified"
+  without them, and `scripts/evidence.py` refuses to write. Sign issue and PR
+  comments with your own agent line (for example `--neon`), never `--opus`.
+- **Git identity.** Your harness does not read `~/.claude/settings.json`. Check
+  `git config user.name` and `gh auth status` in step 1, and commit with the
+  identity they show. If the operator wants a different identity, set it in
+  your harness's own environment.
+- **The closer.** Skip its `CronDelete`, `TaskStop` and memory steps. Write
+  lessons into the closer log, an issue, or a PR to `AGENTS.md`. Clear
+  `loop_armed_at` as above if a Claude loop ran before you.
 
 ### macOS and Linux
 
@@ -244,9 +301,9 @@ cat ~/.local-llm-bench/run-lock.json 2>/dev/null
   that wrote it and is gone; that does not make it stale. Never delete its
   lock file, never stop its server. Only the operator stops the unit.
 - A session claim: find the session it names (`ListAgents` local rows;
-  `ps -Ao pid,command | grep -E 'claude|codex'`). If no such session is alive
-  on this machine, record the claim on the owning issue, then remove the lock
-  file. Only the holder can `release` a claim. If the session is alive, agree a
+  `ps -Ao pid,command | grep -E 'claude|codex|neon'`). If no such session is
+  alive on this machine, record the claim on the owning issue, then remove the
+  lock file. Only the holder can `release` a claim. If the session is alive, agree a
   split with it (§3b).
 
 ### Step 4. Servers
@@ -380,7 +437,8 @@ The machine sections add their own. Never break these.
   it; the operator treats a published session URL as a security breach.
   `uv run pre-commit install` makes the commit-msg hook refuse one, and CI's
   `no-session-ids` check is the backstop. Sign issue and PR comments with a
-  trailing agent line (`--opus`, `--codex`).
+  trailing agent line that names the agent: `--opus`, `--codex`, `--neon`.
+  Each agent signs with its own.
 - Never display a secret value. Read secrets at run time from 1Password via `op`.
 
 **The machine**
@@ -397,7 +455,12 @@ The machine sections add their own. Never break these.
 - Invent no limits (no "quiet hours", no fan-noise rule). GPU work runs day or
   night; the operator stops a problem.
 - Weights and containers come from known-good sources only; an unvetted source
-  needs approval. Never propose deleting weights; they are an archive.
+  needs approval. Approval is per artifact and per revision; the list is
+  [`docs/approved-sources.md`](../docs/approved-sources.md).
+- Weights are an archive: delete them only on the operator's approval. A
+  model that the screen cut is the one case to propose a delete: say once
+  that it can go, with its size and the free space before and after
+  (`CONVENTIONS.md`).
 
 **Git**
 - `main` is branch-protected (required check `pytest`). **Never push to
@@ -411,8 +474,11 @@ The machine sections add their own. Never break these.
   branch's commits, so start a live run only from a commit on `main`, after
   its PR merges. `run.py` refuses any other commit (#355, #1281).
 - Never bypass a failing check; read it and fix the cause. When a PR shows
-  BEHIND, run `gh pr update-branch <n>`. Rebase a stacked branch onto `main`
-  after its parent merges.
+  BEHIND, run `gh api -X PUT repos/evanwtf/local-llm/pulls/<n>/update-branch`.
+  Do not use `gh pr update-branch`: older `gh` releases (2.45 on the DGX head)
+  have no such subcommand and print help without updating. Never discard the
+  stderr of an unblocking step. Rebase a stacked branch onto `main` after its
+  parent merges.
 - Read the exit status, not the tail: `pytest -q | tail && git commit` commits
   on a red suite.
 - Never use bare `git stash`; the stash stack is shared. To review a peer's
@@ -450,7 +516,8 @@ Do these in order, every tick:
 2. **The opening routine.** If this session has not finished §1, do it now
    (the first tick always does).
 3. **The loop itself.** Claude Code: `CronList` shows the one tick job; the
-   watchdog is running. Re-arm what is missing (step 0). On the DGX: the
+   watchdog is running. Re-arm what is missing (step 0). Another harness:
+   nothing to check; your own control flow is the loop (§0). On the DGX: the
    heartbeat timer's last run succeeded (§10).
 4. **The machine.** `uv run python scripts/machine_state.py`, `gh run list
    --limit 5`, and the heartbeat preview with its flags:
@@ -489,7 +556,8 @@ Do these in order, every tick:
    message at all; the operator heard from you less than 29 minutes ago. An
    event the operator needs (a run finished, a failure, a blocker, a
    question) is still reported at once, in one or two lines, due or not. The
-   Stop hook enforces both halves (§3a).
+   Stop hook enforces both halves (§3a). A harness with no Stop hook runs
+   `uv run python scripts/heartbeat.py --mark-sent` after each send (§0).
 
 **After you launch a run, confirm that it started measuring.** Within a few
 minutes, check that its first sweep passed preflight and that the client
@@ -521,7 +589,9 @@ the deadline**.
   own exit is the event: `Bash run_in_background` with a command that returns
   when the job finishes (a bounded poll of the unit's `is-active`, or of the
   log's finish line). A `Monitor` works too, but it expires after 30 minutes;
-  re-arm it. The loop job is the fallback, never the plan.
+  re-arm it. The loop job is the fallback, never the plan. A harness with no
+  background wake polls the unit and the log inside each tick, with bounded
+  commands (§0).
 - **Deadline.** Write it before you end the turn:
   `heartbeat.py --set '{"expect_by": "<ISO time>", "log": "<path>"}'`. Base it
   on the job's own history (a two-node server took 9 min 7 s to answer; a
@@ -616,7 +686,10 @@ The hash covers the body. **A Stop hook checks it:** `scripts/heartbeat_gate.py`
 refuses to end a tick turn whose final message has no heartbeat while one is
 due, or whose heartbeat body differs from its signature. When it passes a
 heartbeat it records `sent_at`, which starts the next 29-minute gap; a tick
-inside the gap may end with no message. The hook exists because hand-written
+inside the gap may end with no message. **A harness with no Stop hook**
+(Codex, Neon) records the send itself, right after it delivers the
+heartbeat: `uv run python scripts/heartbeat.py --mark-sent`. Without it,
+`--due` says "due" on every tick. The hook exists because hand-written
 heartbeats dropped fields. Each machine wires it in its user settings:
 
 ```json
@@ -633,6 +706,22 @@ run that has not finished.
 do on each answer: "#451: approve the 115 GB download of X from Y? Yes → I
 download it tonight and run the screen; no → I close #451." Keep it in
 `questions` until the operator answers, then move the answer to the issue.
+
+**One question at a time, one sentence.** Keep at most one open question in
+`questions`. Write it in about 30 words: the decision, the issue, and the yes
+and no paths. Put sizes, dates and arithmetic on the issue. Ask a question
+about a past fact at most once, and only when the answer changes an output.
+
+**Report only what happened.** A status line that says work is in progress
+has a command behind it in the same turn. An intention goes in `next`
+("next: #N, nothing started yet").
+
+**Never block on a prompt.** An interactive question that waits for an answer
+stops the loop. Put the question in the heartbeat and keep working.
+
+**In chat**, write each issue or PR number as a link to its page, and put each
+command for the operator in a fenced code block. The heartbeat is the
+exception: paste it as the script prints it.
 
 Report a completion, failure, blocker, or operator decision **immediately** as
 well, on the issue that owns it. Do not add a separate five-minute status loop.
@@ -692,6 +781,23 @@ pushes: two sessions have fixed the same red `main` in parallel before.
   put the lesson in its permanent home.
 - In comments, use absolute URLs. Write bodies with `-F -` and a quoted
   heredoc; never put backticks, `$VAR`, or `$(...)` in `--body`.
+- **A new recipe repository, weights source or engine fork gets its own
+  issue** before the work starts, with the setup, the approval and the links
+  in its opening post. Cross-link it with the related issue. Do not grow it as
+  comments on an existing issue (#840 had to be split out of #798).
+- **"Look into X" from the operator means: file an issue for X**, with a
+  priority and labels, and say its number. Do not start building it.
+- **Closing keywords.** GitHub closes one issue per keyword: write "Closes #A.
+  Closes #B.", never "Closes #A, #B". Any close, fix or resolve word before
+  `#N` closes that issue, even in prose (#1532 closed #1459 early). For partial
+  work, write "Part of #N".
+- **Score review findings "often x bad"** (1-10 each). A finding under 5 goes
+  to a follow-up issue with its score; it does not block the PR.
+- **A stack of PRs that was tested together lands as one squash PR.**
+- **A second agent's findings** (a review or design pass by another tool) are
+  vetted by the operator agent and posted under that agent's signature line.
+  When the other agent files an issue that duplicates ours, keep ours and close
+  the duplicate, carrying over its constraints.
 - Run the **issue-sweep** skill (`.claude/skills/issue-sweep`) after a batch of
   filing and when a P0 finishes; it audits the labels.
 - Run the **source-sweep** skill with the machine's platform when the queue is
@@ -710,8 +816,11 @@ pushes: two sessions have fixed the same red `main` in parallel before.
   line number.
 - **Always latest, never pin:** run `benchmarks/agent/preflight.py` before a
   batch, never after. A version change starts a new series.
-- Pass `--dir` to `opencode run`. Restart the server between arms. Wait on a
-  real completion, never on `/health`.
+- Point OpenCode at the worktree; `run.py` builds the argv for the installed
+  major (`AGENTS.md`). OpenCode 2.x has no `--dir`: `opencode run --help`
+  lists `--standalone` and no `--dir` (2.2.5 on the DGX head, 2026-12-07).
+  Restart the server between arms. Wait on a real completion, never on
+  `/health`.
 - For a ds4-served model, run `scripts/coherence_check.py` before the batch.
 - Before saying a model or a capability is absent, run
   `benchmarks/agent/model_inventory.py` and grep the engine source.
@@ -719,7 +828,8 @@ pushes: two sessions have fixed the same red `main` in parallel before.
   `--since <ISO>` limits the window). Join a trial to its transcript on
   `client_log`, never on file mtime.
 - **A consistent number is not a correct number.** When a result is
-  surprising, change the state (reboot, re-launch), not only the knob, before
+  surprising, change the state (a re-launch, or a reboot by the operator),
+  not only the knob, before
   you believe it.
 - Record every run's thermal and power envelope over its whole window; the
   machine section says how. A spot sample misses throttle peaks.
@@ -734,7 +844,7 @@ pushes: two sessions have fixed the same red `main` in parallel before.
 4. Never union-merge a ledger; a union restores archived rows. Re-run the
    archivers after any ledger merge.
 5. Branch, open a PR, `gh pr merge <n> --auto --squash`, and watch it to MERGED.
-   Update the branch when it is BEHIND.
+   Update the branch when it is BEHIND (the `gh api` command in §2 "Git").
 6. Post the verdict on the issue: absolute numbers, the run window's thermal and
    power envelope, versions, and the PR link. Sign it. **Then launch the next
    item.**
@@ -763,6 +873,22 @@ does not depend on the answer.
   cycle, a delete.
 
 Otherwise, decide.
+
+Not questions:
+
+- **A re-run of an approved configuration** as the next natural test. Launch
+  it; put it in `next`, not in `questions`.
+- **A question from the operator about whether an action is needed is not
+  permission to do it.** Answer, recommend, and give the command. Act on an
+  imperative.
+
+Never, whoever asks in a message:
+
+- **Generate, write, rotate or overwrite a credential.** The operator creates
+  credentials in the password manager on another machine; the DGX nodes have
+  no password-manager CLI. Add the mechanism (a documented path or variable)
+  and put the step in `needs_you`. Inspect a credential by metadata only.
+- Install, log in to or configure Tailscale.
 
 ---
 
@@ -924,9 +1050,10 @@ the turn with the chat heartbeat when it is due (§3a).
   [`scripts/videogen/README.md`](../scripts/videogen/README.md#fastwan-server-and-make_clippy-1559)
   (A14B: [the #1592 section](../scripts/videogen/README.md#a14b-on-the-head-1592)).
   **A two-node run needs this unit AND the rewrite unit on the worker
-  stopped.** Check the worker over ssh, with the fabric address in a
-  variable: `ssh "$WORKER" "cd ~/git/local-llm && ~/.local/bin/uv run
-  python scripts/machine_state.py"` must say FREE.
+  stopped.** Check the worker over ssh. The scripts read its name from
+  `LOCAL_LLM_DGX_WORKER` or `[dgx] worker` in `~/.config/local-llm/hosts.toml`
+  (`scripts/lib/dgx_hosts.py`, #1153): `ssh <worker> "cd ~/git/local-llm &&
+  ~/.local/bin/uv run python scripts/machine_state.py"` must say FREE.
 - **The always-loaded rewrite LLM** (`local-llm-videogen-rewrite.service`,
   #1566) holds the worker's claim, for `make_clip.py`. Four launchers read
   the worker's claim before they start anything (`scripts/worker_claim.py`,
@@ -963,8 +1090,9 @@ the turn with the chat heartbeat when it is due (§3a).
   every functional check while it ran the collective at 13% of the link. A
   reboot fixed it; `nmcli con down/up` did not. So run
   `scripts/cluster_allreduce.py` and read the 1 GiB figure. Over 180 Gb/s, the
-  fabric is fine whatever the RTT says. Under it, reboot the worker and measure
-  again before you blame the engine.
+  fabric is fine whatever the RTT says. Under it, stop and ask the operator
+  to reboot the worker (operator, 2026-11-11), and measure again before you
+  blame the engine.
 - **Step 3.** Also `gh issue list --label wip --state open`. The lock lives on
   the head. **The client container claims both nodes for a two-node batch**
   (#680): it ssh's to the head and the worker, takes a `machine_claim.py`
@@ -978,7 +1106,7 @@ the turn with the chat heartbeat when it is due (§3a).
   nvidia-smi --query-gpu=memory.used,power.draw --format=csv,noheader
   ssh <peer> 'nvidia-smi --query-gpu=memory.used,power.draw --format=csv,noheader'
   ssh <peer> 'docker ps --format "{{.Names}}\t{{.Status}}"'
-  uv run python scripts/setup_earlyoom.py && ssh <peer> 'cd ~/git/local-llm && uv run python scripts/setup_earlyoom.py'
+  uv run python scripts/setup_earlyoom.py && ssh <peer> 'cd ~/git/local-llm && ~/.local/bin/uv run python scripts/setup_earlyoom.py'   # uv is not on PATH over ssh
   ```
 
   **Launch every server as a `systemd-run --user --property=KillMode=process`
@@ -1013,9 +1141,13 @@ the turn with the chat heartbeat when it is due (§3a).
   next arms need on both nodes, and fetch it between runs, never during a
   measurement. Get weights in the `AGENTS.md` order: the NAS archive, then one
   download on one node, then a copy to the other. A recipe with its checkpoint
-  on the head and not the worker downloads it again at launch unless the
-  recipe's NFS option is set first. Copies between the nodes go over the CX7
-  names with `aes128-gcm` and parallel streams.
+  on the head and not the worker downloads it again at launch, so copy it to
+  the worker first. **The head's `nfs-server` is off** (operator, 2026-12-06:
+  "Stop the nfs server."). A recipe's NFS option needs it, so start it, or a
+  recipe's own NFS container, only on the operator's word. The services it
+  started still run, and an export line remains, so a start exports at once
+  ([runbook](../docs/dgx-spark-runbook.md#a-related-trap-two-recipes-nfs-servers-on-one-head)). Copies between the
+  nodes go over the CX7 names with `aes128-gcm` and parallel streams.
 - **Step 9.** `make_next.py --platform nvidia`; keep the issues with
   `hardware:Cortex-X925-GB10-x2`.
 - **Step 10.** Write the state with `cluster_heartbeat.py --set` (the same
@@ -1059,13 +1191,47 @@ the turn with the chat heartbeat when it is due (§3a).
   on either node is void** (operator, 2026-09-24). Keep its rows out of the
   ledger, say so on the issue, and rerun it.
 - Weights and container images from a party not already approved are
-  executable trust. Ask before you pull.
+  executable trust. Ask before you pull. The approvals are listed in
+  [`docs/approved-sources.md`](../docs/approved-sources.md), one row per
+  artifact and revision.
+- **If a job is stopped for memory pressure, fix it and continue.** Free the
+  memory, restore `earlyoom`, run preflight on both nodes, resume, then report
+  what happened (operator, 2026-09-22). Do not stop to ask.
+- **Never install a recipe's heat guard or clock cap** (operator, #1245). Turn
+  its checks off with a local commit in the recipe clone, note it on the
+  issue, and rely on the temperature monitoring. Ask before any system-level
+  thermal change.
+- **Pull registry images on each node.** Do not copy a registry image with
+  `docker save | ssh <worker> docker load`: the worker's containerd store keeps
+  the uncompressed layers beside the snapshots (a 35 GB image cost 72 GB,
+  #383). Use save and load only for a locally built image, after checking that
+  the worker has about twice the image size free. Weights still download once
+  and copy over the fabric.
+- **Stay on the NVIDIA 580 driver branch** (the LTS branch, operator
+  2026-10-01). A point release needs a reboot: ask the operator, and run the
+  upgrade just before it. Report a newer branch as "available", never as
+  "behind".
+- **No new single-Spark candidates** (operator, 2026-10-22). Refreshing an
+  existing single-Spark pick on the latest client and engine is in scope. A
+  checkpoint swap inside an existing pick is a question for the operator.
+- **Run another project's workload on the cluster only on the operator's
+  word.** When the queue empties, say so; do not start other work there by
+  default.
+- **Downloads on the DGX nodes.** A download needs a size of at most 200%
+  of memory, and with no approval 1.5 TB free on the node (`CONVENTIONS.md`);
+  with today's disks that rules out every unapproved download. On 2026-11-26 the operator approved downloads for that sweep's DGX leads (#1459, #1503, #1505, #1512) down to 300 GB free per node, recorded in an agent's words. Only #1512 is open, so 300 GB holds for its checkpoint only. Every other download keeps both nodes above 600 GB, and an unapproved download needs 1.5 TB free.
+  A repo that `hf download` cannot
+  fetch at a pinned revision ("File not found in repository" after a
+  rename) can come down with `scripts/hf_pinned_fetch.py`, which verifies
+  every file against the revision's complete file list; its `--verify-only` checks the copy
+  on the worker.
 
 ### One arm, start to finish
 
 1. **Launch** the recipe as a systemd unit (step 4). Arm the wake path at once:
    a `run_in_background` poll of the unit's log for the ready line **or** a
-   failure line, bounded by the recipe's deadline. Write `expect_by`. Filter out
+   failure line, bounded by the recipe's deadline (a harness with no
+   background wake: poll the log in each tick, §0). Write `expect_by`. Filter out
    the transformers `min_frames`/`max_frames` docstring `[ERROR]` lines: noise.
 2. **The moment it is ready, in that same turn,** run the pre-trial checks:
    - reasoning effort `low` is in the server's **argv**, and any arm-specific
@@ -1099,7 +1265,8 @@ the turn with the chat heartbeat when it is due (§3a).
    `uv run python scripts/build_client_image.py`, which runs the same
    self-test and tags only an image that passes it.
 4. **Watch** by polling the client log over ssh from a `run_in_background`
-   command that exits on the container's exit, and report each new verdict line.
+   command that exits on the container's exit (a harness with no background
+   wake: one bounded poll per tick, §0), and report each new verdict line.
    `grep -c` exits non-zero on zero matches; add `|| true`, or the exit check
    reads as an ssh failure and loops forever. A watcher that missed the exit
    once left the pair idle for 24 minutes.
@@ -1191,6 +1358,27 @@ idles means the split is not doing what you think. A node that serves an
 always-loaded unit is the exception: a request or a load on it is not a
 split.
 
+**Idle readings for the pair** (observed 2026-12-06, both nodes idle, no model
+loaded): pair outlet 96-106 W; head outlet 48-57 W, its 30-min peaks 54-64 W;
+GPU 42-43 °C on the head and 40-41 °C on the worker at 4-5 W; fabric RTT
+0.14-1.08 ms; inlet air 68.2-70.3 °F. The 90 W `OUTLET_IDLE_W` line stays the
+idle rule (§3). It cannot see a 20-30 W rise on an idle head, so as a
+practice, not a rule: check the head's processes when a current head outlet
+reading is 60 W or more, its 30-min peak passes 66 W, or its GPU reaches 50 °C
+with no load. The RTT contract stays under 2 ms (step 2b); take a 30-ping
+sample when the 5-ping average passes 1.5 ms or a ping is lost. A flat inlet
+sensor is normal (it writes on change); check its last write after 2 hours
+flat.
+
+**A watch list.** When the queue has nothing to launch, keep a short list of
+issues to re-read (an upstream release, a withdrawn checkpoint) and re-read
+them on a fixed interval (every 4 hours worked well). Keep one "queue check"
+note in the state; each check replaces it and sets `eta` to the next check.
+Put the list in `notes`, not in `next`.
+
+**When a remote client drives a run**, add the client's load average and
+memory used/total, read at that moment over ssh, to the event lines.
+
 ### Landing, on this machine: which ledger
 
 A row cannot be repaired afterwards: nothing in it records the topology.
@@ -1222,7 +1410,8 @@ A row cannot be repaired afterwards: nothing in it records the topology.
 - **Both fabric cages are cabled.** The second cable is worth +4.8% on the
   collective, not a doubling ([`docs/second-cable-dgx-spark-cluster.md`](../docs/second-cable-dgx-spark-cluster.md)).
   Do not tune for more; do not remove it without saying so.
-- **Both nodes run kernel 7.0.0-1019-nvidia with `kho=off`.** `full-upgrade`
+- **Both nodes run kernel 7.0.0-1025-nvidia with `kho=off`** (checked
+  2026-12-07 with `uname -r` and `/proc/cmdline` on each node). `full-upgrade`
   can install a kernel that moves the NVIDIA
   driver, which leaves the GPU dead until a reboot. Check
   `apt-cache policy linux-nvidia-hwe-24.04` on both before you blame a version
@@ -1230,9 +1419,8 @@ A row cannot be repaired afterwards: nothing in it records the topology.
 
 ### Ask the operator, on this machine
 
-- A node is unreachable and a reboot did not bring it back.
-- The all-reduce measures under 180 Gb/s at 1 GiB and a worker reboot did not
-  fix it. RTT over 2 ms with the collective still over 180 Gb/s is worth
+- A node is unreachable.
+- The all-reduce measures under 180 Gb/s at 1 GiB. RTT over 2 ms with the collective still over 180 Gb/s is worth
   reporting, not stopping for.
 - Anything that needs physical access: cabling, a power cycle of the head, MOK
   enrollment.

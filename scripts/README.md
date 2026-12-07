@@ -74,6 +74,7 @@ Each script explains itself in full at the top of its own file -- what it comput
 | `hardware_id.py` | any | Derive a machine's results-directory name from the machine itself. |
 | `heartbeat.py` | any | Render the 30-minute operator heartbeat, and flag a session that stopped working. |
 | `heartbeat_gate.py` | any | Stop hook: a tick turn must end with the heartbeat script's own output. |
+| `hf_pinned_fetch.py` | any | Fetch a Hugging Face repo at a pinned revision over plain resolve URLs, then verify. |
 | `hf_sweep.py` | any | Watch Hugging Face for new quants of the models we actually run. |
 | `hidden_test_candidates.py` | any | Pick a replay task's held-out tests (#726) by measuring each test, not guessing. |
 | `idle_floor_evidence.py` | any | Evidence for the GB10 GPU-idle-stall floor: how each floor would judge history. |
