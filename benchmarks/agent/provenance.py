@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -423,6 +424,29 @@ def log_path(script: str, *, machine_specific: bool = True) -> pathlib.Path:
     # The slug is in the name as well as the directory: a file copied out of
     # its directory must still say which machine wrote it.
     return base / f"{script}-{slug}-{stamp}.log"
+
+
+_HOME_RE = re.compile(r"^/(?:home|Users)/[^/]+(?=/|$)")
+
+
+def display_path(path: pathlib.Path, *, repo: pathlib.Path | None = None) -> str:
+    """Repo-relative path for logging, never exposing a user's home directory (#1484).
+
+    `tee()` writes the script's own `log: ...` line into the committed log file.
+    Logging the absolute path put `/home/<user>/...` or `/Users/<user>/...` into
+    every sweep log. Paths inside `repo` render relative to the repo root; any
+    path outside `repo` has a leading `/home/<user>` or `/Users/<user>` folded
+    to `~`.
+    """
+    root = repo if repo is not None else REPO
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        pass
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return _HOME_RE.sub("~", path.as_posix())
 
 
 def tee(script: str, *, machine_specific: bool = True) -> pathlib.Path:

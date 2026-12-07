@@ -11,4 +11,4 @@
 2026-10-25T01:04:40-0400 INFO [bf14e86@Cortex-X925-GB10 none pld=n/a] Paste onto the issue:
 2026-10-25T01:04:40-0400 INFO [bf14e86@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-25: post exists, authored by @MiaAI_lab, posted Fri Oct 23 06:58:53 +0000 2026.
 2026-10-25T01:04:40-0400 INFO [bf14e86@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-25: post exists, authored by @jayleaton, posted Fri Oct 23 02:29:36 +0000 2026.
-2026-10-25T01:04:40-0400 INFO [bf14e86@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/verify-posts-Cortex-X925-GB10-20261025T050439Z.log
+2026-10-25T01:04:40-0400 INFO [bf14e86@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/verify-posts-Cortex-X925-GB10-20261025T050439Z.log

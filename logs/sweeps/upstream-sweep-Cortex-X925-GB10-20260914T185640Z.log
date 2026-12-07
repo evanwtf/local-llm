@@ -174,4 +174,4 @@
 2026-09-14T14:56:56-0400 INFO [d7792f2@Cortex-X925-GB10 none pld=n/a]    PR #35998 [dLLM] Preserve literal mask text in prompts
 2026-09-14T14:56:56-0400 INFO [d7792f2@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
 2026-09-14T14:56:56-0400 INFO [d7792f2@Cortex-X925-GB10 none pld=n/a] 
-2026-09-14T14:56:56-0400 INFO [d7792f2@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/upstream-sweep-Cortex-X925-GB10-20260914T185640Z.log
+2026-09-14T14:56:56-0400 INFO [d7792f2@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/upstream-sweep-Cortex-X925-GB10-20260914T185640Z.log

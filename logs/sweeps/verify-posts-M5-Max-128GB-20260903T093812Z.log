@@ -6,4 +6,4 @@
 2026-09-03 05:38:13,222 INFO [1dca6fe@M5-Max-128GB] Verified 1: 1 confirmed, 0 not.
 2026-09-03 05:38:13,222 INFO [1dca6fe@M5-Max-128GB] Paste onto the issue:
 2026-09-03 05:38:13,222 INFO [1dca6fe@M5-Max-128GB]   **Verified** 2026-09-03: post exists, authored by @ivanfioravanti, posted Thu Sep 03 07:30:13 +0000 2026.
-2026-09-03 05:38:13,222 INFO [1dca6fe@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260903T093812Z.log
+2026-09-03 05:38:13,222 INFO [1dca6fe@M5-Max-128GB] log: logs/sweeps/verify-posts-M5-Max-128GB-20260903T093812Z.log

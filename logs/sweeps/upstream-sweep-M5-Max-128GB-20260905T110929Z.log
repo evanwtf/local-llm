@@ -170,4 +170,4 @@
 2026-09-05 07:09:42,554 INFO [cb25103@M5-Max-128GB]    Revert "hf downloading support" (#799)
 2026-09-05 07:09:42,554 INFO [cb25103@M5-Max-128GB]    Reuse IOReport Handle (#798)
 2026-09-05 07:09:42,554 INFO [cb25103@M5-Max-128GB] 
-2026-09-05 07:09:42,554 INFO [cb25103@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260905T110929Z.log
+2026-09-05 07:09:42,554 INFO [cb25103@M5-Max-128GB] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260905T110929Z.log

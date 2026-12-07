@@ -184,4 +184,4 @@
 2026-09-13T17:36:38-0400 INFO [0df3ec1@M5-Max-128GB none pld=n/a] == trymirai/uzu -- Apple-only Rust engine, reachable by pip; claims 2x MTPLX (#134)
 2026-09-13T17:36:38-0400 INFO [0df3ec1@M5-Max-128GB none pld=n/a]    (quiet)
 2026-09-13T17:36:38-0400 INFO [0df3ec1@M5-Max-128GB none pld=n/a] 
-2026-09-13T17:36:38-0400 INFO [0df3ec1@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260913T213614Z.log
+2026-09-13T17:36:38-0400 INFO [0df3ec1@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260913T213614Z.log

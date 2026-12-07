@@ -187,4 +187,4 @@
 2026-09-12T03:42:53-0400 INFO [b117717@M5-Max-128GB none pld=n/a]    PR #699 Execute fused QKVG attention projections
 2026-09-12T03:42:53-0400 INFO [b117717@M5-Max-128GB none pld=n/a]    PR #822 Cli request logs
 2026-09-12T03:42:53-0400 INFO [b117717@M5-Max-128GB none pld=n/a] 
-2026-09-12T03:42:53-0400 INFO [b117717@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260912T074229Z.log
+2026-09-12T03:42:53-0400 INFO [b117717@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260912T074229Z.log

@@ -138,4 +138,4 @@
 2026-09-06 17:32:21,311 INFO [83f0c54@M5-Max-128GB]    Cut Metal build time and peak memory (#790)
 2026-09-06 17:32:21,311 INFO [83f0c54@M5-Max-128GB]    Release 0.5.26
 2026-09-06 17:32:21,311 INFO [83f0c54@M5-Max-128GB] 
-2026-09-06 17:32:21,311 INFO [83f0c54@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260906T213209Z.log
+2026-09-06 17:32:21,311 INFO [83f0c54@M5-Max-128GB] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260906T213209Z.log

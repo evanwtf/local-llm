@@ -267,4 +267,4 @@
 2026-11-17T09:39:54-0500 INFO [5057de3@M5-Max-128GB none pld=n/a]    PR #137 zig/patches/0073-0085: session snapshot, pool accounting and prefill/decode te
 2026-11-17T09:39:54-0500 INFO [5057de3@M5-Max-128GB none pld=n/a]    PR #136 zig/patches/0070-0072: a pass that loses its kept state asks the durable tier 
 2026-11-17T09:39:54-0500 INFO [5057de3@M5-Max-128GB none pld=n/a] 
-2026-11-17T09:39:54-0500 INFO [5057de3@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20261117T143914Z.log
+2026-11-17T09:39:54-0500 INFO [5057de3@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20261117T143914Z.log

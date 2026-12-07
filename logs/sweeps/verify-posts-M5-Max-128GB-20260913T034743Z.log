@@ -7,4 +7,4 @@
 2026-09-12T23:47:43-0400 INFO [58afa9e@M5-Max-128GB ds4-server/unknown pld=n/a] Verified 1: 1 confirmed, 0 not.
 2026-09-12T23:47:43-0400 INFO [58afa9e@M5-Max-128GB ds4-server/unknown pld=n/a] Paste onto the issue:
 2026-09-12T23:47:43-0400 INFO [58afa9e@M5-Max-128GB ds4-server/unknown pld=n/a]   **Verified** 2026-09-13: post exists, authored by @PawelHuryn, posted Sat Sep 12 06:56:44 +0000 2026.
-2026-09-12T23:47:43-0400 INFO [58afa9e@M5-Max-128GB ds4-server/unknown pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/verify-posts-M5-Max-128GB-20260913T034743Z.log
+2026-09-12T23:47:43-0400 INFO [58afa9e@M5-Max-128GB ds4-server/unknown pld=n/a] log: logs/sweeps/verify-posts-M5-Max-128GB-20260913T034743Z.log

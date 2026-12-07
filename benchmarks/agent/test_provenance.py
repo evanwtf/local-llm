@@ -477,3 +477,17 @@ def test_a_repo_without_origin_main_is_not_on_main(tmp_path) -> None:
 
 def test_a_directory_outside_a_repo_is_not_on_main(tmp_path) -> None:
     assert provenance.on_main(tmp_path) is False
+
+
+def test_display_path_returns_repo_relative_and_folds_home(tmp_path) -> None:
+    """#1484: logged sweep paths must stay repo-relative, never printing a home path."""
+    repo = tmp_path / "local-llm"
+    log = repo / "logs" / "sweeps" / "hf-sweep-box-20261207T000000Z.log"
+    assert (
+        provenance.display_path(log, repo=repo)
+        == "logs/sweeps/hf-sweep-box-20261207T000000Z.log"
+    )
+    outside = pathlib.Path("/home/alice/bench-logs/run.log")
+    assert provenance.display_path(outside, repo=repo) == "~/bench-logs/run.log"
+    mac_outside = pathlib.Path("/Users/bob/bench-logs/run.log")
+    assert provenance.display_path(mac_outside, repo=repo) == "~/bench-logs/run.log"

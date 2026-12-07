@@ -263,4 +263,4 @@
 2026-10-29T03:37:57-0400 INFO [94daa55@Cortex-X925-GB10 none pld=n/a]    PR #38 config.sh: repin the checkpoint to 45ee5d0f, and resolve every pin before prep
 2026-10-29T03:37:57-0400 INFO [94daa55@Cortex-X925-GB10 none pld=n/a]    PR #31 tools: compile _rowmm_parts for rounds of 17 to 48 rows
 2026-10-29T03:37:57-0400 INFO [94daa55@Cortex-X925-GB10 none pld=n/a] 
-2026-10-29T03:37:57-0400 INFO [94daa55@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261029T073728Z.log
+2026-10-29T03:37:57-0400 INFO [94daa55@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261029T073728Z.log

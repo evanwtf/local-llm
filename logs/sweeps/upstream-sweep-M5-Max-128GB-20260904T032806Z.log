@@ -246,4 +246,4 @@
 2026-09-03 23:28:20,369 INFO [8bb4f23@M5-Max-128GB]    Update RTX 2070+5060 Ti row with stock probe.py numbers, tensor-split 5,2
 2026-09-03 23:28:20,369 INFO [8bb4f23@M5-Max-128GB]    ... and 15 more
 2026-09-03 23:28:20,369 INFO [8bb4f23@M5-Max-128GB] 
-2026-09-03 23:28:20,369 INFO [8bb4f23@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260904T032806Z.log
+2026-09-03 23:28:20,369 INFO [8bb4f23@M5-Max-128GB] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260904T032806Z.log

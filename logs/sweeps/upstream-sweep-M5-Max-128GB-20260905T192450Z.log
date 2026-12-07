@@ -142,4 +142,4 @@
 2026-09-05 15:25:03,335 INFO [90c89d3@M5-Max-128GB]    update endpoint client
 2026-09-05 15:25:03,335 INFO [90c89d3@M5-Max-128GB]    Release 0.5.25
 2026-09-05 15:25:03,335 INFO [90c89d3@M5-Max-128GB] 
-2026-09-05 15:25:03,335 INFO [90c89d3@M5-Max-128GB] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260905T192450Z.log
+2026-09-05 15:25:03,335 INFO [90c89d3@M5-Max-128GB] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260905T192450Z.log

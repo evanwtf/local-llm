@@ -236,4 +236,4 @@
 2026-11-18T13:22:57-0500 INFO [3d5872d@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks -- DeepSeek-1017 EAQ on TensorFold, the best hidden re-grade (#1168, #1246)
 2026-11-18T13:22:57-0500 INFO [3d5872d@Cortex-X925-GB10 none pld=n/a]    (quiet)
 2026-11-18T13:22:57-0500 INFO [3d5872d@Cortex-X925-GB10 none pld=n/a] 
-2026-11-18T13:22:57-0500 INFO [3d5872d@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261118T182223Z.log
+2026-11-18T13:22:57-0500 INFO [3d5872d@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261118T182223Z.log

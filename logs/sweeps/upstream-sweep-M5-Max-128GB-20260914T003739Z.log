@@ -150,4 +150,4 @@
 2026-09-13T20:37:53-0400 INFO [89007d5@M5-Max-128GB none pld=n/a]    PR #38798 [Model] Add DeepSeek V4.1 support
 2026-09-13T20:37:53-0400 INFO [89007d5@M5-Max-128GB none pld=n/a]    ... and 42 more open PRs
 2026-09-13T20:37:53-0400 INFO [89007d5@M5-Max-128GB none pld=n/a] 
-2026-09-13T20:37:53-0400 INFO [89007d5@M5-Max-128GB none pld=n/a] log: /Users/evanhoffman/git/local-llm/logs/sweeps/upstream-sweep-M5-Max-128GB-20260914T003739Z.log
+2026-09-13T20:37:53-0400 INFO [89007d5@M5-Max-128GB none pld=n/a] log: logs/sweeps/upstream-sweep-M5-Max-128GB-20260914T003739Z.log

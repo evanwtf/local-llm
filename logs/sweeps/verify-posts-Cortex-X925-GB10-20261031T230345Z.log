@@ -26,4 +26,4 @@
 2026-10-31T19:03:47-0400 INFO [8f73b42-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-31: post exists, authored by @tenhkspark, posted Sat Oct 31 13:30:06 +0000 2026.
 2026-10-31T19:03:47-0400 INFO [8f73b42-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-31: post exists, authored by @Gael_DDOS, posted Sat Oct 31 11:50:44 +0000 2026.
 2026-10-31T19:03:47-0400 INFO [8f73b42-dirty@Cortex-X925-GB10 none pld=n/a]   **Verified** 2026-10-31: post exists, authored by @niklaslenz_ai, posted Sat Oct 31 12:55:27 +0000 2026.
-2026-10-31T19:03:47-0400 INFO [8f73b42-dirty@Cortex-X925-GB10 none pld=n/a] log: /home/evan/git/local-llm/logs/sweeps/verify-posts-Cortex-X925-GB10-20261031T230345Z.log
+2026-10-31T19:03:47-0400 INFO [8f73b42-dirty@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/verify-posts-Cortex-X925-GB10-20261031T230345Z.log
