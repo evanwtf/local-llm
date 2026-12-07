@@ -2661,6 +2661,182 @@ def test_the_one_vllm_container_serves_when_no_name_matches_two_would_not():
     assert run._vllm_container({"other"}, two, fallback_single=True) is None
 
 
+def test_entrypoint_only_container_is_found_by_image_or_port():
+    """#1537: glm-5.3-flash-gx10 sets ENTRYPOINT ["/entrypoint.sh"] and no CMD,
+    so "vllm" never appears in its container command."""
+    containers = [
+        ("aaa", "prom/node-exporter:latest", ["/bin/node_exporter"]),
+        ("k00", "spark-glm53:v9", ["/entrypoint.sh"]),
+        ("b00", "spark-glm53:v9", ["vllm", "bench", "serve", "--model", "glm53"]),
+    ]
+    # Without image/port hints, the entrypoint container is invisible as before.
+    assert run._vllm_container({"glm53"}, containers, fallback_single=True) is None
+    # Matching by declared image finds k00 while ignoring the `bench` client.
+    assert (
+        run._vllm_container({"glm53"}, containers, images={"spark-glm53:v9"})[0]
+        == "k00"
+    )
+    # Matching by published / host-exposed port finds k00 even without a declared image.
+    cports = {"aaa": {9100}, "k00": {8002, 8082}, "b00": set()}
+    assert (
+        run._vllm_container(
+            {"glm53"}, containers, ports={8002}, container_ports=cports
+        )[0]
+        == "k00"
+    )
+    # Two matching containers without a tie-breaker return None (never guess).
+    two = [*containers, ("k01", "spark-glm53:v9", ["/entrypoint.sh"])]
+    assert run._vllm_container({"glm53"}, two, images={"spark-glm53:v9"}) is None
+    assert (
+        run._vllm_container(
+            {"glm53"},
+            two,
+            images={"spark-glm53:v9"},
+            ports={8002},
+            container_ports=cports,
+        )[0]
+        == "k00"
+    )
+
+
+def test_serving_vllm_container_identifies_entrypoint_host_and_bridge_ports(
+    monkeypatch,
+):
+    """#1537: real /entrypoint.sh inspect shape under network_mode=host (EXPOSE)
+    and under bridge port bindings records vllm_image, server_env, and serving_image."""
+    import node_image
+
+    host_net_info = {
+        "Id": "k00112233445566778899",
+        "Image": "sha256:kindlinghead",
+        "Config": {
+            "Image": "spark-glm53:v9",
+            "Entrypoint": ["/entrypoint.sh"],
+            "Cmd": None,
+            "ExposedPorts": {"8002/tcp": {}, "8082/tcp": {}},
+            "Env": ["VLLM_ATTENTION_BACKEND=FLASHINFER", "SPARKGLM_SPEC=dflash"],
+        },
+        "HostConfig": {"NetworkMode": "host", "CapAdd": ["IPC_LOCK"]},
+        "NetworkSettings": {"Ports": {}},
+    }
+    bridge_info = {
+        "Id": "b00112233445566778899",
+        "Image": "sha256:bridgehead",
+        "Config": {
+            "Image": "local/custom-vllm:v1",
+            "Entrypoint": ["/entrypoint.sh"],
+            "Cmd": [],
+            "Env": ["VLLM_USE_V1=1"],
+        },
+        "HostConfig": {
+            "NetworkMode": "default",
+            "PortBindings": {"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8004"}]},
+        },
+        "NetworkSettings": {
+            "Ports": {"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8004"}]}
+        },
+    }
+    exporter_info = {
+        "Id": "e00112233445566778899",
+        "Image": "sha256:exporter",
+        "Config": {
+            "Image": "prom/node-exporter:latest",
+            "Entrypoint": ["/bin/node_exporter"],
+            "Cmd": None,
+            "ExposedPorts": {"9100/tcp": {}},
+        },
+        "HostConfig": {"NetworkMode": "host"},
+        "NetworkSettings": {"Ports": {}},
+    }
+    monkeypatch.setattr(
+        run.subprocess,
+        "run",
+        lambda argv, **kw: subprocess.CompletedProcess(
+            argv, 0, stdout="0.30.0|2.9.1|13.0\n"
+        ),
+    )
+    monkeypatch.setattr(
+        node_image,
+        "inspect_image",
+        lambda rank, ref: node_image.ImageFacts(
+            image_id=str(ref), layers=("sha256:l0",), labels={}
+        ),
+    )
+    got_host = run.serving_vllm_container(
+        {"glm53"},
+        fallback_single=False,
+        ports={8002},
+        inspect_full=lambda: [exporter_info, host_net_info],
+    )
+    assert got_host["vllm_image"] == "spark-glm53:v9"
+    assert got_host["vllm"] == "0.30.0"
+    assert got_host["server_env"] == {
+        "VLLM_ATTENTION_BACKEND": "FLASHINFER",
+        "SPARKGLM_SPEC": "dflash",
+    }
+    assert got_host["server_cap_add"] == "IPC_LOCK"
+    assert got_host["serving_image"]["rank0"]["id"] == "sha256:kindlinghead"
+
+    got_bridge = run.serving_vllm_container(
+        {"other"},
+        fallback_single=False,
+        ports={8004},
+        inspect_full=lambda: [exporter_info, bridge_info],
+    )
+    assert got_bridge["vllm_image"] == "local/custom-vllm:v1"
+    assert got_bridge["serving_image"]["rank0"]["id"] == "sha256:bridgehead"
+    assert (
+        run.serving_vllm_container(
+            {"glm53"},
+            fallback_single=False,
+            ports={9999},
+            inspect_full=lambda: [exporter_info, host_net_info],
+        )
+        == {}
+    )
+
+
+def test_capture_versions_finds_entrypoint_container_when_backend_omits_image(
+    monkeypatch,
+):
+    """#1537: a vLLM backend with no `image` in tasks.toml (glm53fnvfp4kindlingdual2xrc)
+    still probes by its base_url port, records vllm_image and serving_image for
+    server_facts --cluster-peer, and keeps the host-ps vllm serve argv."""
+    _no_identity(monkeypatch)
+    monkeypatch.setattr(
+        run,
+        "serving_vllm",
+        lambda _b: {"server_argv": "vllm serve /models/glm53 --port 8002"},
+    )
+    seen: list[dict] = []
+
+    def fake_container(models, **kw):
+        seen.append({"models": models, **kw})
+        return {
+            "vllm_image": "spark-glm53:v9",
+            "vllm": "0.30.0",
+            "server_argv": "/entrypoint.sh",
+            "serving_image": {
+                "rank0": {"id": "sha256:h0", "labels": {}, "layers": "x"}
+            },
+        }
+
+    monkeypatch.setattr(run, "serving_vllm_container", fake_container)
+    backends = {
+        "glm53fnvfp4kindlingdual2xrc": {
+            "engine": "vllm",
+            "model": "glm53",
+            "base_url": "http://127.0.0.1:8002",
+        }
+    }
+    env = run.capture_versions({"base_commit": "abc"}, backends, allow_unstamped=True)
+    assert seen == [{"models": {"glm53"}, "fallback_single": False, "ports": {8002}}]
+    assert env["vllm_image"] == "spark-glm53:v9"
+    assert env["vllm"] == "0.30.0"
+    assert env["serving_image"]["rank0"]["id"] == "sha256:h0"
+    assert env["server_argv"] == "vllm serve /models/glm53 --port 8002"
+
+
 def test_serving_vllm_container_reads_the_version_inside_the_image(monkeypatch):
     """#904: the version comes from the serving container, never the head's
     venv -- every cluster vLLM row said 0.29.0 while the image ran 0.30.0."""

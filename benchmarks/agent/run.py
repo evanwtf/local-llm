@@ -1106,7 +1106,8 @@ def _sglang_container(models, inspect_all):
     return None
 
 
-def _docker_inspect_all():
+def _docker_inspect_full() -> list[dict]:
+    """Parsed `docker inspect` JSON dicts for every running container."""
     try:
         ids = subprocess.run(
             ["docker", "ps", "-q"],
@@ -1134,10 +1135,60 @@ def _docker_inspect_all():
             info = json.loads(line)
         except ValueError:
             continue
-        cfg = info.get("Config") or {}
-        cmd = [*(cfg.get("Entrypoint") or []), *(cfg.get("Cmd") or [])]
-        found.append((info.get("Id", "")[:12], cfg.get("Image", ""), cmd))
+        if isinstance(info, dict):
+            found.append(info)
     return found
+
+
+def _container_entry(info: dict) -> tuple[str, str, list[str]]:
+    cfg = info.get("Config") or {}
+    cmd = [*(cfg.get("Entrypoint") or []), *(cfg.get("Cmd") or [])]
+    return (info.get("Id", "")[:12], cfg.get("Image", ""), cmd)
+
+
+def _container_ports(info: dict) -> set[int]:
+    """Host TCP ports published by `info`, or exposed under `--network=host` (#1537)."""
+    ports: set[int] = set()
+    net_ports = (info.get("NetworkSettings") or {}).get("Ports") or {}
+    host_cfg = info.get("HostConfig") or {}
+    bindings = host_cfg.get("PortBindings") or {}
+    for table in (net_ports, bindings):
+        if not isinstance(table, dict):
+            continue
+        for entries in table.values():
+            if not isinstance(entries, list):
+                continue
+            for item in entries:
+                if not isinstance(item, dict):
+                    continue
+                raw = item.get("HostPort")
+                if raw is not None and str(raw).isdigit():
+                    ports.add(int(raw))
+    # Under `network_mode: host`, container ports bind directly on the host and
+    # `Ports`/`PortBindings` stay empty; `EXPOSE` lives in `Config.ExposedPorts`.
+    if host_cfg.get("NetworkMode") == "host":
+        exposed = (info.get("Config") or {}).get("ExposedPorts") or {}
+        if isinstance(exposed, dict):
+            for key in exposed:
+                head = str(key).split("/", 1)[0]
+                if head.isdigit():
+                    ports.add(int(head))
+    return ports
+
+
+def _backend_port(backend: dict) -> int | None:
+    """Port of `backend['base_url']`, or None."""
+    url = backend.get("base_url")
+    if not url:
+        return None
+    try:
+        return urlparse(str(url)).port
+    except ValueError:
+        return None
+
+
+def _docker_inspect_all():
+    return [_container_entry(info) for info in _docker_inspect_full()]
 
 
 #: Env prefixes that change how an engine runs (#680, finding 2). The argv was
@@ -1336,7 +1387,30 @@ def serving_sglang(models, inspect_all=_docker_inspect_all):
     return got
 
 
-def _vllm_container(models, inspect_all, fallback_single=False):
+def _served_model_name(cmd: list[str]) -> str | None:
+    tokens = " ".join(cmd).split()
+    for i, tok in enumerate(tokens):
+        if tok.startswith("--served-model-name="):
+            return tok.split("=", 1)[1]
+        if tok == "--served-model-name" and i + 1 < len(tokens):
+            return tokens[i + 1]
+    return None
+
+
+def _is_bench_client(cmd: list[str]) -> bool:
+    """True for a benchmark client such as `vllm bench serve`, not a server."""
+    return "bench" in " ".join(cmd).split()
+
+
+def _vllm_container(
+    models,
+    inspect_all,
+    fallback_single=False,
+    *,
+    images=None,
+    ports=None,
+    container_ports=None,
+):
     """(id, image, command) of the container serving one of `models`, or None.
 
     A recipe often wraps `vllm serve` in `bash -c "..."`, so the served name is
@@ -1344,27 +1418,64 @@ def _vllm_container(models, inspect_all, fallback_single=False):
     entry. With `fallback_single`, the one vLLM container on the box serves
     when no name matches; two or more without a match is None -- unknown,
     never a guess, the rule `_pick_vllm` keeps for bare processes.
+
+    An image whose Dockerfile sets `ENTRYPOINT ["/entrypoint.sh"]` and no CMD
+    does not name `vllm` in its command (#1537). When no `vllm`-command
+    container matches, match by declared `images` or by published / host-exposed
+    `ports` (when unambiguous), still excluding `bench` clients and containers
+    that explicitly name another `--served-model-name`.
     """
     vllm = [
-        (cid, image, cmd) for cid, image, cmd in inspect_all if "vllm" in " ".join(cmd)
+        (cid, image, cmd)
+        for cid, image, cmd in inspect_all
+        if "vllm" in " ".join(cmd) and not _is_bench_client(cmd)
     ]
     for cid, image, cmd in vllm:
-        tokens = " ".join(cmd).split()
-        for i, tok in enumerate(tokens):
-            name = None
-            if tok.startswith("--served-model-name="):
-                name = tok.split("=", 1)[1]
-            elif tok == "--served-model-name" and i + 1 < len(tokens):
-                name = tokens[i + 1]
-            if name in models:
-                return cid, image, cmd
+        if _served_model_name(cmd) in models:
+            return cid, image, cmd
     if fallback_single and len(vllm) == 1:
         return vllm[0]
+    want_images = {str(img) for img in (images or ()) if img}
+    want_ports = {int(p) for p in (ports or ()) if p is not None}
+    if not want_images and not (want_ports and container_ports):
+        return None
+    candidates = [
+        (cid, image, cmd)
+        for cid, image, cmd in inspect_all
+        if not _is_bench_client(cmd)
+        and (
+            (served := _served_model_name(cmd)) is None
+            or not models
+            or served in models
+        )
+    ]
+    if want_images:
+        by_image = [c for c in candidates if c[1] in want_images]
+        if len(by_image) == 1:
+            return by_image[0]
+        if len(by_image) > 1 and want_ports and container_ports:
+            narrowed = [
+                c for c in by_image if (container_ports.get(c[0]) or set()) & want_ports
+            ]
+            if len(narrowed) == 1:
+                return narrowed[0]
+    if want_ports and container_ports:
+        by_port = [
+            c for c in candidates if (container_ports.get(c[0]) or set()) & want_ports
+        ]
+        if len(by_port) == 1:
+            return by_port[0]
     return None
 
 
 def serving_vllm_container(
-    models, inspect_all=_docker_inspect_all, fallback_single=True
+    models,
+    inspect_all=_docker_inspect_all,
+    fallback_single=True,
+    *,
+    images=None,
+    ports=None,
+    inspect_full=None,
 ):
     """The image, vLLM build and launch argv of the serving container (#904).
 
@@ -1376,7 +1487,25 @@ def serving_vllm_container(
     `vllm` key when the version cannot be read, so the row says unknown
     (`engine_provenance`) rather than carrying the venv's guess.
     """
-    hit = _vllm_container(models, inspect_all(), fallback_single=fallback_single)
+    by_id: dict[str, dict] = {}
+    container_ports: dict[str, set[int]] | None = None
+    if inspect_full is not None or inspect_all is _docker_inspect_all:
+        full = (inspect_full or _docker_inspect_full)()
+        entries = [_container_entry(info) for info in full]
+        container_ports = {
+            info.get("Id", "")[:12]: _container_ports(info) for info in full
+        }
+        by_id = {info.get("Id", "")[:12]: info for info in full}
+    else:
+        entries = inspect_all()
+    hit = _vllm_container(
+        models,
+        entries,
+        fallback_single=fallback_single,
+        images=images,
+        ports=ports,
+        container_ports=container_ports,
+    )
     if hit is None:
         return {}
     cid, image, cmd = hit
@@ -1407,8 +1536,8 @@ def serving_vllm_container(
     for key, value in zip(("vllm", "vllm_torch", "vllm_torch_cuda"), parts):
         if value:
             got[key] = value
-    # One inspect feeds both the settings and the head's image ID.
-    info = container_inspect(cid)
+    # Reuse the inspect already fetched when available; otherwise inspect `cid`.
+    info = by_id.get(cid) if cid in by_id else container_inspect(cid)
     if info is not None:
         got.update(container_settings_from(info))
     head_id = (info or {}).get("Image")
@@ -2165,24 +2294,70 @@ def capture_versions(
             if vllm_argv:
                 env.update(vllm_argv)
                 argv_by_backend[name] = vllm_argv["server_argv"]
+        # #1537: a vLLM backend that omits `image` in tasks.toml may still run
+        # inside a compose/entrypoint container (e.g. ENTRYPOINT ["/entrypoint.sh"]).
+        # Probe by published / host-exposed port without `fallback_single`, so a
+        # bare-metal venv run stays untouched while a containerized server records
+        # its `vllm_image`, container env, and `serving_image` for `--cluster-peer`.
+        bare_vllm = [
+            (name, b)
+            for name, b in backends.items()
+            if (b.get("engine") or "").lower() == "vllm" and not b.get("image")
+        ]
+        bare_ports = {p for _, b in bare_vllm if (p := _backend_port(b)) is not None}
+        bare_models = {b.get("model") for _, b in bare_vllm if b.get("model")}
+        if bare_ports:
+            got_bare = serving_vllm_container(
+                bare_models, fallback_single=False, ports=bare_ports
+            )
+            if got_bare:
+                # Never keep the host venv's versions once a container matched.
+                for key in ("vllm", "vllm_torch", "vllm_torch_cuda"):
+                    env.pop(key, None)
+                # Keep a richer `vllm serve` argv from host `ps` if the
+                # container's own entrypoint is an opaque script (`/entrypoint.sh`).
+                existing_argv = env.get("server_argv") or ""
+                if "vllm" in existing_argv and "vllm" not in (
+                    got_bare.get("server_argv") or ""
+                ):
+                    got_bare = {**got_bare, "server_argv": existing_argv}
+                env.update(got_bare)
+                for name, _ in bare_vllm:
+                    if name not in argv_by_backend and got_bare.get("server_argv"):
+                        argv_by_backend[name] = got_bare["server_argv"]
 
     # vLLM from a container image (#904): the build and the launch both come
     # from the serving container, the same shape as SGLang below.
     image_models = vllm_image_models(backends)
     if image_models:
-        got = serving_vllm_container(image_models)
+        image_backends = [
+            (name, b)
+            for name, b in backends.items()
+            if (b.get("engine") or "").lower() == "vllm" and b.get("image")
+        ]
+        declared_images = {b["image"] for _, b in image_backends}
+        declared_ports = {
+            p for _, b in image_backends if (p := _backend_port(b)) is not None
+        }
+        got = serving_vllm_container(
+            image_models, images=declared_images, ports=declared_ports
+        )
         env.update(got)
         unchecked: list[str] = []
-        for name, b in backends.items():
-            if (b.get("engine") or "").lower() != "vllm" or not b.get("image"):
-                continue
+        for name, b in image_backends:
             # With two image models, each backend reads only the container
             # serving its own model: never the lone container by default, so
             # one backend's pin is not checked against another's image.
+            own_ports = {p} if (p := _backend_port(b)) is not None else set()
             own = (
                 got
                 if len(image_models) == 1
-                else serving_vllm_container({b.get("model")}, fallback_single=False)
+                else serving_vllm_container(
+                    {b.get("model")},
+                    fallback_single=False,
+                    images={b["image"]},
+                    ports=own_ports,
+                )
             )
             if own.get("server_argv"):
                 argv_by_backend[name] = own["server_argv"]
