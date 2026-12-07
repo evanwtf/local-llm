@@ -6,6 +6,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import types
 from typing import Any
 
 import pytest
@@ -161,21 +162,26 @@ def test_main_exits_nonzero_on_skips_unless_allow_skips(
     _make_folder(tmp_path, "a")
     _make_folder(tmp_path, "b")
 
-    # First monotonic call sets deadline = 0.0 + 0.0 = 0.0; first loop check
-    # sees 0.0 (runs `a`); second loop check sees 1.0 > 0.0 (skips `b`).
-    ticks = iter([0.0, 0.0, 1.0])
-    monkeypatch.setattr(chk.time, "monotonic", lambda: next(ticks))
-    monkeypatch.setattr(
-        chk,
-        "check",
-        lambda folder, _keep: {
-            "task": folder.name,
-            "built": True,
-            "build_s": 1,
-            "start_reward": "0",
-            "oracle_reward": "1",
-        },
-    )
+    # Patch `chk.time` (not global `time.monotonic`, which logging filters call
+    # under full-suite runs): `now` starts at 0.0 so `a` runs and advances past
+    # the 0-minute deadline, causing `b` to skip.
+    now = [0.0]
+    monkeypatch.setattr(chk, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
+
+    def _fake_check(start_reward: str) -> Any:
+        def _run(folder: pathlib.Path, _keep: bool) -> dict[str, Any]:
+            now[0] += 10.0
+            return {
+                "task": folder.name,
+                "built": True,
+                "build_s": 1,
+                "start_reward": start_reward,
+                "oracle_reward": "1",
+            }
+
+        return _run
+
+    monkeypatch.setattr(chk, "check", _fake_check("0"))
 
     out_json = tmp_path / "rows.json"
     rc = chk.main([str(tmp_path), "--budget-min", "0", "--json", str(out_json)])
@@ -185,22 +191,10 @@ def test_main_exits_nonzero_on_skips_unless_allow_skips(
     assert rows[1]["skipped"] == "budget"
 
     # With --allow-skips, a passing run with budget skips exits 0.
-    ticks2 = iter([0.0, 0.0, 1.0])
-    monkeypatch.setattr(chk.time, "monotonic", lambda: next(ticks2))
+    now[0] = 0.0
     assert chk.main([str(tmp_path), "--budget-min", "0", "--allow-skips"]) == 0
 
     # With --allow-skips, a real failure on a checked task still exits 1.
-    ticks3 = iter([0.0, 0.0, 1.0])
-    monkeypatch.setattr(chk.time, "monotonic", lambda: next(ticks3))
-    monkeypatch.setattr(
-        chk,
-        "check",
-        lambda folder, _keep: {
-            "task": folder.name,
-            "built": True,
-            "build_s": 1,
-            "start_reward": "1",
-            "oracle_reward": "1",
-        },
-    )
+    now[0] = 0.0
+    monkeypatch.setattr(chk, "check", _fake_check("1"))
     assert chk.main([str(tmp_path), "--budget-min", "0", "--allow-skips"]) == 1
