@@ -518,7 +518,8 @@ Do these in order, every tick:
 3. **The loop itself.** Claude Code: `CronList` shows the one tick job; the
    watchdog is running. Re-arm what is missing (step 0). Another harness:
    nothing to check; your own control flow is the loop (§0). On the DGX: the
-   heartbeat timer's last run succeeded (§10).
+   heartbeat timer's last run succeeded and `local-llm-preflight.service` is
+   not failed (§10).
 4. **The machine.** `uv run python scripts/machine_state.py`, `gh run list
    --limit 5`, and the heartbeat preview with its flags:
    `uv run python scripts/heartbeat.py --dry-run` (the DGX:
@@ -1016,7 +1017,12 @@ in `~/.local-llm-bench/heartbeat.json`.
 ```sh
 systemctl --user is-enabled local-llm-cluster-heartbeat.timer   # install steps are in the unit file
 journalctl --user -u local-llm-cluster-heartbeat.service -n 3    # the last run succeeded
+systemctl --user is-failed local-llm-preflight.service           # must not read `failed` (#1625)
 ```
+
+`scripts/cluster_heartbeat.py` also probes `systemctl --user is-failed
+local-llm-preflight.service` on the head and raises a **Daily preflight
+failed** flag in the heartbeat whenever the daily currency check fails (#1625).
 
 The timer does no work and tells no one. The session needs its own recurring
 loop (step 0, above). Each tick records `--tick`, updates the state, and ends
