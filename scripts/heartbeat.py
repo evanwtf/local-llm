@@ -840,8 +840,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     stamp = now.isoformat(timespec="seconds")
     # --armed is a tick too: step 0 starts the watchdog next, and a state
     # with no tick_at makes it fire at once (the DGX, 2026-09-30).
-    keys = ["tick_at"] + (["loop_armed_at"] if args.armed else [])
-    pulse = dict.fromkeys(keys, stamp) if args.tick or args.armed else {}
+    keys = ["tick_at"] if args.tick or args.armed else []
+    keys += ["loop_armed_at"] if args.armed else []
+    # heartbeat_gate.py is a Claude Code Stop hook and the only other writer
+    # of sent_at. Another harness has no hook, so it records the send here,
+    # in the gate's format (Neon handoff, 2026-12-07). It rides in the same
+    # write as --tick or --set, which return early below.
+    keys += ["sent_at"] if args.mark_sent else []
+    pulse = dict.fromkeys(keys, stamp)
     if args.set is not None:
         updates = json.loads(args.set)
         if not isinstance(updates, dict):
@@ -859,13 +865,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     if pulse:
         write_state(args.state, pulse, now, stamp=False)
         logger.info("%s %s", " ".join(keys), stamp)
-        return 0
-    if args.mark_sent:
-        # heartbeat_gate.py is a Claude Code Stop hook and the only other
-        # writer of sent_at. Another harness has no hook, so it records the
-        # send here, in the gate's format (Neon handoff, 2026-12-07).
-        write_state(args.state, {"sent_at": stamp}, now, stamp=False)
-        logger.info("sent_at %s", stamp)
         return 0
     if args.due:
         state = read_state(args.state)

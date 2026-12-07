@@ -504,6 +504,21 @@ def test_mark_sent_records_sent_at_so_due_reads_not_due(
     assert s["task"] == "a"
 
 
+def test_mark_sent_with_tick_or_set_still_records_sent_at(
+    tmp_path: pathlib.Path,
+) -> None:
+    """`--tick` and `--set` return early; `--mark-sent` must ride in that write."""
+    p = tmp_path / "hb.json"
+    assert hb.main(["--state", str(p), "--tick", "--mark-sent"]) == 0
+    s = hb.read_state(p)
+    assert "sent_at" in s and s["sent_at"] == s["tick_at"]
+    q = tmp_path / "hb2.json"
+    assert hb.main(["--state", str(q), "--set", '{"task": "x"}', "--mark-sent"]) == 0
+    s = hb.read_state(q)
+    assert s["task"] == "x" and "sent_at" in s
+    assert not hb.send_due(s, dt.datetime.now().astimezone())
+
+
 def test_fans_round_to_the_nearest_100_rpm() -> None:
     # the operator, 2026-09-30: "3642 rpm would just be 3600rpm"
     assert hb.format_rpm([3642]) == "3,600 rpm"
