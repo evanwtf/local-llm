@@ -2721,6 +2721,56 @@ def test_container_settings_from_an_empty_inspect_is_empty():
     assert run.container_settings_from({"Config": {"Env": ["PATH=/x"]}}) == {}
 
 
+def test_container_settings_keep_tensorfold_zig_env_and_scrub_home_paths():
+    """#1535: TF_*, ATLAS_* and SPARKGLM_* knobs are kept on both nodes, with
+    /home/<user> and /Users/<user> paths folded to ~ and secrets still dropped."""
+    zig_inspect = {
+        "Config": {
+            "Env": [
+                "PATH=/usr/local/bin:/usr/bin",
+                "CUDA_VERSION=13.0.1",
+                "NCCL_IB_HCA=rocep1s0f1",
+                "TF_COMM_BACKEND=roce",
+                "TF_DSV41_COMPUTE_LANE=dense3",
+                "TF_DSV41_IDX_SPLIT=1",
+                "TF_TP_PLAN_SPIN_US=200",
+                "TF_TP_MASTER=10.0.0.1",
+                "TF_DSV41_ASSETS=/home/alice/models/dsv41/assets",
+                "TF_DSV41_ENGRAM_DIR=/Users/bob/models/dsv41/engram",
+                "TF_GRAPH_CACHE=/home/alice/.cache/tf:/home/alice/.cache/tf2",
+                "TF_CONTAINER_PATH=/var/cache/home/not-a-user",
+                "TF_RANK_SECRET_FILE=/home/alice/.config/tensorfold/rank.key",
+                "ATLAS_KV_FP8=1",
+                "SPARKGLM_DRAFT_DEPTH=4",
+                "SPARKGLM_AUTH_TOKEN=secret-val",
+            ]
+        },
+        "HostConfig": {"CapAdd": ["IPC_LOCK"]},
+    }
+    got = run.container_settings_from(zig_inspect)
+    assert got["server_env"] == {
+        "ATLAS_KV_FP8": "1",
+        "CUDA_VERSION": "13.0.1",
+        "NCCL_IB_HCA": "rocep1s0f1",
+        "SPARKGLM_DRAFT_DEPTH": "4",
+        "TF_COMM_BACKEND": "roce",
+        "TF_CONTAINER_PATH": "/var/cache/home/not-a-user",
+        "TF_DSV41_ASSETS": "~/models/dsv41/assets",
+        "TF_DSV41_COMPUTE_LANE": "dense3",
+        "TF_DSV41_ENGRAM_DIR": "~/models/dsv41/engram",
+        "TF_DSV41_IDX_SPLIT": "1",
+        "TF_GRAPH_CACHE": "~/.cache/tf:~/.cache/tf2",
+        "TF_TP_MASTER": "<ipv4>",
+        "TF_TP_PLAN_SPIN_US": "200",
+    }
+    dumped = json.dumps(got)
+    assert "alice" not in dumped and "bob" not in dumped
+    assert "10.0.0.1" not in dumped and "secret-val" not in dumped
+    assert "TF_RANK_SECRET_FILE" not in got["server_env"]
+    assert "SPARKGLM_AUTH_TOKEN" not in got["server_env"]
+    assert got["server_cap_add"] == "IPC_LOCK"
+
+
 @pytest.mark.parametrize(
     ("facts", "warns"),
     [
