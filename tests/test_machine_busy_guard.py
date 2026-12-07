@@ -17,6 +17,7 @@ import json
 import os
 import pathlib
 import socket
+import subprocess
 import sys
 
 import pytest
@@ -25,6 +26,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 # preflight and its siblings are imported by name; the agent directory has to
 # be on the path for that.
 sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+
+import service_claim
 
 
 def _load_root_conftest():
@@ -207,3 +211,119 @@ def test_a_free_machine_passes_every_recheck(monkeypatch, clock):
     for _ in range(5):
         guard.pytest_runtest_setup(None)
         clock.now += guard.RECHECK_INTERVAL_S
+
+
+# --- #1607: engine-host claims during remote-client runs ---------------------
+
+
+@pytest.fixture
+def live_engine():
+    """A real child process standing in for the engine server on this host."""
+    proc = subprocess.Popen(["sleep", "60"])
+    try:
+        yield proc.pid
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_a_live_service_claim_blocks(tmp_path, live_engine):
+    """`machine_claim.py acquire --pid N --service UNIT` must block pytest (#1607)."""
+    lock = _write_lock(
+        tmp_path,
+        pid=2**31 - 1,  # exited CLI pid
+        session_claim=True,
+        holder_pid=live_engine,
+        holder_start=service_claim.start_key(live_engine),
+        service="llama-server-1599.service",
+        what="Qwen3.8-Flash-Next server for #1599",
+    )
+    got = guard.machine_claim(lock)
+    assert got is not None
+    msg = guard.refusal_message(got)
+    assert "llama-server-1599.service" in msg
+    assert str(live_engine) in msg
+    assert "Qwen3.8-Flash-Next server for #1599" in msg
+    assert guard.OVERRIDE_ENV in msg
+
+
+def test_a_live_holder_pid_claim_without_service_blocks(tmp_path, live_engine):
+    """`--pid N` records `holder_start` too, so pid reuse cannot cause false blocks."""
+    lock = _write_lock(
+        tmp_path,
+        pid=2**31 - 1,
+        session_claim=True,
+        holder_pid=live_engine,
+        holder_start=service_claim.start_key(live_engine),
+    )
+    assert guard.machine_claim(lock) is not None
+
+
+def test_a_dead_service_claim_does_not_block(tmp_path):
+    """A crashed engine unit must not lock testing out until someone cleans up."""
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+    lock = _write_lock(
+        tmp_path,
+        pid=os.getpid(),  # reused CLI pid must still not block
+        session_claim=True,
+        holder_pid=proc.pid,
+        holder_start="Mon Jan  1 00:00:00 2026",
+        service="llama-server-1599.service",
+    )
+    assert guard.machine_claim(lock) is None
+
+
+def test_a_reused_holder_pid_does_not_block(tmp_path, live_engine):
+    """A live pid whose start time disagrees is a reused pid, not the engine."""
+    lock = _write_lock(
+        tmp_path,
+        pid=os.getpid(),
+        session_claim=True,
+        holder_pid=live_engine,
+        holder_start="Mon Jan  1 00:00:00 2001",
+        service="llama-server-1599.service",
+    )
+    assert guard.machine_claim(lock) is None
+
+
+def test_a_stale_plain_session_claim_does_not_block(tmp_path):
+    """A bare session claim has only the exited CLI pid and must not block (#1607)."""
+    lock = _write_lock(
+        tmp_path,
+        pid=os.getpid(),  # alive, as a reused CLI pid would be
+        session_claim=True,
+        what="stale session claim",
+    )
+    assert guard.machine_claim(lock) is None
+
+
+def test_a_quiet_remote_batch_session_claim_blocks(tmp_path):
+    """`node_claims.held` takes a `--quiet` claim on both Sparks (#680, #1607)."""
+    lock = _write_lock(
+        tmp_path,
+        pid=2**31 - 1,
+        session_claim=True,
+        quiet=True,
+        agent="neon",
+        what="two-node batch glm from the client (#680) [batch deadbeef0000]",
+    )
+    got = guard.machine_claim(lock)
+    assert got is not None
+    msg = guard.refusal_message(got)
+    assert "agent:   neon" in msg
+    assert "two-node batch glm" in msg
+    assert guard.OVERRIDE_ENV in msg
+
+
+def test_a_dead_holder_pid_does_not_block_even_when_quiet(tmp_path):
+    """When a claim names a holder_pid, its liveness governs even if quiet is set."""
+    lock = _write_lock(
+        tmp_path,
+        pid=os.getpid(),
+        session_claim=True,
+        quiet=True,
+        holder_pid=2**31 - 1,
+        holder_start="Mon Jan  1 00:00:00 2026",
+    )
+    assert guard.machine_claim(lock) is None
