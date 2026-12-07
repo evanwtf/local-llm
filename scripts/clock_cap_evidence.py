@@ -93,7 +93,13 @@ OUTLETS: tuple[tuple[str, str, str], ...] = (
     ("worker_outlet_w", dgx_metrics.WORKER_OUTLET_ENTITY, "W"),
 )
 INLET = ("inlet_f", dgx_metrics.AMBIENT_ENTITY, "°F")
-INLET_LOOKBACK_S = 7200  # the sensor is sparse; take its last reading before
+#: Look back 24 h for the sparse inlet sensor (#1617), matching the heartbeat's
+#: `dgx_metrics.INLET_WINDOW` (#1616). A 30-day review found 7 steady stretches
+#: past 2 h (max 4.68 h).
+INLET_LOOKBACK_S = 24 * 3600
+#: The inlet sensor writes ~300 points/day, so 12 h chunks stay well below
+#: gcx's 1,000-point cap while avoiding 24 round-trips per export.
+INLET_CHUNK_S = 12 * 3600
 
 
 # ---------------------------------------------------------------- arms ----
@@ -333,10 +339,10 @@ def export(
     t0 = datetime.datetime.fromtimestamp(start, datetime.UTC)
 
     def flux_range(
-        entity: str, unit: str, a: int, b: int
+        entity: str, unit: str, a: int, b: int, chunk_s: int = FLUX_CHUNK_S
     ) -> list[tuple[datetime.datetime, float]]:
         seen: dict[datetime.datetime, float] = {}
-        for x, y in chunks(a, b, FLUX_CHUNK_S):
+        for x, y in chunks(a, b, chunk_s):
             xs = datetime.datetime.fromtimestamp(x, datetime.UTC)
             ys = datetime.datetime.fromtimestamp(y, datetime.UTC)
             for t, v in flux_points(
@@ -376,7 +382,7 @@ def export(
 
     stem, entity, unit = INLET
     t_back = t0 - datetime.timedelta(seconds=INLET_LOOKBACK_S)
-    inlet = flux_range(entity, unit, int(t_back.timestamp()), end)
+    inlet = flux_range(entity, unit, int(t_back.timestamp()), end, INLET_CHUNK_S)
     with (out / "inlet.csv").open("w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["time_utc", "time_new_york", "inlet_f"])
@@ -420,13 +426,22 @@ def energy_wh(
     return joules / 3600
 
 
+def held_point(
+    points: Sequence[tuple[datetime.datetime, float]], t: datetime.datetime
+) -> tuple[datetime.datetime, float] | None:
+    """The last (time, value) reading at or before t: a sensor that records
+    only on change holds its value until the next record (#1617)."""
+    prior = [(when, v) for when, v in points if when <= t]
+    return prior[-1] if prior else None
+
+
 def held_value(
     points: Sequence[tuple[datetime.datetime, float]], t: datetime.datetime
 ) -> float | None:
     """The last reading at or before t: a sensor that records only on change
     holds its value until the next record."""
-    prior = [v for when, v in points if when <= t]
-    return prior[-1] if prior else None
+    pt = held_point(points, t)
+    return None if pt is None else pt[1]
 
 
 def mean(vals: Sequence[float]) -> float | None:
@@ -466,12 +481,21 @@ SUMMARY_COLUMNS = (
     "head_fan2_rpm_avg", *(f"head_fan2_s_at_{s}" for s in FAN2_SPEEDS),
     "head_outlet_w_avg", "worker_outlet_w_avg",
     "pair_outlet_w_avg", "head_outlet_w_max", "worker_outlet_w_max",
-    "head_wh", "worker_wh", "pair_wh", "inlet_f",
+    "head_wh", "worker_wh", "pair_wh", "inlet_f", "inlet_at_utc",
 )  # fmt: skip
 
 
 TEXT_COLUMNS = frozenset(
-    ("run_id", "round", "arm", "start_utc", "end_utc", "start_new_york", "end_new_york")
+    (
+        "run_id",
+        "round",
+        "arm",
+        "start_utc",
+        "end_utc",
+        "start_new_york",
+        "end_new_york",
+        "inlet_at_utc",
+    )
 )
 
 
@@ -527,7 +551,9 @@ def summarize(
         rec["pair_outlet_w_avg"] = h + w if h is not None and w is not None else None
         hw, ww = rec["head_wh"], rec["worker_wh"]
         rec["pair_wh"] = hw + ww if hw is not None and ww is not None else None
-        rec["inlet_f"] = held_value(inlet, end)
+        inlet_pt = held_point(inlet, end)
+        rec["inlet_f"] = None if inlet_pt is None else inlet_pt[1]
+        rec["inlet_at_utc"] = None if inlet_pt is None else utc_text(inlet_pt[0])
         out.append(rec)
     return out
 
@@ -672,10 +698,42 @@ def render_tables(
             f"| {arm_label(st['from'])} → {arm_label(st['to'])} | {st['added_s']:,.0f}"
             f" | {st['saved_wh']:,.1f} | {rate} |"
         )
-    lines += ["", "| round | arm | " + " | ".join(lb for _, lb, _ in RUN_TABLE) + " |"]
-    lines.append("|---|---|" + "---|" * len(RUN_TABLE))
+
+    def _inlet_at_cell(r: Mapping[str, Any]) -> str:
+        at = r.get("inlet_at_utc")
+        if not at:
+            return "n/a"
+        end_s = r.get("end_utc")
+        if end_s:
+            try:
+                mins = round(
+                    max(
+                        0.0,
+                        (parse_utc(str(end_s)) - parse_utc(str(at))).total_seconds(),
+                    )
+                    / 60
+                )
+            except ValueError:
+                return str(at)
+            h, rest = divmod(mins, 60)
+            age = (
+                f"{mins} min"
+                if mins < 60
+                else (f"{h} h" if not rest else f"{h} h {rest} min")
+            )
+            return f"{at} ({age})"
+        return str(at)
+
+    show_inlet_at = any(r.get("inlet_at_utc") for r in recs)
+    headers = [lb for _, lb, _ in RUN_TABLE] + (
+        ["inlet reading (UTC)"] if show_inlet_at else []
+    )
+    lines += ["", "| round | arm | " + " | ".join(headers) + " |"]
+    lines.append("|---|---|" + "---|" * len(headers))
     for r in recs:
-        row_cells = [f(r[c], nd) for c, _, nd in RUN_TABLE]
+        row_cells = [f(r.get(c), nd) for c, _, nd in RUN_TABLE]
+        if show_inlet_at:
+            row_cells.append(_inlet_at_cell(r))
         lines.append(f"| {r['round']} | {r['arm']} | " + " | ".join(row_cells) + " |")
     return "\n".join(lines) + "\n"
 
