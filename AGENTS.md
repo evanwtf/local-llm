@@ -53,7 +53,8 @@ uv run pytest -q                                   # the whole suite (7,419 coll
 uv run mypy                                        # type check; scope in [tool.mypy], same as CI and the hook
 ```
 
-`uv` manages the environment (`requires-python = ">=3.11"`). Engines and
+`uv` manages the environment (`requires-python = ">=3.12"`, `.python-version`
+pins `3.13`). Engines and
 weights live outside this checkout ([`docs/external-repos.md`](docs/external-repos.md)).
 CI (`.github/workflows/test.yml`) runs on push to `main` and on every PR, on the
 self-hosted Linux runner: `pytest`, `scripts/validate_ledgers.py`,
