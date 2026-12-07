@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -408,3 +409,35 @@ def test_every_uv_hook_is_pinned_to_the_lockfile() -> None:
     assert not unpinned, (
         f"these hooks run a bare `uv run` and will rewrite uv.lock: {unpinned}"
     )
+
+
+def test_the_standard_safety_hooks_are_configured_with_ledger_allowlist() -> None:
+    """#1628: the seven standard safety hooks run on commit, the large-file
+    hook allowlists the growing hardware ledgers, and the run-lock guard stays
+    first (tested by test_the_config_declares_a_language_python_hook_first).
+    """
+    config = yaml.safe_load(CONFIG.read_text())
+    hooks = {
+        hook["id"]: hook for repo in config["repos"] for hook in repo.get("hooks", [])
+    }
+    required = {
+        "check-added-large-files",
+        "check-merge-conflict",
+        "check-yaml",
+        "end-of-file-fixer",
+        "trailing-whitespace",
+        "detect-private-key",
+        "gitleaks",
+    }
+    missing = sorted(required - set(hooks))
+    assert not missing, f".pre-commit-config.yaml missing safety hooks: {missing}"
+
+    large_exclude = str(hooks["check-added-large-files"].get("exclude", ""))
+    assert large_exclude, (
+        "check-added-large-files must allowlist hardware/*/results.jsonl"
+    )
+    assert re.search(large_exclude, "hardware/Cortex-X925-128GB-GB10-x2/results.jsonl")
+    assert re.search(
+        large_exclude, "hardware/MacBook-Pro-M5-Max-128GB-Z1MZ0002NLL_A/results.jsonl"
+    )
+    assert not re.search(large_exclude, "scripts/unintended_blob.bin")
