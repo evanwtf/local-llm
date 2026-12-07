@@ -458,3 +458,47 @@ def test_the_dgx_default_leader_is_s3() -> None:
         == "qwen38fnq3nothinkb11642rcdgx"
     )
     assert sc.default_leader(cfg, "some-other-machine") is None
+
+
+def test_write_abort_records_series_run_when_provided(tmp_path) -> None:
+    """#1473: --series-run N is written into screening-aborts.jsonl and marks
+    run 2 as 'screened out' even when the client ledger was restored."""
+    import json
+
+    lead = sc.Leader(batch="lead", passes=10, rows=10)
+    out = tmp_path / "screening-aborts.jsonl"
+    rec2 = sc.write_abort(
+        out,
+        batch="b2",
+        backend="new",
+        client="opencode",
+        tasks=["t1"],
+        done=[row("t1", 1, passed=False)],
+        leader=lead,
+        reason="too slow",
+        first_run=False,
+        when="2026-12-07T14:00:00-0500",
+        series_run=2,
+    )
+    assert rec2["series_run"] == 2
+    assert rec2["state"] == "screened out"
+
+    rec_legacy = sc.write_abort(
+        out,
+        batch="b1",
+        backend="new",
+        client="opencode",
+        tasks=["t1"],
+        done=[row("t1", 1, passed=False)],
+        leader=lead,
+        reason="too slow",
+        first_run=True,
+        when="2026-12-07T13:00:00-0500",
+    )
+    assert "series_run" not in rec_legacy
+    assert rec_legacy["state"] == "check the configuration before a veto (first run)"
+
+    lines = [json.loads(ln) for ln in out.read_text().splitlines()]
+    assert len(lines) == 2
+    assert lines[0]["series_run"] == 2
+    assert "series_run" not in lines[1]

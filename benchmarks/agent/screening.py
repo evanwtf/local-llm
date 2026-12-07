@@ -328,6 +328,7 @@ def write_abort(
     reason: str,
     first_run: bool,
     when: str,
+    series_run: int | None = None,
 ) -> dict[str, Any]:
     """Append one abort record beside the ledger. The rows stay in the ledger."""
     counted = [r for r in done if not results.is_excluded(r)]
@@ -344,7 +345,7 @@ def write_abort(
         else:
             kind = "test failure"
         kinds[kind] = kinds.get(kind, 0) + 1
-    record = {
+    record: dict[str, Any] = {
         "when": when,
         "batch": batch,
         "backend": backend,
@@ -360,6 +361,8 @@ def write_abort(
             else "screened out"
         ),
     }
+    if series_run is not None:
+        record["series_run"] = series_run
     with path.open("a") as fh:
         fh.write(json.dumps(record) + "\n")
     return record
