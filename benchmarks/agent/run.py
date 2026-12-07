@@ -2675,12 +2675,57 @@ def agent_env(backend, worktree=None):
 def row_client_effort(client, backend):
     """The backend's `client_effort` for an OpenCode row, else None (#1529).
 
-    The value lives in OpenCode's config, which `client_container.py` checks
-    against the backend before the batch, so another client never sent it.
+    The value lives in OpenCode's config, which `client_container.py` (for
+    container batches) and `check_opencode_client_effort` (at `run.py` batch
+    start, covering bare-metal runs too) check against the backend before the
+    first trial, so another client never sent it.
     """
     if client != "opencode":
         return None
     return backend.get("client_effort")
+
+
+def check_opencode_client_effort(
+    backends,
+    clients,
+    config_path=None,
+    server=None,
+):
+    """Refuse a live OpenCode batch whose config disagrees with `client_effort` (#1529).
+
+    `client_container.py` runs `check_opencode_provider` before a containerized
+    batch, but a bare-metal `run.py` invocation bypassed it and still stamped
+    `client_effort` from `tasks.toml` onto every row. Checking here covers both
+    paths so a row never records an effort the client did not send.
+    """
+    if "opencode" not in clients:
+        return None
+    checked = {
+        name: spec
+        for name, spec in backends.items()
+        if "client_effort" in spec and spec.get("opencode_model")
+    }
+    if not checked:
+        return None
+    import client_container
+
+    if config_path is None:
+        env_path = os.environ.get("OPENCODE_CONFIG")
+        path = (
+            pathlib.Path(env_path).expanduser() if env_path else opencode_config.CONFIG
+        )
+    else:
+        path = pathlib.Path(config_path)
+    try:
+        text = path.read_text()
+    except OSError:
+        text = None
+    for name, spec in checked.items():
+        if refusal := client_container.check_opencode_provider(
+            name, spec, text, path, server=server
+        ):
+            return refusal
+    return None
 
 
 def claude_argv(task, backend, worktree=None):
@@ -7373,6 +7418,17 @@ def main():
     # #1450: before the lock, the gates and the target setup, so a bad floor
     # costs nothing.
     check_idle_floors(args, backends)
+    # #1529: verify OpenCode's config agrees with every backend's declared
+    # `client_effort` before a live batch starts (covers bare-metal runs as
+    # well as container runs), so rows never stamp an unverified effort.
+    if not args.dry_run and (
+        why := check_opencode_client_effort(
+            backends,
+            args.client or ["opencode"],
+            server=server if server_facts else None,
+        )
+    ):
+        raise SystemExit(why)
     absent = tasks_missing_targets(cfg, tasks)
     if absent and args.task:
         listed = "\n".join(f"  {name}: {repo}" for name, repo in sorted(absent.items()))

@@ -814,10 +814,10 @@ GRAPH_VALUE_FLAGS: frozenset[str] = frozenset(
         # #1309: TensorFold's prompt-plus-reply window. A row served with a
         # different window ran a different arm, so the two never pool.
         "--context",
-        # #1529 item 1: Hyperflare's `flare run` serving options
+        # #1529 items 1 & follow-ups: Hyperflare's `flare run` serving options
         # (flare-cli/src/cli.rs `RunArgs` and `ServingOptions` at d4a30dc0):
-        # KV limit, memory, concurrency, drafts and verification, host prefix
-        # cache, scheduler. A relaunch with any of them changed is a new arm.
+        # KV limit, memory, concurrency, drafts and verification, host/disk/pool
+        # prefix cache, scheduler. A relaunch with any of them changed is a new arm.
         "--kv-cache-limit",
         "--memory-limit",
         "--max-concurrency",
@@ -826,8 +826,14 @@ GRAPH_VALUE_FLAGS: frozenset[str] = frozenset(
         "--mtp-max-verification-token-budget",
         "--mtp-adaptive-verification-alpha",
         "--prefix-cache-memory",
+        "--prefix-cache-disk",
         "--prefix-cache-disk-limit",
+        "--prefix-cache-max-age",
+        "--prefix-cache-pool",
         "--scheduler-policy",
+        "--scheduler-terminal-value",
+        "--scheduler-terminal-age-price",
+        "--scheduler-checkpoint-extra-work-fraction",
     }
 )
 
