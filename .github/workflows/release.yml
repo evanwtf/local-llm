@@ -7,55 +7,53 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  # Gate 3: run the full CI suite via test.yml so release.yml cannot drift
+  # from PR and main CI (#1629): pre-commit install, ffmpeg/ffprobe, pytest
+  # with LOCAL_LLM_STRICT_SKIPS=1, validate_ledgers, launcher syntax, ruff
+  # format, ruff check, and mypy.
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test.yml
+
   release:
+    needs: checks
     runs-on: [self-hosted, Linux, X64]
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # Scope the uv cache to this run: setup-uv's default path accumulates
-      # files across runs that the runner user cannot always read, and one
-      # sibling job writing as root breaks the next release.
-      #
-      # This is a step, not a workflow-level `env:`, because the `runner`
-      # context does not exist there. A workflow-level `${{ runner.temp }}`
-      # is not an error you can see in the file -- the run is created, fails
-      # instantly with "workflow file issue", and has no logs to read.
-      - name: scope the uv cache to this run
-        run: echo "UV_CACHE_DIR=${RUNNER_TEMP}/uv-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
-
-      # Run-scoped uv cache on the shared runner; see test.yml.
-      - uses: astral-sh/setup-uv@v5
+      # Run-scoped uv cache on the shared runner; see test.yml. Pass
+      # `cache-local-path` inside a step rather than a workflow-level `env:`
+      # because the `runner` context does not exist outside a step (a
+      # workflow-level `${{ runner.temp }}` fails immediately with "workflow
+      # file issue" and no logs).
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
         with:
-          cache-local-path: ${{ runner.temp }}/uv-${{ github.run_id }}-${{ github.run_attempt }}
+          cache-local-path: ${{ runner.temp }}/uv-${{ github.run_id }}-${{ github.run_attempt }}-release
 
-      - run: uv sync --frozen
+      - name: Sync
+        run: uv sync --frozen
 
       # Gate 1: the tag must agree with every declared version. A release
       # reporting the wrong number is invisible until something downstream
       # disagrees about which version has which fix.
       - name: the tag must match the declared version
-        run: uv run python scripts/check_release_version.py "${GITHUB_REF_NAME}"
+        run: uv run --frozen python scripts/check_release_version.py "${GITHUB_REF_NAME}"
 
       # Gate 2: the changelog must have a section for this version. Notes are
       # generated from it, never written into the tag message.
       - name: the changelog must have a section for this version
         run: |
-          uv run python scripts/release_notes.py "${GITHUB_REF_NAME}" > "${RUNNER_TEMP}/notes.md"
+          uv run --frozen python scripts/release_notes.py "${GITHUB_REF_NAME}" > "${RUNNER_TEMP}/notes.md"
           cat "${RUNNER_TEMP}/notes.md"
-
-      # Gate 3: the suite the tag claims to have passed. Report every problem
-      # in one run rather than short-circuiting on the first.
-      - name: checks
-        run: |
-          status=0
-          uv run pytest -q || status=$?
-          uv run ruff format --check . || status=$?
-          exit "$status"
 
       - name: publish
         env:
