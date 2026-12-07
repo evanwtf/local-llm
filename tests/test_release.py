@@ -207,6 +207,79 @@ def test_the_release_workflow_runs_both_gates() -> None:
     assert "release_notes.py" in body
 
 
+def test_the_release_workflow_calls_the_ci_workflow_before_publish() -> None:
+    """release.yml must gate publishing on the full test.yml CI suite (#1629).
+
+    A hand-copied check step in release.yml drifts behind test.yml (missing
+    ruff check, mypy, LOCAL_LLM_STRICT_SKIPS, ffmpeg, and pre-commit install).
+    Calling test.yml as a reusable workflow keeps both identical, and this test
+    checks the static wiring because release.yml only runs on a tag push.
+    """
+    import yaml
+
+    test_spec = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "test.yml").read_text()
+    )
+    # PyYAML 1.1 parses bare `on:` as boolean True.
+    test_triggers = test_spec.get("on") or test_spec.get(True) or {}
+    assert isinstance(test_triggers, dict) and "workflow_call" in test_triggers, (
+        "test.yml must declare `on: workflow_call:` so release.yml can call it"
+    )
+
+    rel_spec = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    )
+    jobs = rel_spec.get("jobs") or {}
+    check_jobs = [
+        name
+        for name, job in jobs.items()
+        if isinstance(job, dict) and job.get("uses") == "./.github/workflows/test.yml"
+    ]
+    assert check_jobs, (
+        "release.yml must call ./.github/workflows/test.yml as a reusable workflow"
+    )
+
+    publish_jobs = [
+        (name, job)
+        for name, job in jobs.items()
+        if isinstance(job, dict)
+        and any(
+            "gh release create" in str(step.get("run", ""))
+            for step in (job.get("steps") or [])
+            if isinstance(step, dict)
+        )
+    ]
+    assert publish_jobs, "release.yml has no job running `gh release create`"
+    for name, job in publish_jobs:
+        needs = job.get("needs") or []
+        need_list = [needs] if isinstance(needs, str) else list(needs)
+        assert any(check in need_list for check in check_jobs), (
+            f"release.yml job {name!r} publishes without needing {check_jobs}"
+        )
+
+
+def test_the_release_workflow_freezes_uv_commands() -> None:
+    """Every `uv sync` / `uv run` in release.yml must pass `--frozen`."""
+    import yaml
+
+    rel_spec = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    )
+    for job in (rel_spec.get("jobs") or {}).values():
+        if not isinstance(job, dict):
+            continue
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            run = str(step.get("run", ""))
+            for line in run.splitlines():
+                stripped = line.strip()
+                if stripped.startswith(("uv run ", "uv sync")):
+                    assert "--frozen" in stripped, (
+                        f"release.yml runs `{stripped}` without `--frozen`"
+                    )
+
+
 def test_the_release_workflow_does_not_use_the_tag_message_as_notes() -> None:
     # Backticks in a hand-written `git tag -m` are expanded by the shell and
     # silently delete text. Notes come from the changelog, always.
