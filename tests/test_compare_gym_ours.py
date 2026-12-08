@@ -984,6 +984,43 @@ def test_decision_counts_pairs_rounds_discordance_hidden_time_and_ttft(
     assert "ours not recorded" in text
 
 
+def test_decision_reads_ours_client_ttft_fields_when_present(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    t1 = decided_trial("ours", "h1", 1, True, None, 100.0)
+    t1["client_ttft"] = {"median": 120.0, "p90": 300.0, "calls": 5}
+    t2 = decided_trial("ours", "h1", 2, True, None, 110.0)
+    t2["client_ttft"] = {"median": 180.0, "p90": 400.0, "calls": 7}
+    g1 = decided_trial("gym", "h1", 1, True, None, 90.0, ttft=[100.0, 200.0])
+    with caplog.at_level(logging.INFO):
+        d = cmp.decision([t1, t2, g1], "all trials", cmp.hidden_sizes([t1, t2, g1]))
+    assert d["ttft_ms"]["ours"] == {"median": 150.0, "p90": 350.0, "calls": 12}
+    assert "ours median 150.0 ms, p90 350.0 ms over 12 calls" in caplog.text
+
+
+def test_join_reads_client_ttft_from_ours_result_file(tmp_path: pathlib.Path) -> None:
+    reqs = llr.parse(LOG.read_text().splitlines(), START)
+    ours_res = tmp_path / "ours-result.json"
+    ours_res.write_text(
+        json.dumps(
+            {
+                "passed": True,
+                "hidden": None,
+                "client_ttft_ms_median": 210.5,
+                "client_ttft_ms_p90": 480.2,
+                "client_ttft_calls": 9,
+            }
+        )
+    )
+    rows = [trial("ours", *WINDOW, {"path": str(ours_res), "line": 1})]
+    joined = cmp.join(rows, reqs, 1.0)
+    assert joined[0]["client_ttft"] == {
+        "median": 210.5,
+        "p90": 480.2,
+        "calls": 9,
+    }
+
+
 def test_join_marks_held_out_tasks_by_a_nonzero_gym_total(
     tmp_path: pathlib.Path,
 ) -> None:
