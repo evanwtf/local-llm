@@ -6393,13 +6393,16 @@ def one_trial(
                         "engine_name": f"{engine_signal.engine} ({engine_signal.running})",
                     }
                     logger.info(
-                        "%s: GPU-idle-stall %s at %s, below %g W (from %s); power "
-                        "rule below %g W when the engine cannot be read (#1453)",
+                        "%s: GPU-idle-stall %s at %s, below %g W (from %s); "
+                        "hung-engine fallback after %gs flat below %g W (#1546); "
+                        "power rule below %g W when the engine cannot be read (#1453)",
                         name,
                         rule_why,
                         metrics_url,
                         engine_floor,
                         engine_source,
+                        timeout_policy.HUNG_ENGINE_FLAT_SECS,
+                        floor_watts,
                         floor_watts,
                     )
                 else:

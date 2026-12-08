@@ -678,9 +678,12 @@ also asks the engine (#1453). For a vLLM, SGLang, llama.cpp or native
 TensorFold backend it reads the engine's own `/metrics`: the running-request
 gauge (`vllm:num_requests_running`, `sglang:num_running_reqs`,
 `llamacpp:requests_processing`, `tensorfold:requests_running`) and the
-generated-token counter. A sample is idle only when no request runs, the
-counter has not moved, and the GPU reads under 20 W. A running request is
-never called idle at any power. While the GPU reads at or above the floor,
+generated-token counter. A sample is idle when no request runs, the
+counter has not moved, and the GPU reads under 20 W, OR (#1546) when a
+request is running, the counter has stayed flat for 300 s (`HUNG_ENGINE_FLAT_SECS`)
+continuously while the GPU reads under the power floor (13 W on GB10). A
+running request at or above the power floor (or whose counter moved) is never
+called idle. While the GPU reads at or above the floor,
 the watchdog skips the read: both rules call that sample busy. When the
 engine cannot be read (endpoint down, a cut or non-HTTP reply, a body
 without the gauge or without the counter), that sample falls back to the
@@ -693,10 +696,15 @@ gauge carries a request in flight, as with llama.cpp. Two TensorFold builds
 print no such gauge and keep the power rule, named per backend in
 `POWER_RULE_BACKENDS`: v0.3.4 + patch 0150 (the `glm53ftfjay*` backends)
 and the October zig-jay DeepSeek builds. ds4, Ollama and the other engines
-keep the power rule. A hung engine whose gauge stays above 0 is never called
-idle (see #1546). The stall log line names the rule, with a sample count for
-each. A row whose watchdog was configured for the engine rule carries
-`idle_engine_floor_watts`, whether or not any read succeeded.
+keep the power rule. A hung engine whose gauge stays above 0 while the GPU
+falls under 13 W starts counting idle after 300 s flat and stops at 900 s
+instead of riding the 1,800 s wall-clock timeout (#1546; 300 s sits above
+the 210 s slowest healthy prefill recorded in 60 days of Prometheus history,
+the 2026-11-26 `hy4-flash-nvfp4` ~210k-token prefill, and catches 0 of 111
+live windows and 0 healthy trials over 60 days). The stall log line names the
+rule, with a sample count for each. A row whose watchdog was configured for
+the engine rule carries `idle_engine_floor_watts`, whether or not any read
+succeeded.
 
 The evidence is a replay of all 460 trials of 600 s or more on vLLM,
 llama.cpp and SGLang over 60 days (the #1453 review): the engine rule stops
