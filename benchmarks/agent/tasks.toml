@@ -4497,8 +4497,6 @@ context_tokens = 524288
 client_output_limit = 32768
 topology = "remote"
 smoke_protocol = "openai"
-speculative = "DSpark (checkpoint bundled mtp.safetensors, 7 draft tokens, FP8, TP=2)"
-draft_engine = "tensorfold"
 recipe_dir = "~/miaai-inkling2-small"
 recipe_pin = "bea5f8f"
 recipe_pin_reason = "operator-approved commit bea5f8f8e0 (#1687, 2026-12-08); later commits need a new approval"
