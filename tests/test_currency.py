@@ -947,3 +947,78 @@ def test_a_recipe_pin_never_covers_the_client(tmp_path):
     # No path from a backend's pin into the client gate.
     assert "recipe_pin" not in inspect.getsource(client_container)
     assert "pin" not in inspect.signature(currency.pin_items).parameters
+
+
+# --- #1475: TensorRT-LLM nvcr.io release candidates -------------------------
+
+TRTLLM_REPO = "nvcr.io/nvidia/tensorrt-llm/release"
+TRTLLM_TAGS = {
+    "proxy_auth": json.dumps({"token": "tok-test"}),
+    "/tags/list": json.dumps(
+        {
+            "name": "nvidia/tensorrt-llm/release",
+            "tags": [
+                "1.3.0",
+                "1.3.0rc5.post1",
+                "1.4.0a0.dev202610171236",
+                "1.4.0rc4",
+                "1.4.0rc5",
+                "1.4.0rc6.dev202612040007",
+                "latest",
+            ],
+        }
+    ),
+}
+
+
+def test_nvcr_trtllm_rc4_is_behind_rc5_and_ignores_dev_tags():
+    """#1475: nvcr.io tag list includes rc5 and rc6.dev*; rc6.dev* is ignored
+    as a nightly, and rc4 refuses as behind rc5."""
+    item = currency.engine_release_item(f"{TRTLLM_REPO}:1.4.0rc4", fake(TRTLLM_TAGS))
+    assert item is not None
+    assert item.name == f"engine trtllm ({TRTLLM_REPO}:1.4.0rc4)"
+    assert item.installed == "1.4.0rc4"
+    assert item.latest == "1.4.0rc5"
+    assert item.state == "behind"
+    assert not item.ok
+    assert f"{TRTLLM_REPO}:1.4.0rc5" in item.fix
+
+
+def test_nvcr_trtllm_rc5_is_current_and_behind_final_1_4_0():
+    item = currency.engine_release_item(f"{TRTLLM_REPO}:1.4.0rc5", fake(TRTLLM_TAGS))
+    assert item is not None and item.state == "current" and item.ok
+
+    with_final = {
+        "proxy_auth": json.dumps({"token": "tok-test"}),
+        "/tags/list": json.dumps({"tags": ["1.4.0rc5", "1.4.0"]}),
+    }
+    behind = currency.engine_release_item(f"{TRTLLM_REPO}:1.4.0rc5", fake(with_final))
+    assert behind is not None and behind.state == "behind" and behind.latest == "1.4.0"
+
+
+def test_nvcr_trtllm_dev_tag_is_skipped_and_registry_failure_is_unknown():
+    assert (
+        currency.engine_release_item(
+            f"{TRTLLM_REPO}:1.4.0rc6.dev202612040007", fake(TRTLLM_TAGS)
+        )
+        is None
+    )
+    assert currency.is_tracked_engine_image(f"{TRTLLM_REPO}:1.4.0rc4")
+    assert not currency.is_tracked_engine_image(
+        f"{TRTLLM_REPO}:1.4.0rc6.dev202612040007"
+    )
+    # Token failure or tag list failure fails closed as unknown.
+    no_tok = currency.engine_release_item(f"{TRTLLM_REPO}:1.4.0rc4", fake({}))
+    assert no_tok is not None and no_tok.state == "unknown" and not no_tok.ok
+    bad_tags = currency.engine_release_item(
+        f"{TRTLLM_REPO}:1.4.0rc4", fake({"proxy_auth": '{"token": "t"}'})
+    )
+    assert bad_tags is not None and bad_tags.state == "unknown" and not bad_tags.ok
+
+
+def test_backend_items_include_trtllm_nvcr_release():
+    backend = {"image": f"{TRTLLM_REPO}:1.4.0rc4"}
+    run = fake({**TRTLLM_TAGS, "imagetools": None})
+    by_name = {i.name: i for i in currency.backend_items(backend, run)}
+    item = by_name[f"engine trtllm ({TRTLLM_REPO}:1.4.0rc4)"]
+    assert item.state == "behind" and item.latest == "1.4.0rc5"
