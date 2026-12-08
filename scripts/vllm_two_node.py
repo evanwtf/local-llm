@@ -124,6 +124,42 @@ class AutotuneCache:
         }
 
 
+def autotune_cache_digest(cache_dir: pathlib.Path) -> str | None:
+    """16-hex digest of cache JSON files under `cache_dir`, leaving out `_generation` (#1522).
+
+    Returns None if `cache_dir` does not exist, holds no `*.json` files, or any
+    file fails to read or parse as JSON.
+    """
+    if not cache_dir.is_dir():
+        return None
+    entries: dict[str, object] = {}
+    for path in sorted(cache_dir.rglob("*.json")):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+        if isinstance(data, dict):
+            data = {k: v for k, v in data.items() if k != "_generation"}
+        entries[path.relative_to(cache_dir).as_posix()] = data
+    if not entries:
+        return None
+    payload = json.dumps(entries, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+
+def autotune_cache_digest_command(key: str) -> str:
+    """Remote shell command to print `autotune_cache_digest` for `key` on a peer."""
+    code = (
+        "import os, pathlib, sys; "
+        "sys.path.insert(0, os.path.expanduser('~/git/local-llm/scripts')); "
+        "import vllm_two_node; "
+        "d = vllm_two_node.autotune_cache_digest("
+        "pathlib.Path.home() / vllm_two_node.AUTOTUNE_SUBDIR / sys.argv[1]); "
+        "print(d or '')"
+    )
+    return f"python3 -c {shlex.quote(code)} {shlex.quote(key)}"
+
+
 def served_name(vllm_args: list[str]) -> str | None:
     """The `--served-model-name` in the serve arguments, or None."""
     for i, arg in enumerate(vllm_args):

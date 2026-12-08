@@ -665,3 +665,48 @@ def test_start_refuses_when_the_worker_cannot_be_read(
     with pytest.raises(SystemExit, match="cannot confirm"):
         v.main(_START)
     assert fake.calls == []
+
+
+def test_autotune_cache_digest_ignores_generation_and_tracks_kernel_changes(
+    tmp_path: pathlib.Path,
+) -> None:
+    def write_cache(root: pathlib.Path, generation: str, tactic: list[object]) -> None:
+        sub = root / "0e922e3c"
+        sub.mkdir(parents=True, exist_ok=True)
+        (sub / "autotune_configs.json").write_text(
+            json.dumps(
+                {
+                    "_generation": generation,
+                    "_metadata": {"flashinfer_version": "0.7.4"},
+                    "('fp4_gemm', 'Runner', ())": tactic,
+                }
+            )
+        )
+
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    c = tmp_path / "c"
+    tactic1 = ["CutlassFp4GemmRunner", 4, {"time_ms": 0.18}]
+    tactic2 = ["CutlassFp4GemmRunner", 7, {"time_ms": 0.14}]
+    write_cache(a, "gen-111", tactic1)
+    write_cache(b, "gen-222", tactic1)
+    write_cache(c, "gen-222", tactic2)
+
+    d_a = v.autotune_cache_digest(a)
+    d_b = v.autotune_cache_digest(b)
+    d_c = v.autotune_cache_digest(c)
+    assert d_a is not None and len(d_a) == 16
+    assert d_a == d_b
+    assert d_c != d_a
+
+
+def test_autotune_cache_digest_returns_none_when_empty_or_corrupt(
+    tmp_path: pathlib.Path,
+) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert v.autotune_cache_digest(tmp_path / "missing") is None
+    assert v.autotune_cache_digest(empty) is None
+
+    (empty / "autotune_configs.json").write_text("{not json")
+    assert v.autotune_cache_digest(empty) is None

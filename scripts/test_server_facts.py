@@ -691,3 +691,67 @@ def test_an_ssh_failure_records_a_fixed_phrase(monkeypatch, caplog, result, expe
         assert leak not in got["server_env_missing"]
     # The operator still gets the whole text.
     assert "node2.example.invalid" in caplog.text
+
+
+def test_collect_records_autotune_cache_digests_on_head_and_worker(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, tasks: pathlib.Path
+) -> None:
+    import remote
+    import run
+    import vllm_two_node
+
+    fake_home = tmp_path / "home"
+    key = "hy4-flash-nvfp4-abc123"
+    cache_sub = fake_home / vllm_two_node.AUTOTUNE_SUBDIR / key / "deadbeef"
+    cache_sub.mkdir(parents=True)
+    (cache_sub / "autotune_configs.json").write_text(
+        json.dumps({"_generation": "g1", "op1": ["Runner", 4]})
+    )
+    monkeypatch.setattr(pathlib.Path, "home", classmethod(lambda cls: fake_home))
+    monkeypatch.setattr(
+        run,
+        "capture_versions",
+        lambda *a, **k: {
+            "server_argv": ARGV,
+            "autotune_cache": {"key": key, "rank0": "found", "rank1": "found"},
+        },
+    )
+    monkeypatch.setattr(
+        remote,
+        "read_instance",
+        lambda *a, **k: {"kind": "uptime", "engine": "vllm", "value": "up"},
+    )
+    ssh_cmds: list[str] = []
+
+    def fake_ssh(peer: str, cmd: str) -> str:
+        ssh_cmds.append(cmd)
+        return "0123456789abcdef\n"
+
+    monkeypatch.setattr(server_facts.cluster_id, "ssh", fake_ssh)
+
+    data = server_facts.collect("pair", tasks, cluster_peer="worker-peer")
+    ac = data["env"]["autotune_cache"]
+    assert ac["key"] == key
+    assert len(ac["rank0_digest"]) == 16
+    assert ac["rank1_digest"] == "0123456789abcdef"
+    assert len(ssh_cmds) == 1 and key in ssh_cmds[0]
+
+
+def test_enrich_autotune_cache_digests_handles_ssh_failure_without_aborting(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog
+) -> None:
+    fake_home = tmp_path / "home"
+    monkeypatch.setattr(pathlib.Path, "home", classmethod(lambda cls: fake_home))
+    monkeypatch.setattr(
+        server_facts.cluster_id,
+        "ssh",
+        lambda peer, cmd: (_ for _ in ()).throw(
+            server_facts.cluster_id.ClusterVerificationError("down", "ssh failed", 255)
+        ),
+    )
+    env = {"autotune_cache": {"key": "k-1", "rank0": "new", "rank1": "new"}}
+    with caplog.at_level("WARNING", logger="server_facts"):
+        server_facts.enrich_autotune_cache_digests(env, "worker-peer")
+    assert "rank0_digest" not in env["autotune_cache"]
+    assert "rank1_digest" not in env["autotune_cache"]
+    assert "autotune cache digest" in caplog.text
