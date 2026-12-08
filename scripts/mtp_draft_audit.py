@@ -36,6 +36,7 @@ import json
 import logging
 import pathlib
 import sys
+from typing import Any
 
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parent.parent / "benchmarks" / "agent")
@@ -116,7 +117,9 @@ def from_log(text: str) -> Totals:
     )
 
 
-def ledger_rows(text: str, batch: str, backend: str | None = None) -> list[dict]:
+def ledger_rows(
+    text: str, batch: str, backend: str | None = None
+) -> list[dict[str, Any]]:
     """Rows of one batch that carry draft counters, newest last.
 
     A row without a `draft` block is not an MTP row and is skipped rather
@@ -145,7 +148,10 @@ def ledger_rows(text: str, batch: str, backend: str | None = None) -> list[dict]
 def from_ledger(text: str, batch: str, backend: str | None = None) -> Totals:
     """Totals summed over one batch's rows in results.jsonl."""
     rows = ledger_rows(text, batch, backend)
-    get = lambda key: sum(int(r["draft"].get(key, 0)) for r in rows)
+
+    def get(key: str) -> int:
+        return sum(int(r["draft"].get(key, 0)) for r in rows)
+
     return Totals(
         source=f"ledger ({len(rows)} rows)",
         cycles=get("cycles"),

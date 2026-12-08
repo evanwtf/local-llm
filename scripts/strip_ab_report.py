@@ -39,6 +39,7 @@ import pathlib
 import re
 import sys
 from collections.abc import Mapping
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -127,7 +128,7 @@ def epoch(stamp: str) -> float | None:
         return None
 
 
-def arm_of(started: str, manifest: list[dict]) -> str | None:
+def arm_of(started: str, manifest: list[dict[str, Any]]) -> str | None:
     """Which arm was running when a trial started.
 
     By the run's own time window rather than by counting rows in order: a run
@@ -145,7 +146,7 @@ def arm_of(started: str, manifest: list[dict]) -> str | None:
     return None
 
 
-def run_of(started: str, manifest: list[dict]) -> tuple[int, str] | None:
+def run_of(started: str, manifest: list[dict[str, Any]]) -> tuple[int, str] | None:
     """Which (run number, arm) was running when a trial started.
 
     Same window logic as `arm_of`, and for the same reason. Kept separate
@@ -163,7 +164,7 @@ def run_of(started: str, manifest: list[dict]) -> tuple[int, str] | None:
 
 
 def per_sweep(
-    rows: list[dict], manifest: list[dict], batch: str | None = None
+    rows: list[dict[str, Any]], manifest: list[dict[str, Any]], batch: str | None = None
 ) -> list[tuple[int, str, int, int]]:
     """(run, arm, passed, trials) per sweep, in run order.
 
@@ -188,7 +189,7 @@ def per_sweep(
     return [(r, a, p, n) for (r, a), (p, n) in sorted(acc.items())]
 
 
-def batch_of(entry: dict) -> str | None:
+def batch_of(entry: dict[str, Any]) -> str | None:
     """The batch id a manifest entry belongs to, or None.
 
     The driver names each run's log directory with the batch:
@@ -208,7 +209,7 @@ def _batch_label(b: str | None) -> str:
 
 
 def outcomes(
-    rows: list[dict], manifest: list[dict], batch: str | None = None
+    rows: list[dict[str, Any]], manifest: list[dict[str, Any]], batch: str | None = None
 ) -> tuple[dict[str, dict[str, int]], int]:
     """Per-arm trial counts, and how many rows matched no run window.
 
@@ -282,7 +283,7 @@ def arms_in(*sources: Mapping[str, object]) -> list[str]:
     return sorted(names)
 
 
-def void_reason(manifest: list[dict]) -> str | None:
+def void_reason(manifest: list[dict[str, Any]]) -> str | None:
     """The reason a batch was voided, or None when no VOID row exists.
 
     A VOID row means the batch was cut short on purpose -- a cutoff that would

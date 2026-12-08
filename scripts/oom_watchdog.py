@@ -44,6 +44,7 @@ import pathlib
 import re
 import subprocess
 import sys
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
@@ -186,14 +187,15 @@ def restart(unit: str, dry_run: bool) -> bool:
     return True
 
 
-def load_state(path: pathlib.Path = STATE_PATH) -> dict:
+def load_state(path: pathlib.Path = STATE_PATH) -> dict[str, Any]:
     try:
-        return json.loads(path.read_text())
+        data = json.loads(path.read_text())
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
-def save_state(state: dict, path: pathlib.Path = STATE_PATH) -> None:
+def save_state(state: dict[str, Any], path: pathlib.Path = STATE_PATH) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(state, indent=2) + "\n")
@@ -206,7 +208,7 @@ def sweep(
     dry_run: bool = False,
     restart_units: bool = True,
     state_path: pathlib.Path = STATE_PATH,
-) -> dict:
+) -> dict[str, Any]:
     """One pass: report new OOM events in the window, restart what is down.
 
     The timer fires every minute over a ten-minute window, so each kill is in

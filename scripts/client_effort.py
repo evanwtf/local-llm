@@ -24,6 +24,7 @@ import logging
 import pathlib
 import statistics
 import sys
+from typing import Any
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "benchmarks" / "agent"))
@@ -39,7 +40,9 @@ logger = logging.getLogger(__name__)
 FIELDS = ("num_turns", "output_tokens", "input_tokens")
 
 
-def select(rows: list[dict], backend: str, batch: str | None) -> list[dict]:
+def select(
+    rows: list[dict[str, Any]], backend: str, batch: str | None
+) -> list[dict[str, Any]]:
     """Rows for `backend`, and for `batch` when one is given."""
     out = [r for r in rows if r.get("backend") == backend]
     if batch is not None:
@@ -47,7 +50,7 @@ def select(rows: list[dict], backend: str, batch: str | None) -> list[dict]:
     return out
 
 
-def medians(rows: list[dict]) -> dict[str, tuple[float | None, int]]:
+def medians(rows: list[dict[str, Any]]) -> dict[str, tuple[float | None, int]]:
     """{field: (median over rows that carry it, how many carry it)}."""
     out: dict[str, tuple[float | None, int]] = {}
     for field in FIELDS:
@@ -56,8 +59,10 @@ def medians(rows: list[dict]) -> dict[str, tuple[float | None, int]]:
     return out
 
 
-def by_task_client(rows: list[dict]) -> dict[tuple[str, str], list[dict]]:
-    groups: dict[tuple[str, str], list[dict]] = collections.defaultdict(list)
+def by_task_client(
+    rows: list[dict[str, Any]],
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = collections.defaultdict(list)
     for r in rows:
         groups[(r.get("task") or "(none)", r.get("client") or "(none)")].append(r)
     return dict(groups)

@@ -25,6 +25,7 @@ import logging
 import pathlib
 import subprocess
 import sys
+from typing import Any
 
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parent.parent / "benchmarks" / "agent")
@@ -186,7 +187,7 @@ def watched_for(platform: str) -> dict[str, str]:
     }
 
 
-def gh(path: str) -> list | dict | None:
+def gh(path: str) -> list[Any] | dict[str, Any] | None:
     try:
         r = subprocess.run(
             ["gh", "api", path],
@@ -201,7 +202,8 @@ def gh(path: str) -> list | dict | None:
     if r.returncode != 0:
         return None
     try:
-        return json.loads(r.stdout)
+        data = json.loads(r.stdout)
+        return data if isinstance(data, (list, dict)) else None
     except json.JSONDecodeError:
         return None
 
@@ -240,7 +242,7 @@ def open_pulls(repo: str, since: str) -> list[str]:
     return out
 
 
-def sweep(repo: str, since: str) -> dict:
+def sweep(repo: str, since: str) -> dict[str, Any]:
     commits = gh(f"repos/{repo}/commits?since={since}&per_page=100")
     releases = gh(f"repos/{repo}/releases?per_page=10") or []
     subjects = [

@@ -21,6 +21,7 @@ import pathlib
 import re
 import subprocess
 import sys
+from typing import Any
 
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parent.parent / "benchmarks" / "agent")
@@ -111,7 +112,7 @@ def normalise_gpu(raw: str) -> str:
     return re.sub(r"\s+", "", s.strip())
 
 
-def _darwin() -> dict:
+def _darwin() -> dict[str, Any]:
     prof = _run(["system_profiler", "SPHardwareDataType"])
     got = {}
     for key, field in (
@@ -128,7 +129,7 @@ def _darwin() -> dict:
     return got
 
 
-def _linux() -> dict:
+def _linux() -> dict[str, Any]:
     got = {}
     cpuinfo = pathlib.Path("/proc/cpuinfo")
     if cpuinfo.exists():
@@ -169,7 +170,7 @@ def _linux() -> dict:
     return got
 
 
-def directory_name(facts: dict, platform: str) -> str:
+def directory_name(facts: dict[str, Any], platform: str) -> str:
     """The canonical results-directory name for these facts."""
     if platform == "darwin":
         parts = [
@@ -193,7 +194,7 @@ def directory_name(facts: dict, platform: str) -> str:
     return path_safe(name)
 
 
-def short_slug(facts: dict, platform: str) -> str:
+def short_slug(facts: dict[str, Any], platform: str) -> str:
     """A compact machine token for log lines and filenames.
 
     The full directory name is right for a directory and too long for every
@@ -213,7 +214,7 @@ def short_slug(facts: dict, platform: str) -> str:
     return path_safe(f"{cpu}-{gpu}" if gpu else cpu)
 
 
-def machine_tier(facts: dict, platform: str) -> str | None:
+def machine_tier(facts: dict[str, Any], platform: str) -> str | None:
     """This machine's `tier`, or None when it has none.
 
     A `tier` on a backend names the hardware that can serve it. Until a second
@@ -242,7 +243,7 @@ def this_machine_tier() -> str | None:
     return machine_tier(*facts_for_this_machine())
 
 
-def facts_for_this_machine() -> tuple[dict, str]:
+def facts_for_this_machine() -> tuple[dict[str, Any], str]:
     """(facts, platform) for the machine running this process."""
     return (_darwin() if sys.platform == "darwin" else _linux()), sys.platform
 

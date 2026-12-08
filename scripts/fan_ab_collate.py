@@ -43,7 +43,8 @@ import logging
 import pathlib
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
@@ -100,7 +101,9 @@ def ambient_series(minutes: int) -> list[tuple[dt.datetime, float]]:
     )
 
 
-def ambient_at(series: Sequence[tuple[dt.datetime, float]], when: dt.datetime):
+def ambient_at(
+    series: Sequence[tuple[dt.datetime, float]], when: dt.datetime
+) -> tuple[float | None, str | None, int | None]:
     """Ambient at `when`, linear between the bracketing samples.
 
     Returns (celsius, "lo/hi" stamps, gap seconds). The room is a slow linear
@@ -195,7 +198,12 @@ FIELDS = [
 ]
 
 
-def rows_for(outdir: pathlib.Path, manifest: dict, series, sensors):
+def rows_for(
+    outdir: pathlib.Path,
+    manifest: dict[str, Any],
+    series: Sequence[tuple[dt.datetime, float]],
+    sensors: Sequence[tuple[dt.datetime, dict[str, float]]],
+) -> Iterator[dict[str, Any]]:
     phases = manifest.get("phases") or []
     arms = len(manifest.get("arms") or ["auto", "max"])
     for phase in phases:

@@ -57,6 +57,7 @@ import pathlib
 import re
 import sys
 import tomllib
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
@@ -123,7 +124,7 @@ NOT_PREDICTIVE = set(RATE_CAVEAT)
 EXCLUSIVITY = ("only-us", "few", "anyone")
 
 
-def _read_tasks() -> dict:
+def _read_tasks() -> dict[str, Any]:
     if not TASKS.is_file():
         raise SystemExit(f"REFUSING: {TASKS} is missing; the registries live there")
     return tomllib.loads(TASKS.read_text(encoding="utf-8"))
@@ -161,7 +162,7 @@ def _claim_leads_model(claim: tuple[str, ...], model: tuple[str, ...]) -> bool:
     return len(claim) >= 2 and model[: len(claim)] == claim
 
 
-def known_models(tasks: dict | None = None) -> set[str]:
+def known_models(tasks: dict[str, Any] | None = None) -> set[str]:
     """Every model this project actually serves, from tasks.toml."""
     tasks = tasks if tasks is not None else _read_tasks()
     out = set()
@@ -172,7 +173,7 @@ def known_models(tasks: dict | None = None) -> set[str]:
     return out
 
 
-def known_engines(tasks: dict | None = None) -> set[str]:
+def known_engines(tasks: dict[str, Any] | None = None) -> set[str]:
     """Every engine this project actually runs, from tasks.toml."""
     tasks = tasks if tasks is not None else _read_tasks()
     out = set()
@@ -282,7 +283,7 @@ def score(
     metric: str,
     effect: float | None,
     exclusivity: str,
-) -> dict:
+) -> dict[str, Any]:
     """Resolve every axis, then apply the gates in order. Returns the verdict
     and the reasons; the reasons are the point."""
     if exclusivity not in EXCLUSIVITY:
@@ -370,7 +371,7 @@ def score(
     }
 
 
-def _color(axes: dict, exclusivity: str) -> str:
+def _color(axes: dict[str, Any], exclusivity: str) -> str:
     """The decision table. Written as rules so two readers get one answer.
 
     Green is deliberately hard to reach: this machine, this model, an engine we
@@ -395,7 +396,7 @@ def _color(axes: dict, exclusivity: str) -> str:
     return "red"
 
 
-def render(result: dict, evidence: str) -> list[str]:
+def render(result: dict[str, Any], evidence: str) -> list[str]:
     lines = [f"{result['color'].upper()}"]
     for axis, value in result["axes"].items():
         lines.append(f"  {axis:9} {value}")

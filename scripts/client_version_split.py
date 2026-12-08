@@ -39,9 +39,11 @@ logger = logging.getLogger(__name__)
 
 def rows_by_backend(
     path: pathlib.Path, client: str | None = None
-) -> dict[str, collections.Counter]:
+) -> dict[str, collections.Counter[str]]:
     """backend -> Counter of client versions seen on its rows."""
-    out: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+    out: dict[str, collections.Counter[str]] = collections.defaultdict(
+        collections.Counter
+    )
     for line in path.read_text(errors="replace").splitlines():
         try:
             row = json.loads(line)
@@ -60,7 +62,7 @@ def rows_by_backend(
     return dict(out)
 
 
-def split_backends(table: dict[str, collections.Counter]) -> list[str]:
+def split_backends(table: dict[str, collections.Counter[str]]) -> list[str]:
     """Backends whose own rows span more than one client version.
 
     These are worse than a confounded comparison: the cell's own pass rate
@@ -69,7 +71,9 @@ def split_backends(table: dict[str, collections.Counter]) -> list[str]:
     return sorted(b for b, versions in table.items() if len(versions) > 1)
 
 
-def confounded_pairs(table: dict[str, collections.Counter]) -> list[tuple[str, str]]:
+def confounded_pairs(
+    table: dict[str, collections.Counter[str]],
+) -> list[tuple[str, str]]:
     """Backend pairs measured under disjoint client versions.
 
     Comparing two of these compares the clients as much as the backends.
