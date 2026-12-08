@@ -6136,6 +6136,30 @@ recipe_dir = "~/miaai-qwen4-35b-fp8"
 recipe_pin = "9d5ad0d"
 recipe_pin_reason = "operator-approved commit 9d5ad0d914 (#1685, 2026-12-08); later commits need a new approval"
 
+# #1685 thinking-off arm: isolates the 3,541 median reasoning tokens that pushed the thinking-on arm
+# above the 200% single-Spark gate (934.2 s vs qwen36a3bsglangdgx 262.1 s, 30/30). Identical stack
+# except THINKING=0 (--no-thinking on the server) and client_effort = "unset" (tf8888/Qwen4-35B-FP8).
+[backend.qwen435ba3bfp8tfmiaainothinkrcdgx]
+description = "#1685 (thinking-off arm): Qwen4-35B-A3B FP8 (Qwen/Qwen4-35B-A3B-FP8 @96ea0a8503, 56.07 GiB / 38.18 GiB resident) + DFlash2 drafter (RadixArk/Qwen4-35B-A3B-Dflash2 @162f0a55c9, 0.74 GiB) on ONE DGX Spark (head) via MiaAI-Lab/Qwen4-35B-FP8-DGX-Spark @9d5ad0d914 (image tensorfold:source built locally). Identical to qwen435ba3bfp8tfmiaaircdgx except THINKING=0 (--no-thinking on the server) and no client reasoning_effort (tf8888/Qwen4-35B-FP8). REMOTE CLIENT: the Core i9-13900H"
+tier = "gb10-spark"
+base_url = "http://127.0.0.1:8888"
+auth_token = "local"
+engine = "tensorfold"
+# engine_runtime (#324): ~/miaai-qwen4-35b-fp8/TensorFold/Dockerfile.source:39: zig build -Dnvcc=... native compiles CUDA kernels and binary from source.
+engine_runtime = "source"
+model = "Qwen4-35B-FP8"
+active_params_b = 3
+aider_model = "openai/Qwen4-35B-FP8"
+opencode_model = "tf8888/Qwen4-35B-FP8"
+client_effort = "unset"
+context_tokens = 262144
+client_output_limit = 32768
+topology = "remote"
+smoke_protocol = "openai"
+recipe_dir = "~/miaai-qwen4-35b-fp8"
+recipe_pin = "9d5ad0d"
+recipe_pin_reason = "operator-approved commit 9d5ad0d914 (#1685, 2026-12-08); later commits need a new approval"
+
 [backend.dsv41f1017sage162exl3rcdgx]
 description = "#1208: DeepSeek V4.1 Flash 1017 SAGE-EXL3 1.62 bpw (vcruz305/DSV4.1-Flash-1017-SAGE-EXL3-1.62bpw @c852150e06, 304.2 GiB incl. Engram tables) on ONE DGX Spark (the worker): vLLM TP=1 + ExLlamaV3 via vcruz305/DSV4.1-Flash-1017-EXL3-Spark-recipe @63220db (base dsv41-1017-ds41f:r6w and serving dsv41-1017-exl3:r6w built locally at 6bfd102; the image inputs are unchanged at 63220db; vllm-exl3 30e8b94, exllamav3 909ad85), cold-expert alias side file, DSpark speculation k=5, max-model-len 262144 (recipe default 524288), max-num-seqs 1, KV pool 512 MiB (KVB=536870912; recipe default 1 GiB; vLLM reports 398,458 tokens, 1.52x one 262144 request; the 1 GiB pool left ~0.7 GiB at ready and the recipe guard stopped the first trial at 465 MiB), server default sampling temperature 0.6 / top_p 0.95 and max_tokens 32768 for requests that send none (recipe 63220db), prefix caching on, reasoning off; worker earlyoom lowered to 0.3/0.2 GiB for the run (ready leaves ~0.6 GiB); REMOTE CLIENT"
 tier = "gb10-spark"
