@@ -132,3 +132,44 @@ check_untyped_defs = true
 [[tool.mypy.overrides]]
 module = ["torch", "torch.*"]
 ignore_missing_imports = true
+
+# #947 step 1: lock scripts/lib/ and the top-level shims at --strict so they
+# cannot regress. Further steps widen this list.
+# Note: mypy expands `strict = true` globally even inside [[tool.mypy.overrides]],
+# so list the per-module strict flags explicitly here (check_untyped_defs,
+# warn_unused_ignores, warn_redundant_casts and strict_equality are already on
+# globally above).
+[[tool.mypy.overrides]]
+module = [
+    "agent_identity",
+    "batch",
+    "child",
+    "dgx_hosts",
+    "ds4_claude_shim",
+    "ds4_qwen_tool_shim",
+    "ds4_server",
+    "equiv",
+    "logs",
+    "metal_knob",
+    "metal_route",
+    "mlx_serve",
+    "monitord",
+    "node_claims",
+    "ollama_claude_shim",
+    "outdir_guard",
+    "peer_state",
+    "ports",
+    "service_claim",
+    "stack_arm",
+    "thermal_settle",
+    "tool_shim",
+]
+disallow_any_generics = true
+disallow_subclassing_any = true
+disallow_untyped_calls = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_decorators = true
+no_implicit_reexport = true
+warn_return_any = true
+extra_checks = true

@@ -22,9 +22,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 
+import ds4_route
 import ds4_server
 import preflight
 import unitctl
+import wait_ready
 from source_text import code_of
 
 MTP_LINE = (
@@ -47,7 +49,7 @@ def empty_census(monkeypatch) -> None:
     machine running it -- and this repo's machine runs servers for a living.
     Same family as #251: a test that passes on machine state is not a test.
     """
-    monkeypatch.setattr(ds4_server.preflight, "_capture", lambda _argv: "")
+    monkeypatch.setattr(preflight, "_capture", lambda _argv: "")
 
 
 @pytest.fixture
@@ -188,7 +190,7 @@ def test_route_recording_never_raises(paths, monkeypatch):
     def explode(*a, **k):
         raise OSError("disk gone")
 
-    monkeypatch.setattr(ds4_server.ds4_route, "record_from_log", explode)
+    monkeypatch.setattr(ds4_route, "record_from_log", explode)
     paths["log"].write_text(MTP_LINE + "\n")
     assert ds4_server.record_route(paths["log"], 8000, 1234) is False
 
@@ -223,7 +225,7 @@ def fake_server(monkeypatch, tmp_path):
 
     monkeypatch.setattr(ds4_server, "start", fake_start)
     monkeypatch.setattr(ds4_server, "stop", fake_stop)
-    monkeypatch.setattr(ds4_server.wait_ready, "ready", lambda *a, **k: True)
+    monkeypatch.setattr(wait_ready, "ready", lambda *a, **k: True)
     monkeypatch.setattr(ds4_server, "record_route", lambda *a, **k: True)
     return events
 
@@ -282,7 +284,7 @@ def test_a_server_that_never_answers_is_stopped_and_reported(
 ):
     """A server that starts and never serves must not be left holding 85 GiB
     while the driver moves on."""
-    monkeypatch.setattr(ds4_server.wait_ready, "ready", lambda *a, **k: False)
+    monkeypatch.setattr(wait_ready, "ready", lambda *a, **k: False)
     with (
         pytest.raises(ds4_server.NotReady),
         ds4_server.serving(
@@ -473,7 +475,7 @@ def restart_into(monkeypatch, new_line: str) -> None:
 
     monkeypatch.setattr(ds4_server, "start", fake_start)
     monkeypatch.setattr(ds4_server, "stop", lambda why="", state_dir=None: "stopped")
-    monkeypatch.setattr(ds4_server.wait_ready, "ready", lambda *a, **k: True)
+    monkeypatch.setattr(wait_ready, "ready", lambda *a, **k: True)
     monkeypatch.setattr(ds4_server, "record_route", lambda *a, **k: True)
 
 

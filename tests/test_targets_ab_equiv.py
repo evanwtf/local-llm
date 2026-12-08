@@ -46,8 +46,10 @@ for sub in ("scripts", "scripts/lib", "benchmarks/agent"):
     sys.path.insert(0, str(ROOT / sub))
 
 import equiv
+import ports
 import targets_ab as driver
 import tool_shim
+import unitctl
 import wait_ready
 
 RUNS = 4
@@ -255,10 +257,10 @@ def _port(tmp_path, out, shim_dir, monkeypatch, *, no_strip_exported=False) -> N
     # of the log, so the strip-ON assertion remains a real check against the
     # recorded fixture rather than something this stub waves through.
     def _shim_pid(port: int) -> int | None:
-        unit = tool_shim.unitctl.read(tool_shim.unit_name(port))
+        unit = unitctl.read(tool_shim.unit_name(port))
         return None if unit is None else unit.pid
 
-    monkeypatch.setattr(tool_shim.ports, "holder", _shim_pid)
+    monkeypatch.setattr(ports, "holder", _shim_pid)
     monkeypatch.setattr(driver, "DS4_TREE", home / "git" / "ds4-metal")
     models = home / "models" / "qwen3.8-flash-next-ds4-q4"
     monkeypatch.setattr(

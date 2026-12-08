@@ -89,6 +89,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "scripts" / "lib"))
 
@@ -113,7 +114,7 @@ upstream = DEFAULT_UPSTREAM
 stats = {"requests": 0, "instructed": 0, "unstreamed": 0, "translated": 0}
 
 
-def needs_instruction(payload: dict) -> bool:
+def needs_instruction(payload: dict[str, Any]) -> bool:
     """Only requests that actually offer tools, and only once.
 
     A request with no `tools` cannot emit a tool call, so instructing it would
@@ -142,7 +143,7 @@ def needs_instruction(payload: dict) -> bool:
     return True
 
 
-def add_instruction(payload: dict) -> bool:
+def add_instruction(payload: dict[str, Any]) -> bool:
     """Append the format instruction to the system message. True if changed.
 
     Appends to the FIRST system message rather than inserting a new one: the
@@ -209,10 +210,10 @@ SAMPLER_KEYS = ("temperature", "top_p", "top_k", "min_p", "seed", "repeat_penalt
 
 # Every distinct sampler combination seen, so a repeated setting logs once
 # rather than on all 136 requests of a trial.
-_seen_sampling: set[tuple] = set()
+_seen_sampling: set[tuple[tuple[str, Any], ...]] = set()
 
 
-def sampling_of(payload: dict) -> dict:
+def sampling_of(payload: dict[str, Any]) -> dict[str, Any]:
     """The sampler settings the client asked for, if any.
 
     Numbers only. Unlike SHIM_DUMP this cannot leak a prompt, which is why it
@@ -223,7 +224,7 @@ def sampling_of(payload: dict) -> dict:
     return {k: payload[k] for k in SAMPLER_KEYS if k in payload}
 
 
-def note_sampling(payload: dict) -> dict:
+def note_sampling(payload: dict[str, Any]) -> dict[str, Any]:
     """Log each distinct sampler combination once.
 
     ds4-server serves no `/props`, so `probe_server()` records an empty
@@ -271,7 +272,7 @@ def pinned_temperature() -> float | None:
         return None
 
 
-def pin_temperature(payload: dict) -> bool:
+def pin_temperature(payload: dict[str, Any]) -> bool:
     """Set the pinned temperature. True when the payload changed.
 
     Only when the client sent none. A client that asks for a temperature is
@@ -379,7 +380,7 @@ INVOKE_PARAM = re.compile(
 DIALECTS = ((XML_CALL, XML_PARAM), (INVOKE_CALL, INVOKE_PARAM))
 
 
-def parse_xml_tool_calls(text: str) -> list[dict] | None:
+def parse_xml_tool_calls(text: str) -> list[dict[str, Any]] | None:
     """Convert the XML dialect into OpenAI tool_calls. None if there is none.
 
     Returns None rather than an empty list so a caller cannot accidentally
@@ -404,7 +405,7 @@ def parse_xml_tool_calls(text: str) -> list[dict] | None:
             found.append((match.start(), match.group("name").strip(), arguments))
     found.sort(key=lambda item: item[0])
 
-    calls: list[dict] = []
+    calls: list[dict[str, Any]] = []
     for index, (_, name, arguments) in enumerate(found):
         calls.append(
             {
@@ -419,7 +420,7 @@ def parse_xml_tool_calls(text: str) -> list[dict] | None:
     return calls or None
 
 
-def translate_response(payload: dict) -> bool:
+def translate_response(payload: dict[str, Any]) -> bool:
     """Rewrite an XML-dialect fallback into a real tool call. True if changed."""
     changed = False
     for choice in payload.get("choices") or []:
@@ -466,11 +467,11 @@ def translate_response(payload: dict) -> bool:
 # --- SSE synthesis --------------------------------------------------------
 
 
-def _event(payload: dict) -> bytes:
+def _event(payload: dict[str, Any]) -> bytes:
     return b"data: " + json.dumps(payload).encode() + b"\n\n"
 
 
-def synthesise_sse(body: dict) -> list[bytes]:
+def synthesise_sse(body: dict[str, Any]) -> list[bytes]:
     """Turn a completed chat response into the SSE stream the client expected.
 
     The client asked for `stream: true` and we asked upstream for `false`, so
@@ -486,7 +487,7 @@ def synthesise_sse(body: dict) -> list[bytes]:
         "model": body.get("model", ""),
     }
 
-    def chunk(index: int, delta: dict, finish: object = None) -> bytes:
+    def chunk(index: int, delta: dict[str, Any], finish: object = None) -> bytes:
         payload = dict(base)
         payload["choices"] = [{"index": index, "delta": delta, "finish_reason": finish}]
         return _event(payload)

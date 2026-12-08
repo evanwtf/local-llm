@@ -27,6 +27,7 @@ import csv
 import datetime as dt
 import pathlib
 import statistics as st
+from collections.abc import Sequence
 
 MONITORD_DIR = pathlib.Path.home() / "Library/Logs/monitor"
 
@@ -49,13 +50,15 @@ def latest_csv() -> pathlib.Path | None:
     return got[-1] if got else None
 
 
-def load(path: pathlib.Path, since: dt.datetime, until: dt.datetime):
+def load(
+    path: pathlib.Path, since: dt.datetime, until: dt.datetime
+) -> list[tuple[dt.datetime, dict[str, float]]]:
     """Rows in [since, until], as (datetime, {name: float}). One pass.
 
     Bounded by the run window so the whole day is not held in memory.
     """
     lo, hi = since.timestamp() * 1000, until.timestamp() * 1000
-    out = []
+    out: list[tuple[dt.datetime, dict[str, float]]] = []
     with path.open(newline="") as fh:
         for row in csv.DictReader(fh):
             try:
@@ -74,7 +77,11 @@ def load(path: pathlib.Path, since: dt.datetime, until: dt.datetime):
     return out
 
 
-def aggregate(rows, began: dt.datetime, ended: dt.datetime) -> dict[str, float | int]:
+def aggregate(
+    rows: Sequence[tuple[dt.datetime, dict[str, float]]],
+    began: dt.datetime,
+    ended: dt.datetime,
+) -> dict[str, float | int]:
     """mean/max over one rep's window, plus the sample count.
 
     The count is not decoration: a rep with four samples behind it is a

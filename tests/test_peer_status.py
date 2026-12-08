@@ -10,6 +10,8 @@ pin the diff on each signal and the one-line summary.
 from __future__ import annotations
 
 import pathlib
+import platform
+import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
@@ -181,9 +183,9 @@ def test_next_top10_defaults_to_this_hosts_platform(monkeypatch):
         "open_p0p1",
         lambda: [_issue(1, "P0", "platform:macOS"), _issue(2, "P0", "platform:Nvidia")],
     )
-    monkeypatch.setattr(peer_state.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
     assert [i["issue"] for i in peer_state.next_top10() or []] == [2]
-    monkeypatch.setattr(peer_state.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
     assert [i["issue"] for i in peer_state.next_top10() or []] == [1]
 
 
@@ -213,9 +215,7 @@ def _completed(rc: int, stdout: str):
 
 def test_run_refuses_output_from_a_failed_command(monkeypatch):
     """`_run` ignored the exit status whenever stdout was non-empty."""
-    monkeypatch.setattr(
-        peer_state.subprocess, "run", lambda *a, **k: _completed(128, "partial")
-    )
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _completed(128, "partial"))
     assert peer_state._run(["git", "status"]) is None
 
 

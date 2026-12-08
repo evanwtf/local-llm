@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import ports
 import tool_shim
 import unitctl
 from source_text import code_of
@@ -60,8 +61,8 @@ def our_shim_holds_the_port(monkeypatch, pgid: int = 4242) -> None:
     unit = type("U", (), {"pid": pgid})()
     monkeypatch.setattr(unitctl, "read", lambda name, state_dir=None: unit)
     monkeypatch.setattr(unitctl, "state", lambda unit: unitctl.RUNNING)
-    monkeypatch.setattr(tool_shim.ports, "holder", lambda port: pgid + 1)
-    monkeypatch.setattr(tool_shim.ports, "group_of", lambda pid: pgid)
+    monkeypatch.setattr(ports, "holder", lambda port: pgid + 1)
+    monkeypatch.setattr(ports, "group_of", lambda pid: pgid)
 
 
 def test_a_shim_in_the_other_mode_is_refused(tmp_path, monkeypatch) -> None:
@@ -83,7 +84,7 @@ def test_the_right_mode_passes(tmp_path, monkeypatch) -> None:
 def test_a_shim_that_exited_is_not_waited_on(tmp_path, monkeypatch) -> None:
     log = tmp_path / "shim.log"
     log.write_text("")
-    monkeypatch.setattr(tool_shim.ports, "answers", lambda port, timeout=1.0: False)
+    monkeypatch.setattr(ports, "answers", lambda port, timeout=1.0: False)
     monkeypatch.setattr(unitctl, "read", lambda name, state_dir=None: None)
     monkeypatch.setattr(unitctl, "state", lambda unit: unitctl.STOPPED)
     with pytest.raises(tool_shim.NeverReady) as caught:
@@ -110,9 +111,9 @@ def test_a_port_held_by_someone_else_is_not_our_shim(tmp_path, monkeypatch) -> N
     log = tmp_path / "shim.log"
     log.write_text("scaffolding strip: ON\n")
     our_shim_holds_the_port(monkeypatch, pgid=4242)
-    monkeypatch.setattr(tool_shim.ports, "answers", lambda port, timeout=1.0: True)
-    monkeypatch.setattr(tool_shim.ports, "holder", lambda port: 999)
-    monkeypatch.setattr(tool_shim.ports, "group_of", lambda pid: 555)
+    monkeypatch.setattr(ports, "answers", lambda port, timeout=1.0: True)
+    monkeypatch.setattr(ports, "holder", lambda port: 999)
+    monkeypatch.setattr(ports, "group_of", lambda pid: 555)
     with pytest.raises(tool_shim.NeverReady, match="pid 999"):
         tool_shim._wait("tool-shim-8101", log, 8101, True, 0.5)
 

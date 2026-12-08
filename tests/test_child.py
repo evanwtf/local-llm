@@ -150,7 +150,7 @@ def test_terminate_never_raises_on_a_vanished_group(tmp_path, monkeypatch) -> No
     )
     try:
         monkeypatch.setattr(
-            child.os,
+            os,
             "killpg",
             lambda pid, sig: (_ for _ in ()).throw(ProcessLookupError),
         )

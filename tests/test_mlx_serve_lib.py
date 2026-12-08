@@ -42,7 +42,7 @@ def empty_census(monkeypatch) -> None:
     machine running it -- and this repo's machine runs servers for a living. A
     test that wants a foreign server substitutes one explicitly.
     """
-    monkeypatch.setattr(mlx_serve.preflight, "_capture", lambda _argv: "")
+    monkeypatch.setattr(preflight, "_capture", lambda _argv: "")
 
 
 @pytest.fixture
@@ -429,7 +429,7 @@ def test_stop_and_prove_does_not_trust_a_deleted_record(monkeypatch, state, tmp_
         monkeypatch.setattr(unitctl, "_signal_group", lambda pid, sig: None)
         monkeypatch.setattr(unitctl, "KILL_WAIT_S", 0.2, raising=False)
         monkeypatch.setattr(
-            mlx_serve.unitctl,
+            unitctl,
             "stop",
             lambda name, state_dir=None: real_stop(
                 name, timeout=0.2, state_dir=state_dir

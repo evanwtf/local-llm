@@ -54,6 +54,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "scripts" / "lib"))
 
@@ -74,7 +75,7 @@ pin_counter = True
 stats = {"thinking": 0, "counter": 0, "requests": 0}
 
 
-def normalise_thinking(payload: dict) -> bool:
+def normalise_thinking(payload: dict[str, Any]) -> bool:
     """Turn a thinking mode ds4 does not know into one it does.
 
     Returns True if the payload changed. Only `adaptive` is rewritten: an
@@ -103,7 +104,7 @@ def _pin_in_text(text: str) -> tuple[str, int]:
     return COUNTER.subn(COUNTER_PINNED, text)
 
 
-def pin_token_counter(payload: dict) -> bool:
+def pin_token_counter(payload: dict[str, Any]) -> bool:
     """Freeze the injected token counter so the KV prefix stops churning.
 
     The block is kept, not dropped: removing it would shift every later token

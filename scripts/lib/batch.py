@@ -37,6 +37,13 @@ import shutil
 import sys
 import time
 from collections.abc import Iterator, Sequence
+from typing import Protocol
+
+
+class _LockModule(Protocol):
+    def acquire_lock(self, what: str, *, pid: int) -> tuple[bool, str]: ...
+    def release_lock(self, *, pid: int) -> tuple[bool, str]: ...
+
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -274,7 +281,7 @@ def leads_equally(runs: int) -> bool:
 
 
 @contextlib.contextmanager
-def machine(what: str, owner_pid: int, preflight_module) -> Iterator[None]:
+def machine(what: str, owner_pid: int, preflight_module: _LockModule) -> Iterator[None]:
     """Hold the machine lock for the batch, and release it on every exit."""
     taken, why = preflight_module.acquire_lock(what, pid=owner_pid)
     if not taken:
