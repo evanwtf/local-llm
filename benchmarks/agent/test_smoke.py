@@ -8,6 +8,7 @@ meaningless rows -- so the cases that matter are the ones where it must say no.
 from __future__ import annotations
 
 import json
+import urllib.request
 from typing import Self
 
 import pytest
@@ -370,7 +371,7 @@ def test_openai_probe_reads_content_not_reasoning(monkeypatch) -> None:
             }
         )
 
-    monkeypatch.setattr(smoke.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
     text, stop = smoke._post_openai("http://h:8888/", "t", "m", "p", 5)
     assert seen["url"] == "http://h:8888/v1/chat/completions"
     assert text == "def f(): return 1"
@@ -380,7 +381,7 @@ def test_openai_probe_reads_content_not_reasoning(monkeypatch) -> None:
 def test_openai_length_reads_as_max_tokens(monkeypatch) -> None:
     """A budget spent thinking must read the same on both protocols."""
     monkeypatch.setattr(
-        smoke.urllib.request,
+        urllib.request,
         "urlopen",
         lambda request, timeout: _Response(
             {"choices": [{"message": {"content": None}, "finish_reason": "length"}]}

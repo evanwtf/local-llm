@@ -369,14 +369,14 @@ def test_no_metal_ceiling_is_reported_off_darwin(monkeypatch):
     107.52 GiB Metal ceiling (stock)" on a 30 GiB box. That is the confident
     kind of wrong, on the machine fact this project treats as load-bearing.
     """
-    monkeypatch.setattr(preflight.sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "linux")
     ceiling, raised = preflight.metal_ceiling()
     assert ceiling is None
     assert raised is False
 
 
 def test_the_ceiling_is_still_read_on_darwin(monkeypatch):
-    monkeypatch.setattr(preflight.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(
         preflight, "_capture", lambda argv: "iogpu.wired_limit_mb: 114688"
     )
@@ -386,23 +386,21 @@ def test_the_ceiling_is_still_read_on_darwin(monkeypatch):
 
 
 def test_confinement_names_what_actually_confined_the_agent(monkeypatch):
-    monkeypatch.setattr(preflight.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     assert preflight.confinement() == "sandbox-exec"
-    monkeypatch.setattr(preflight.sys, "platform", "linux")
-    monkeypatch.setattr(preflight, "BWRAP", preflight.pathlib.Path("/bin/sh"))
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(preflight, "BWRAP", pathlib.Path("/bin/sh"))
     monkeypatch.setattr(preflight, "_bwrap_ok", lambda: True)
     assert preflight.confinement() == "bwrap"
     monkeypatch.setattr(preflight, "_bwrap_ok", lambda: False)
     assert preflight.confinement() == "none"
     monkeypatch.setattr(preflight, "_bwrap_ok", lambda: True)
-    monkeypatch.setattr(
-        preflight, "BWRAP", preflight.pathlib.Path("/nonexistent/bwrap")
-    )
+    monkeypatch.setattr(preflight, "BWRAP", pathlib.Path("/nonexistent/bwrap"))
     assert preflight.confinement() == "none"
 
 
 def test_log_report_does_not_print_a_ceiling_off_darwin(monkeypatch, caplog):
-    monkeypatch.setattr(preflight.sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "linux")
     # Pin the bwrap probe: the confinement it names depends on the host (#477).
     monkeypatch.setattr(preflight, "_bwrap_ok", lambda: False)
     report = preflight.Report([], [], 0.0, 0.0)
@@ -423,7 +421,7 @@ def test_machine_facts_describe_this_machine(monkeypatch):
 
 
 def test_machine_facts_omit_the_metal_ceiling_off_darwin(monkeypatch):
-    monkeypatch.setattr(preflight.sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(preflight, "_bwrap_ok", lambda: False)
     facts = preflight.machine_facts()
     assert "metal_ceiling_gib" not in facts
@@ -432,10 +430,10 @@ def test_machine_facts_omit_the_metal_ceiling_off_darwin(monkeypatch):
 
 def test_memory_is_read_from_proc_on_linux(monkeypatch, tmp_path):
     """Linux reports kB in /proc/meminfo; macOS reports bytes from a sysctl."""
-    monkeypatch.setattr(preflight.sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "linux")
     meminfo = tmp_path / "meminfo"
     meminfo.write_text("MemTotal:       32821180 kB\nMemFree: 1 kB\n")
-    monkeypatch.setattr(preflight.pathlib, "Path", lambda p: meminfo)
+    monkeypatch.setattr(pathlib, "Path", lambda p: meminfo)
     assert preflight.total_memory_gib() == 31.3
 
 
@@ -1061,7 +1059,7 @@ def test_docker_sampler_containers_reads_running_sparkdash_and_degrades_without_
 
 
 def test_the_metal_equivalence_report_is_silent_off_macos(monkeypatch, caplog):
-    monkeypatch.setattr(preflight.sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(
         preflight,
         "ds4_equivalence_state",

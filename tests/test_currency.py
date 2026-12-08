@@ -621,7 +621,7 @@ LCPP = {
 
 def _lcpp(answers):
     backend = {"engine": "llama.cpp", "engine_tree": "/engines/llama.cpp-b11632"}
-    tree = currency.pathlib.Path(backend["engine_tree"])
+    tree = pathlib.Path(backend["engine_tree"])
     return [currency.tag_engine_item("llama.cpp", tree, fake(answers), now=NOW)]
 
 
@@ -873,7 +873,7 @@ def test_a_llamacpp_tag_build_is_checked_on_a_node_without_gh(monkeypatch):
         assert argv[0] == "git", argv
         return "b11632"
 
-    tree = currency.pathlib.Path("/engines/llama.cpp-b11632")
+    tree = pathlib.Path("/engines/llama.cpp-b11632")
     monkeypatch.setattr(currency, "_run", git_only)
     item = currency.tag_engine_item("llama.cpp", tree, currency._run, now=NOW)
     assert (item.installed, item.latest, item.state) == ("b11632", "b11640", "behind")

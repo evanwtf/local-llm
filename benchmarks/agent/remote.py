@@ -39,6 +39,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
+from typing import Any
 
 logger = logging.getLogger("agent-bench")
 
@@ -88,7 +90,7 @@ def rewrite_url(url: str | None, server: str) -> str | None:
     return urllib.parse.urlunsplit(parts._replace(netloc=netloc))
 
 
-def rewrite(backend: dict, server: str) -> dict:
+def rewrite(backend: dict[str, Any], server: str) -> dict[str, Any]:
     """A copy of `backend` whose URLs point at `server` instead of loopback."""
     out = dict(backend)
     for key in URL_KEYS:
@@ -184,15 +186,18 @@ def cluster_gpu_watts(nodes: list[str]) -> float | None:
     return max(readings) if readings else None
 
 
-def server_facts(path: str | None = None) -> dict | None:
+def server_facts(path: str | None = None) -> dict[str, Any] | None:
     """The facts `scripts/server_facts.py` wrote on the server, or None."""
     path = path or os.environ.get(ENV_FACTS)
     if not path:
         return None
     try:
-        return json.loads(pathlib.Path(path).expanduser().read_text())
+        loaded = json.loads(pathlib.Path(path).expanduser().read_text())
     except (OSError, ValueError) as exc:
         raise SystemExit(f"{ENV_FACTS}={path}: cannot read server facts: {exc}")
+    if not isinstance(loaded, dict):
+        raise SystemExit(f"{ENV_FACTS}={path}: expected a JSON object")
+    return loaded
 
 
 #: Fields that describe the machine running the trial, not the server. They stay
@@ -302,7 +307,7 @@ HTTP_PROBE_KEYS = frozenset(
 IDENTITY_KEYS = HTTP_PROBE_KEYS - {"state", "requested_model"}
 
 
-def merge_servers(live: dict, saved: dict) -> dict:
+def merge_servers(live: dict[str, Any], saved: dict[str, Any]) -> dict[str, Any]:
     """The row's `servers`: the saved entry, with the live HTTP answers on top.
 
     `saved` is what the server probed when `scripts/server_facts.py` ran, and
@@ -598,17 +603,18 @@ def _fetch(url: str, timeout: float, token: str | None = None) -> str:
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", "replace")
+        raw: bytes = resp.read()
+        return raw.decode("utf-8", "replace")
 
 
 def read_instance(
     base_url: str,
     engine: str,
-    fetch=None,
+    fetch: Callable[[str, float], str] | None = None,
     timeout: float = 5.0,
     token: str | None = None,
     now: float | None = None,
-) -> dict | None:
+) -> dict[str, Any] | None:
     """The live instance marker of the server at `base_url`, or None.
 
     None means nobody has classified the engine. An engine with no marker
@@ -651,7 +657,9 @@ def read_instance(
     return record
 
 
-def instance_mismatch(saved: dict | None, live: dict | None, engine: str) -> str | None:
+def instance_mismatch(
+    saved: dict[str, Any] | None, live: dict[str, Any] | None, engine: str
+) -> str | None:
     """Why `live` is not the server instance `saved` describes, or None."""
     if engine in NO_INSTANCE_MARKER:
         if saved and saved.get("kind") == "none":
@@ -723,7 +731,11 @@ def instance_mismatch(saved: dict | None, live: dict | None, engine: str) -> str
     return None
 
 
-def check_instance(facts: dict, backends: dict[str, dict], fetch=None) -> None:
+def check_instance(
+    facts: dict[str, Any],
+    backends: dict[str, dict[str, Any]],
+    fetch: Callable[[str, float], str] | None = None,
+) -> None:
     """Refuse when the server answering is not the one the facts describe (#948).
 
     The HTTP identity check in `merge_servers` compares only what the server
@@ -746,7 +758,7 @@ def check_instance(facts: dict, backends: dict[str, dict], fetch=None) -> None:
             )
 
 
-def stamp(env: dict, facts: dict) -> dict:
+def stamp(env: dict[str, Any], facts: dict[str, Any]) -> dict[str, Any]:
     """`env` re-described for a remote run: server hardware, client kept aside.
 
     `env` arrives holding the client's machine facts. They move to
@@ -805,7 +817,9 @@ def stamp(env: dict, facts: dict) -> dict:
     return out
 
 
-def topology_mismatch(backends: dict[str, dict], remote_mode: bool) -> list[str]:
+def topology_mismatch(
+    backends: dict[str, dict[str, Any]], remote_mode: bool
+) -> list[str]:
     """Backends whose declared `topology` does not match this run.
 
     A remote row and a local row of the same backend name would pool in every
@@ -818,12 +832,12 @@ def topology_mismatch(backends: dict[str, dict], remote_mode: bool) -> list[str]
     return sorted(n for n, b in backends.items() if (b.get("topology") or None) != want)
 
 
-def results_path(repo: pathlib.Path, facts: dict) -> pathlib.Path:
+def results_path(repo: pathlib.Path, facts: dict[str, Any]) -> pathlib.Path:
     """The server's ledger: rows describe the server, so they live there."""
-    return repo / "hardware" / facts["directory"] / "results.jsonl"
+    return repo / "hardware" / str(facts["directory"]) / "results.jsonl"
 
 
-def tier_mismatch(backend: str, spec: dict, directory: str) -> str | None:
+def tier_mismatch(backend: str, spec: dict[str, Any], directory: str) -> str | None:
     """None if `directory` is the machine that owns `backend`'s tier, else why not.
 
     The facts name the ledger, and a row in the wrong one cannot be repaired.

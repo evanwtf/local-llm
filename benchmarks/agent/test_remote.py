@@ -6,6 +6,7 @@ import io
 import pathlib
 import sys
 import types
+import urllib.request
 
 import pytest
 import remote
@@ -560,7 +561,7 @@ def test_fetch_sends_the_backend_token_when_it_has_one(monkeypatch):
         seen.append(req.get_header("Authorization"))
         return Resp()
 
-    monkeypatch.setattr(remote.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     got = remote.read_instance("http://srv:8888/v1", "tensorfold", token="local")
     assert seen == ["Bearer local"]
     assert got == {"engine": "tensorfold", "kind": "counter", "value": 2304}

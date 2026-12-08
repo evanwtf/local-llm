@@ -1132,7 +1132,9 @@ def hardware_of(row: dict[str, Any]) -> tuple[str, ...] | None:
     return got if len(got) == len(HARDWARE_KEYS) else None
 
 
-def foreign_hardware(rows: list[dict[str, Any]], facts: dict[str, object]) -> set:
+def foreign_hardware(
+    rows: list[dict[str, Any]], facts: dict[str, object]
+) -> set[tuple[str, ...]]:
     """Hardware identities already in this file that are not `facts`.
 
     This project's premise is one machine, so every comparison in

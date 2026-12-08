@@ -4013,7 +4013,7 @@ def _stash_owner_alive(pid: object) -> bool:
     return True
 
 
-def restore_targets():
+def restore_targets() -> list[str]:
     """Put the real repositories back. Safe to call when nothing is stashed.
 
     **Refuses when a different, living process owns the stash.** This function

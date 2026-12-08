@@ -142,18 +142,20 @@ def test_no_clients_installed_is_not_a_refusal(monkeypatch):
     Refusing on absence made preflight refuse everywhere but this laptop.
     """
     import preflight
+    import staleness
 
-    monkeypatch.setattr(preflight.staleness, "installed_versions", dict)
+    monkeypatch.setattr(staleness, "installed_versions", dict)
     assert preflight.check_client_versions(offline=True) is False
 
 
 def test_an_installed_but_different_version_is_recorded_not_refused(monkeypatch):
     """It logs a series boundary and returns False. Nothing blocks."""
     import preflight
+    import staleness
 
     recorded = client_versions.load_recorded()
     wrong = {name: "0.0.1" for name in recorded}
-    monkeypatch.setattr(preflight.staleness, "installed_versions", lambda: wrong)
+    monkeypatch.setattr(staleness, "installed_versions", lambda: wrong)
     assert preflight.check_client_versions(offline=True) is False
 
 
