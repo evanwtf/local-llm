@@ -29,11 +29,17 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from test_videogen_generate import FakeClock, Gpu, clock, flux_table, parse_form
 from videogen import batch, generate, imagegen, outlet, serve
-from videogen.common import png_size, prompt_name
+from videogen.common import (
+    EDIT_ARMS_FILE,
+    IMAGE_ARMS_FILE,
+    Refused,
+    png_size,
+    prompt_name,
+)
 
 T0 = datetime.datetime(2026, 11, 18, 15, 0, 0, tzinfo=datetime.UTC)
-IMAGE_ARMS = generate.IMAGE_ARMS_FILE
-EDIT_ARMS = generate.EDIT_ARMS_FILE
+IMAGE_ARMS = IMAGE_ARMS_FILE
+EDIT_ARMS = EDIT_ARMS_FILE
 PROMPTS_DIR = ROOT / "benchmarks" / "videogen" / "prompts"
 HEX64 = re.compile(r"[0-9a-f]{64}")
 #: Bytes that open like a JPEG. The tests never decode an input image.
@@ -168,7 +174,7 @@ def test_arm_names_are_unique_across_every_arms_file() -> None:
     assert generate.find_arms_file("z-image-turbo") == IMAGE_ARMS
     assert generate.find_arms_file("qwen-image-edit") == EDIT_ARMS
     assert generate.find_arms_file("h3-t2v") == generate.ARMS_FILE
-    with pytest.raises(generate.Refused, match="no arm 'nope'"):
+    with pytest.raises(Refused, match="no arm 'nope'"):
         generate.find_arms_file("nope")
 
 
@@ -416,7 +422,7 @@ def test_an_edit_input_that_is_not_the_pinned_one_is_refused(
     files: dict[str, pathlib.Path],
 ) -> None:
     (files["inputs"] / "face-ref.jpg").write_bytes(JPEG + b"changed")
-    with pytest.raises(generate.Refused, match="not the input the prompt"):
+    with pytest.raises(Refused, match="not the input the prompt"):
         plan_of(files, "qwen-image-edit", "face-swap")
     # The one-input prompts do not use it, so they still plan.
     plan_of(files, "qwen-image-edit", "restyle")
@@ -424,16 +430,16 @@ def test_an_edit_input_that_is_not_the_pinned_one_is_refused(
 
 def test_a_missing_edit_input_is_refused(files: dict[str, pathlib.Path]) -> None:
     (files["inputs"] / "meme-base.jpg").unlink()
-    with pytest.raises(generate.Refused, match="does not exist"):
+    with pytest.raises(Refused, match="does not exist"):
         plan_of(files, "flux2-klein-4b-edit", "caption-swap")
 
 
 def test_a_prompt_from_the_other_file_is_refused(
     files: dict[str, pathlib.Path],
 ) -> None:
-    with pytest.raises(generate.Refused, match="no prompt 'face-swap'"):
+    with pytest.raises(Refused, match="no prompt 'face-swap'"):
         plan_of(files, "z-image-turbo", "face-swap")
-    with pytest.raises(generate.Refused, match="no prompt 'meme-text'"):
+    with pytest.raises(Refused, match="no prompt 'meme-text'"):
         plan_of(files, "qwen-image-edit", "meme-text")
 
 
@@ -442,7 +448,7 @@ def test_plan_for_dispatches_on_the_arms_file() -> None:
     image = generate.plan_for("flux2-klein-4b", "cartoon", 1, frames_root=frames)
     assert isinstance(image, imagegen.ImagePlan)
     assert image.output_name == "image.png"
-    with pytest.raises(generate.Refused, match="holds image arms"):
+    with pytest.raises(Refused, match="holds image arms"):
         generate.make_plan(
             "flux2-klein-4b", "cartoon", 1, frames_root=frames, arms_file=IMAGE_ARMS
         )

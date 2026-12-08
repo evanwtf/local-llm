@@ -133,8 +133,8 @@ check_untyped_defs = true
 module = ["torch", "torch.*"]
 ignore_missing_imports = true
 
-# #947 step 1: lock scripts/lib/ and the top-level shims at --strict so they
-# cannot regress. Further steps widen this list.
+# #947 steps 1–2a: lock scripts/lib/, the top-level shims, and scripts/videogen/
+# at --strict so they cannot regress. Further steps widen this list.
 # Note: mypy expands `strict = true` globally even inside [[tool.mypy.overrides]],
 # so list the per-module strict flags explicitly here (check_untyped_defs,
 # warn_unused_ignores, warn_redundant_casts and strict_equality are already on
@@ -163,6 +163,7 @@ module = [
     "stack_arm",
     "thermal_settle",
     "tool_shim",
+    "videogen.*",
 ]
 disallow_any_generics = true
 disallow_subclassing_any = true

@@ -75,6 +75,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from videogen import generate, outlet
 from videogen.common import (
     IMAGE_INPUTS_ROOT,
+    Refused,
     png_size,
     prompt_name,
     sha256,
@@ -152,7 +153,7 @@ def prompt_entry(prompts: Mapping[str, Any], name: str) -> Mapping[str, Any]:
     for entry in prompts["clips"]:
         if prompt_name(entry) == name:
             return dict(entry)
-    raise generate.Refused(f"no prompt {name!r} in the prompts file")
+    raise Refused(f"no prompt {name!r} in the prompts file")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -183,24 +184,24 @@ def load_inputs(
     """The prompt's input images, each checked against its pinned sha256."""
     specs = entry.get("inputs") or []
     if not 1 <= len(specs) <= MAX_INPUTS:
-        raise generate.Refused(
+        raise Refused(
             f"{prompt_name(entry)}: an edit needs 1 to {MAX_INPUTS} input images"
         )
     images = []
     for spec in specs:
         name = str(spec["file"])
         if pathlib.PurePath(name).name != name or name.startswith("."):
-            raise generate.Refused(f"{name!r} is not a plain file name")
+            raise Refused(f"{name!r} is not a plain file name")
         content_type = INPUT_TYPES.get(pathlib.PurePath(name).suffix.lower())
         if content_type is None:
-            raise generate.Refused(f"{name}: not a PNG or JPEG name")
+            raise Refused(f"{name}: not a PNG or JPEG name")
         path = inputs_root / name
         if not path.is_file():
-            raise generate.Refused(f"{path} does not exist")
+            raise Refused(f"{path} does not exist")
         data = path.read_bytes()
         got = hashlib.sha256(data).hexdigest()
         if got != spec["sha256"]:
-            raise generate.Refused(
+            raise Refused(
                 f"{path} has sha256 {got}, but the prompts file pins "
                 f"{spec['sha256']}: it is not the input the prompt was written for"
             )
@@ -291,11 +292,9 @@ def make_plan(
     arms = generate.load_json(arms_file)
     check_arms(arms)
     if arm_name not in arms["arms"]:
-        raise generate.Refused(
-            f"no arm {arm_name!r}; the arms are {sorted(arms['arms'])}"
-        )
+        raise Refused(f"no arm {arm_name!r}; the arms are {sorted(arms['arms'])}")
     if clip not in arms["clips"]:
-        raise generate.Refused(f"no prompt {clip!r}; the prompts are {arms['clips']}")
+        raise Refused(f"no prompt {clip!r}; the prompts are {arms['clips']}")
     arm = arms["arms"][arm_name]
     server = arms["servers"][arm["server"]]
     prompts_file = prompts_file_of(arms_file, arms)
@@ -303,7 +302,7 @@ def make_plan(
     if arm["mode"] == "edit":
         inputs = load_inputs(entry, inputs_root.expanduser())
     elif entry.get("inputs"):
-        raise generate.Refused(f"{clip} has input images; a t2i arm sends none")
+        raise Refused(f"{clip} has input images; a t2i arm sends none")
     else:
         inputs = ()
     return ImagePlan(
@@ -493,7 +492,7 @@ def run_one(
             deps=deps,
             settle=settle,
         )
-    except generate.Refused as err:
+    except Refused as err:
         logger.error("%s", err)
         return generate.REFUSED
     image_path, run_path = out / OUTPUT, out / "run.json"

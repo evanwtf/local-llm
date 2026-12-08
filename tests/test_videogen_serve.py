@@ -17,6 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from videogen import generate, serve
+from videogen.common import FAST_ARMS_FILE
 
 HOME = pathlib.Path("/home/someone")
 
@@ -129,7 +130,7 @@ def test_an_unknown_model_is_refused() -> None:
 def test_the_remote_argv_detaches_ssh_and_quotes_the_command() -> None:
     # ssh -f: a plain ssh waits on the scope and never returns (#1430).
     argv, env = serve.command(
-        serve.generate.all_servers(serve.generate.ARMS_FILES)["wan-t2v"][0], HOME
+        generate.all_servers(generate.ARMS_FILES)["wan-t2v"][0], HOME
     )
     log = pathlib.Path("/h/bench-logs/videogen/logs/wan-t2v-omni.log")
     got = serve.remote_argv("worker-host", argv, env, log)
@@ -225,7 +226,7 @@ def test_exec_replaces_the_process_with_the_bare_server_argv(caplog) -> None:
     )
     assert rc == 0
     [(file, argv, env)] = calls
-    fast = generate.load_json(generate.FAST_ARMS_FILE)["servers"]["fastwan"]
+    fast = generate.load_json(FAST_ARMS_FILE)["servers"]["fastwan"]
     # No systemd-run scope: the service is the scope. Bound to this machine
     # only; the block's 0.0.0.0 is the one change (#1559 review).
     want = [serve.expand(a, HOME) for a in fast["argv"]]

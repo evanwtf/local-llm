@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import cluster_heartbeat as hb
 import service_claim
 from videogen import a14b_ab, clip_log, generate, lora_check, make_clip
+from videogen.common import FAST_ARMS_FILE, Refused
 
 UNIT = ROOT / "systemd" / "local-llm-videogen-a14b.service"
 FASTWAN_UNIT = ROOT / "systemd" / "local-llm-videogen-fastwan.service"
@@ -29,7 +30,7 @@ MP4 = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 64
 
 
 def arms() -> dict[str, Any]:
-    data: dict[str, Any] = generate.load_json(make_clip.FAST_ARMS_FILE)
+    data: dict[str, Any] = generate.load_json(FAST_ARMS_FILE)
     return data
 
 
@@ -161,7 +162,7 @@ def test_the_claim_holder_picks_the_arm(unit: str | None, arm: str | None) -> No
     if arm is not None:
         assert got == arm
     else:
-        assert isinstance(got, make_clip.Refused)
+        assert isinstance(got, Refused)
         text = str(got)
         assert clip_log.FASTWAN_UNIT in text and clip_log.A14B_UNIT in text
         assert "--arm" in text

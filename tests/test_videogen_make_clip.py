@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import node_image
 import service_claim
 from videogen import clip_log, extend_prompt, generate, make_clip
+from videogen.common import FAST_ARMS_FILE, Refused
 
 UNIT = ROOT / "systemd" / "local-llm-videogen-fastwan.service"
 MODEL = "FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers"
@@ -33,7 +34,7 @@ MP4 = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 64
 
 
 def arm() -> dict[str, Any]:
-    data: dict[str, Any] = generate.load_json(make_clip.FAST_ARMS_FILE)
+    data: dict[str, Any] = generate.load_json(FAST_ARMS_FILE)
     return data
 
 
@@ -59,7 +60,7 @@ def word_count(text: str) -> int:
 
 def word_counts(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
     """The Counter shape: (texts, arms file, arm) -> counts."""
-    assert arms_file == make_clip.FAST_ARMS_FILE
+    assert arms_file == FAST_ARMS_FILE
     return [word_count(t) for t in texts]
 
 
@@ -449,7 +450,7 @@ def test_the_count_uses_the_arms_file_given(tmp_path) -> None:
     deps = fake.deps()
     deps.count_tokens = count
     other = tmp_path / "arms.json"
-    other.write_text(make_clip.FAST_ARMS_FILE.read_text())
+    other.write_text(FAST_ARMS_FILE.read_text())
     make_clip.make_clip(
         "a corgi",
         server="http://127.0.0.1:8040",
@@ -469,7 +470,7 @@ def fake_server(tmp_path: pathlib.Path, python_body: str | None) -> pathlib.Path
     """An arms file whose FastWan block names a venv and a model under
     tmp_path. `python_body` is a shell script that stands in for the venv's
     python; None leaves the venv without one."""
-    data = json.loads(make_clip.FAST_ARMS_FILE.read_text())
+    data = json.loads(FAST_ARMS_FILE.read_text())
     block = data["servers"][data["arms"]["fastwan-t2v"]["server"]]
     venv = tmp_path / "venv" / "bin"
     venv.mkdir(parents=True)
@@ -518,14 +519,14 @@ def test_the_counter_runs_the_venv_python_offline_on_the_model(tmp_path) -> None
 def test_a_counter_that_cannot_count_is_refused(tmp_path, body, match) -> None:
     """Fail closed: without a count, no cap can be proved."""
     arms = fake_server(tmp_path, body)
-    with pytest.raises(make_clip.Refused, match=match):
+    with pytest.raises(Refused, match=match):
         make_clip.server_token_counts(["a", "b"], arms, timeout=1.0)
 
 
 def test_a_missing_model_dir_is_refused(tmp_path) -> None:
     arms = fake_server(tmp_path, 'echo "[1]"\n')
     (tmp_path / "model" / "tokenizer").rmdir()
-    with pytest.raises(make_clip.Refused, match="no tokenizer directory"):
+    with pytest.raises(Refused, match="no tokenizer directory"):
         make_clip.server_token_counts(["a"], arms)
 
 
@@ -931,7 +932,7 @@ def test_a_rewrite_the_counter_cannot_count_falls_back(tmp_path) -> None:
     def count(texts: Any, arms_file: pathlib.Path, arm: str) -> list[int]:
         calls.append(list(texts))
         if len(calls) > 1:
-            raise make_clip.Refused("the token counter exited 1: boom")
+            raise Refused("the token counter exited 1: boom")
         return [word_count(t) for t in texts]
 
     fake = Fake()
@@ -951,7 +952,7 @@ def test_a_rewrite_the_counter_cannot_count_falls_back(tmp_path) -> None:
 
 def test_a_changed_system_prompt_falls_back(tmp_path, monkeypatch) -> None:
     def refuse(path: pathlib.Path = extend_prompt.SYSTEM_PROMPT_FILE) -> Any:
-        raise make_clip.Refused("the upstream copy was changed")
+        raise Refused("the upstream copy was changed")
 
     monkeypatch.setattr(extend_prompt, "load_system_prompt", refuse)
     fake = Fake()
@@ -987,7 +988,7 @@ def test_the_count_seconds_are_logged_when_the_count_fails(tmp_path) -> None:
         nonlocal calls
         calls += 1
         if calls > 1:
-            raise make_clip.Refused("the token counter took over 60 s")
+            raise Refused("the token counter took over 60 s")
         return [word_count(t) for t in texts]
 
     fake = Fake(ticks=[10.0, 12.5, 20.0, 80.0, 100.0, 207.5])

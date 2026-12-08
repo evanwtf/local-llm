@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import pathlib
+import secrets
 import stat
 import subprocess
 import sys
@@ -27,7 +28,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from videogen import gallery, judge
-from videogen.common import InsideRepo
+from videogen.common import InsideRepo, Refused
 
 DEFECTS = [
     "extra legs",
@@ -325,7 +326,7 @@ def test_blind_normalizes_video_arms_with_different_frame_sizes_and_ingest_check
     }
     reply = tmp_path / "reply.json"
     reply.write_text(json.dumps(answers))
-    with pytest.raises(judge.Refused, match="changed since the blind run"):
+    with pytest.raises(Refused, match="changed since the blind run"):
         judge.ingest(
             out,
             reply,
@@ -346,7 +347,7 @@ def test_blind_key_is_outside_the_tree_and_private(
 
 def test_blind_refuses_a_key_under_out(tmp_path: pathlib.Path, env: Env) -> None:
     out = tmp_path / "o"
-    with pytest.raises(judge.Refused, match="where the judge reads"):
+    with pytest.raises(Refused, match="where the judge reads"):
         judge.blind(
             list(ARMS),
             clips=["dog-a"],
@@ -364,7 +365,7 @@ def test_blind_refuses_an_existing_key(tmp_path: pathlib.Path, env: Env) -> None
     key = key_of(env, out)
     key.parent.mkdir(parents=True)
     key.write_text("{}")
-    with pytest.raises(judge.Refused, match="exists"):
+    with pytest.raises(Refused, match="exists"):
         do_blind(env, out)
     assert key.read_text() == "{}"
 
@@ -389,7 +390,7 @@ def test_new_id_redraws_an_id_that_spells_a_model_word(
     # #1440: CI drew `gtbh3a` and then `zf4ch3`; `h3` names an arm, so the
     # blind check failed and the id itself hinted at the model.
     draws = iter("gtbh3azf4ch3abcdef")
-    monkeypatch.setattr(judge.secrets, "choice", lambda _chars: next(draws))
+    monkeypatch.setattr(secrets, "choice", lambda _chars: next(draws))
     taken: set[str] = set()
     assert judge.new_id(taken, avoid={"h3"}) == "abcdef"
     assert taken == {"abcdef"}
@@ -447,7 +448,7 @@ def test_blind_refuses_non_empty_out(tmp_path: pathlib.Path, env: Env) -> None:
     out = tmp_path / "busy"
     out.mkdir()
     (out / "x").write_text("x")
-    with pytest.raises(judge.Refused, match="not empty"):
+    with pytest.raises(Refused, match="not empty"):
         do_blind(env, out)
     assert sorted(p.name for p in out.iterdir()) == ["x"]
 
@@ -477,14 +478,14 @@ def test_blind_refuses_out_inside_a_git_work_tree(
 def test_blind_refuses_out_path_that_names_a_model(
     tmp_path: pathlib.Path, env: Env, name: str
 ) -> None:
-    with pytest.raises(judge.Refused, match="names"):
+    with pytest.raises(Refused, match="names"):
         do_blind(env, tmp_path / name)
     assert not (tmp_path / name).exists()
 
 
 def test_blind_refuses_frames_of_another_clip(tmp_path: pathlib.Path, env: Env) -> None:
     (env[0] / "out" / "wan-t2v" / "dog-a-s2" / "clip.mp4").write_bytes(b"new")
-    with pytest.raises(judge.Refused, match="clip_sha256"):
+    with pytest.raises(Refused, match="clip_sha256"):
         do_blind(env, tmp_path / "o")
     assert not (tmp_path / "o").exists()
 
@@ -493,7 +494,7 @@ def test_blind_refuses_a_frame_that_differs_from_meta(
     tmp_path: pathlib.Path, env: Env
 ) -> None:
     (env[0] / "frames-out" / "h3-t2v" / "dog-b-s1" / "s02.jpg").write_bytes(b"x")
-    with pytest.raises(judge.Refused, match="s02.jpg"):
+    with pytest.raises(Refused, match="s02.jpg"):
         do_blind(env, tmp_path / "o")
     assert not (tmp_path / "o").exists()
     assert not key_of(env, tmp_path / "o").exists()
@@ -509,7 +510,7 @@ def test_blind_refuses_stills_unlike_meta(
         (frames / "s02.jpg").unlink()
     else:
         (frames / "s03.jpg").write_bytes(b"extra")
-    with pytest.raises(judge.Refused, match="stills on disk"):
+    with pytest.raises(Refused, match="stills on disk"):
         do_blind(env, tmp_path / "o")
 
 
@@ -517,7 +518,7 @@ def test_blind_refuses_meta_that_is_not_an_object(
     tmp_path: pathlib.Path, env: Env
 ) -> None:
     (env[0] / "frames-out" / "h3-t2v" / "dog-a-s1" / "meta.json").write_text("[]")
-    with pytest.raises(judge.Refused, match="must hold a JSON object"):
+    with pytest.raises(Refused, match="must hold a JSON object"):
         do_blind(env, tmp_path / "o")
 
 
@@ -525,7 +526,7 @@ def test_blind_refuses_a_missing_run(
     tmp_path: pathlib.Path, env: Env, caplog: pytest.LogCaptureFixture
 ) -> None:
     (env[0] / "out" / "wan-t2v" / "dog-b-s2" / "run.json").unlink()
-    with caplog.at_level(logging.WARNING), pytest.raises(judge.Refused, match="1 exp"):
+    with caplog.at_level(logging.WARNING), pytest.raises(Refused, match="1 exp"):
         do_blind(env, tmp_path / "o")
     assert "missing run wan-t2v dog-b-s2" in caplog.text
     assert not (tmp_path / "o").exists()
@@ -595,19 +596,19 @@ def test_unscored() -> None:
 
 
 def test_blind_refuses_an_arm_with_no_runs(tmp_path: pathlib.Path, env: Env) -> None:
-    with pytest.raises(judge.Refused, match="no scored run"):
+    with pytest.raises(Refused, match="no scored run"):
         do_blind(env, tmp_path / "o", arms=("h3-t2v", "h3-i2v"), allow_missing=True)
 
 
 def test_blind_refuses_an_arm_not_in_the_arms_file(
     tmp_path: pathlib.Path, env: Env
 ) -> None:
-    with pytest.raises(judge.Refused, match="not arms"):
+    with pytest.raises(Refused, match="not arms"):
         do_blind(env, tmp_path / "o", arms=("h3-t2v", "ltx-t2v"))
 
 
 def test_blind_refuses_an_unknown_clip(tmp_path: pathlib.Path, env: Env) -> None:
-    with pytest.raises(judge.Refused, match="dog-z"):
+    with pytest.raises(Refused, match="dog-z"):
         do_blind(env, tmp_path / "o", clips=("dog-z",))
 
 
@@ -616,7 +617,7 @@ def test_load_prompts_refuses_an_empty_checklist(tmp_path: pathlib.Path) -> None
     bad["clips"][1]["checklist"] = []
     path = tmp_path / "p.json"
     path.write_text(json.dumps(bad))
-    with pytest.raises(judge.Refused, match="empty checklist"):
+    with pytest.raises(Refused, match="empty checklist"):
         judge.load_prompts(path)
 
 
@@ -679,7 +680,7 @@ def test_ingest_bad_defect_type_refused(
 ) -> None:
     answers = good_answers(env, blind_dir)
     answers[min(answers)]["defects"][0]["type"] = written
-    with pytest.raises(judge.Refused, match="not in the fixed list"):
+    with pytest.raises(Refused, match="not in the fixed list"):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert all_files(scores_of(env)) == []
 
@@ -697,7 +698,7 @@ def test_ingest_unknown_id_refused(
 ) -> None:
     answers = good_answers(env, blind_dir)
     answers["zzzzzz"] = good_entry(3, 3)
-    with pytest.raises(judge.Refused, match="zzzzzz"):
+    with pytest.raises(Refused, match="zzzzzz"):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert all_files(scores_of(env)) == []
 
@@ -711,7 +712,7 @@ def test_ingest_duplicate_id_refused(
     entry = json.dumps(good_entry(3, 0))
     path = tmp_path / "answers.json"
     path.write_text(text[:-1] + f', "{first}": {entry}}}')
-    with pytest.raises(judge.Refused, match=f"duplicate key '{first}'"):
+    with pytest.raises(Refused, match=f"duplicate key '{first}'"):
         do_ingest(blind_dir, path)
     assert all_files(scores_of(env)) == []
 
@@ -723,7 +724,7 @@ def test_ingest_duplicate_nested_key_refused(
     text = json.dumps(answers).replace('"true": true', '"true": true, "true": false', 1)
     path = tmp_path / "answers.json"
     path.write_text(text)
-    with pytest.raises(judge.Refused, match="duplicate key 'true'"):
+    with pytest.raises(Refused, match="duplicate key 'true'"):
         do_ingest(blind_dir, path)
     assert all_files(scores_of(env)) == []
 
@@ -733,7 +734,7 @@ def test_ingest_missing_item_refused(
 ) -> None:
     answers = good_answers(env, blind_dir)
     answers[min(answers)]["items"].pop()
-    with pytest.raises(judge.Refused, match="missing item 3"):
+    with pytest.raises(Refused, match="missing item 3"):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert all_files(scores_of(env)) == []
 
@@ -743,7 +744,7 @@ def test_ingest_duplicate_item_refused(
 ) -> None:
     answers = good_answers(env, blind_dir)
     answers[min(answers)]["items"][2]["n"] = 1
-    with pytest.raises(judge.Refused, match="item 1 more than once"):
+    with pytest.raises(Refused, match="item 1 more than once"):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert all_files(scores_of(env)) == []
 
@@ -769,7 +770,7 @@ def test_ingest_bad_item_refused(
 ) -> None:
     answers = good_answers(env, blind_dir)
     answers[min(answers)]["items"][0].update(change)
-    with pytest.raises(judge.Refused, match=match):
+    with pytest.raises(Refused, match=match):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert all_files(scores_of(env)) == []
 
@@ -778,7 +779,7 @@ def test_ingest_bad_item_refused(
 def test_ingest_bad_shape_refused(
     tmp_path: pathlib.Path, env: Env, blind_dir: pathlib.Path, answers: object
 ) -> None:
-    with pytest.raises(judge.Refused):
+    with pytest.raises(Refused):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert all_files(scores_of(env)) == []
 
@@ -788,7 +789,7 @@ def test_ingest_entry_with_unknown_field_refused(
 ) -> None:
     answers = good_answers(env, blind_dir)
     answers[min(answers)]["score"] = 10
-    with pytest.raises(judge.Refused, match="score"):
+    with pytest.raises(Refused, match="score"):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
 
 
@@ -797,7 +798,7 @@ def test_ingest_not_json_refused(
 ) -> None:
     path = tmp_path / "answers.json"
     path.write_text("Here is the JSON: {")
-    with pytest.raises(judge.Refused, match="JSON"):
+    with pytest.raises(Refused, match="JSON"):
         do_ingest(blind_dir, path)
 
 
@@ -807,7 +808,7 @@ def test_ingest_incomplete_clip_refused(
     answers = good_answers(env, blind_dir)
     dropped = min(answers)
     del answers[dropped]
-    with pytest.raises(judge.Refused, match=f"no answer for {dropped}"):
+    with pytest.raises(Refused, match=f"no answer for {dropped}"):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert all_files(scores_of(env)) == []
 
@@ -821,7 +822,7 @@ def test_ingest_one_bad_id_writes_nothing(
     }
     last = ids_for(env, blind_dir, "dog-b")[-1]
     answers[last]["defects"].append({"type": "nope", "frame": "s01", "note": ""})
-    with pytest.raises(judge.Refused):
+    with pytest.raises(Refused):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert all_files(scores_of(env)) == []
 
@@ -832,7 +833,7 @@ def test_ingest_refuses_a_clip_remade_after_blind(
     answers = good_answers(env, blind_dir)
     run = load_key(env, blind_dir)["runs"][max(answers)]
     pathlib.Path(run["clip_path"]).write_bytes(b"remade")
-    with pytest.raises(judge.Refused, match="changed since the blind run"):
+    with pytest.raises(Refused, match="changed since the blind run"):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert all_files(scores_of(env)) == []
 
@@ -843,7 +844,7 @@ def test_ingest_refuses_a_clip_that_is_gone(
     answers = good_answers(env, blind_dir)
     run = load_key(env, blind_dir)["runs"][max(answers)]
     pathlib.Path(run["clip_path"]).unlink()
-    with pytest.raises(judge.Refused, match="is gone"):
+    with pytest.raises(Refused, match="is gone"):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert all_files(scores_of(env)) == []
 
@@ -865,7 +866,7 @@ def test_ingest_accepts_the_first_key_format(
 ) -> None:
     answers = write_answers(tmp_path, good_answers(env, blind_dir))
     key = old_layout(env, blind_dir)
-    with pytest.raises(judge.Refused, match="pass --key"):
+    with pytest.raises(Refused, match="pass --key"):
         do_ingest(blind_dir, answers, root=env[0])
     written = do_ingest(blind_dir, answers, key_path=key, root=env[0])
     assert len(written) == 4
@@ -880,7 +881,7 @@ def test_ingest_first_key_format_still_rehashes(
     run = json.loads(key.read_text())["runs"][min(answers)]
     clip = env[0] / "out" / run["arm"] / f"dog-a-s{run['seed']}" / "clip.mp4"
     clip.write_bytes(b"remade")
-    with pytest.raises(judge.Refused, match="changed since the blind run"):
+    with pytest.raises(Refused, match="changed since the blind run"):
         do_ingest(
             blind_dir, write_answers(tmp_path, answers), key_path=key, root=env[0]
         )
@@ -892,7 +893,7 @@ def test_ingest_refuses_scores_outside_the_root(
 ) -> None:
     answers = write_answers(tmp_path, good_answers(env, blind_dir))
     elsewhere = tmp_path / "elsewhere"
-    with pytest.raises(judge.Refused, match="--force-scores-root"):
+    with pytest.raises(Refused, match="--force-scores-root"):
         do_ingest(blind_dir, answers, scores_root=elsewhere)
     assert not elsewhere.exists()
     written = do_ingest(
@@ -910,7 +911,7 @@ def test_ingest_overwrite_refused_and_writes_nothing(
     existing = scores_of(env) / run["arm"] / f"dog-a-s{run['seed']}.json"
     existing.parent.mkdir(parents=True)
     existing.write_text("old")
-    with pytest.raises(judge.Refused, match="--overwrite"):
+    with pytest.raises(Refused, match="--overwrite"):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert all_files(scores_of(env)) == [existing]
     assert existing.read_text() == "old"
@@ -1201,7 +1202,7 @@ def test_image_blind_refuses_an_image_unlike_its_run_json(
 ) -> None:
     image = image_env[0] / "out" / "qwen-image-edit" / "plain-s2" / "image.png"
     image.write_bytes(png_bytes((8, 8), (1, 2, 3)))
-    with pytest.raises(judge.Refused, match="not the image its run.json records"):
+    with pytest.raises(Refused, match="not the image its run.json records"):
         image_blind(image_env, tmp_path / "blind")
     assert not (tmp_path / "blind").exists()
 
@@ -1210,7 +1211,7 @@ def test_image_blind_refuses_an_input_that_is_not_the_pinned_one(
     tmp_path: pathlib.Path, image_env: Env
 ) -> None:
     (image_env[0] / "ref" / "imagegen" / "face.jpg").write_bytes(b"another face")
-    with pytest.raises(judge.Refused, match="not the input the prompt pins"):
+    with pytest.raises(Refused, match="not the input the prompt pins"):
         image_blind(image_env, tmp_path / "blind")
     assert not (tmp_path / "blind").exists()
     assert not key_of(image_env, tmp_path / "blind").exists()
@@ -1219,7 +1220,7 @@ def test_image_blind_refuses_an_input_that_is_not_the_pinned_one(
 def test_image_blind_refuses_arms_from_two_files(
     tmp_path: pathlib.Path, image_env: Env
 ) -> None:
-    with pytest.raises(judge.Refused, match="not all arms of one arms file"):
+    with pytest.raises(Refused, match="not all arms of one arms file"):
         judge.blind(
             ["h3-t2v", "qwen-image-edit"], out=tmp_path / "b", root=image_env[0]
         )
@@ -1261,7 +1262,7 @@ def test_image_ingest_refuses_an_unknown_id(
         for i in key["order"]["plain"]
     }
     answers["zzzzzz"] = answers[key["order"]["plain"][0]]
-    with pytest.raises(judge.Refused, match="zzzzzz: not an id"):
+    with pytest.raises(Refused, match="zzzzzz: not an id"):
         do_ingest(out, write_answers(tmp_path, answers))
     assert not (image_env[0] / "scores").exists()
 
@@ -1280,7 +1281,7 @@ def test_image_ingest_refuses_an_image_remade_after_blind(
         }
         for i in ids
     }
-    with pytest.raises(judge.Refused, match="changed since the blind run"):
+    with pytest.raises(Refused, match="changed since the blind run"):
         do_ingest(out, write_answers(tmp_path, answers))
 
 
@@ -1337,7 +1338,7 @@ def test_image_blind_refuses_an_image_pillow_cannot_read(
     run = json.loads((out_dir / "run.json").read_text())
     run["output"]["sha256"] = sha(junk)
     (out_dir / "run.json").write_text(json.dumps(run))
-    with pytest.raises(judge.Refused, match="not an image Pillow can read"):
+    with pytest.raises(Refused, match="not an image Pillow can read"):
         image_blind(image_env, tmp_path / "blind")
     assert not (tmp_path / "blind").exists()
 
@@ -1348,7 +1349,7 @@ def test_image_blind_refuses_an_arm_with_no_mode(
     cfg = json.loads(image_env[2].read_text())
     del cfg["arms"]["flux2-klein-4b-edit"]["mode"]
     image_env[2].write_text(json.dumps(cfg))
-    with pytest.raises(judge.Refused, match="is not t2i or edit"):
+    with pytest.raises(Refused, match="is not t2i or edit"):
         image_blind(image_env, tmp_path / "blind")
 
 
@@ -1366,7 +1367,7 @@ def test_image_ingest_refuses_a_blind_copy_changed_after_blind(
         }
         for i in ids
     }
-    with pytest.raises(judge.Refused, match=r"image.png changed since the blind run"):
+    with pytest.raises(Refused, match=r"image.png changed since the blind run"):
         do_ingest(out, write_answers(tmp_path, answers))
     assert not (image_env[0] / "scores").exists()
 
@@ -1590,7 +1591,7 @@ def test_ingest_refusal_names_file_clip_string_and_accepted_forms(
     first = min(answers)
     answers[first]["defects"][0]["type"] = "2 objects appear"
     path = write_answers(tmp_path, answers)
-    with pytest.raises(judge.Refused) as caught:
+    with pytest.raises(Refused) as caught:
         do_ingest(blind_dir, path)
     text = str(caught.value)
     assert str(path) in text
@@ -1609,12 +1610,12 @@ def test_ingest_accepted_forms_appear_once_and_only_for_a_defect_type(
     answers = good_answers(env, blind_dir)
     for entry in answers.values():
         entry["defects"][0]["type"] = "nonsense"
-    with pytest.raises(judge.Refused) as caught:
+    with pytest.raises(Refused) as caught:
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert str(caught.value).count("Accepted defect types") == 1
     answers = good_answers(env, blind_dir)
     answers["zzzzzz"] = good_entry(3, 3)
-    with pytest.raises(judge.Refused) as caught:
+    with pytest.raises(Refused) as caught:
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert "Accepted defect types" not in str(caught.value)
 
@@ -1755,7 +1756,7 @@ def test_ingest_refuses_the_template_example(
     answers = good_answers(env, blind_dir)
     first = min(answers)
     answers[first]["defects"][0] = {"type": 1, "frame": "...", "note": "..."}
-    with pytest.raises(judge.Refused, match="template's example"):
+    with pytest.raises(Refused, match="template's example"):
         do_ingest(blind_dir, write_answers(tmp_path, answers))
     assert all_files(scores_of(env)) == []
     # The template's own type is not a valid answer either.

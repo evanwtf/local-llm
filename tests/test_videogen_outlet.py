@@ -124,7 +124,7 @@ def test_gcx_flux_raises_on_a_nonzero_exit(monkeypatch: pytest.MonkeyPatch) -> N
     def fake_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args[0], 1, stdout=GCX_TRUNCATED, stderr="")
 
-    monkeypatch.setattr(outlet.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     with pytest.raises(outlet.OutletError, match="gcx exited 1: Invalid Influxdb"):
         outlet.gcx_flux("from(bucket: x)")
 
