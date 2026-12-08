@@ -37,6 +37,11 @@ from typing import Any
 import stack_agent_report as rep
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
+sys.path.insert(
+    0, str(pathlib.Path(__file__).resolve().parents[1] / "benchmarks" / "agent")
+)
+
+import results as results_mod
 
 import logs
 
@@ -116,7 +121,7 @@ def _row_key(row: dict[str, Any]) -> tuple[Any, ...]:
     return (row.get("started"), row.get("backend"), row.get("task"))
 
 
-def _key_multiset(rows: list[dict[str, Any]]) -> Counter:
+def _key_multiset(rows: list[dict[str, Any]]) -> Counter[tuple[Any, ...]]:
     """The multiset of row identities, for the head/cut cross-check."""
     return Counter(_row_key(r) for r in rows)
 
@@ -155,10 +160,10 @@ def pairs_by_task(sweeps: list[rep.Sweep]) -> list[tuple[str, float, float]]:
         for row in sweep.rows:
             bucket.setdefault(row.get("task") or "?", []).append(row)
     for task, task_rows in list(new.items()):
-        new[task] = rep.results_mod.compatible_subset(task_rows)
+        new[task] = results_mod.compatible_subset(task_rows)
         rep.log_if_unknown(rep.NEW_BACKEND, task, new[task])
     for task, task_rows in list(old.items()):
-        old[task] = rep.results_mod.compatible_subset(task_rows)
+        old[task] = results_mod.compatible_subset(task_rows)
         rep.log_if_unknown(rep.OLD_BACKEND, task, old[task])
     out = []
     for task in sorted(new):

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
@@ -232,7 +233,7 @@ def test_the_watchdog_reads_the_two_sources_separately(monkeypatch):
         calls.append(argv)
         return Out("kernel-line" if "-k" in argv else "earlyoom-line")
 
-    monkeypatch.setattr(ow.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     text = ow.read_journal("-10min")
     assert len(calls) == 2
     assert not any("-k" in c and "earlyoom.service" in c for c in calls)

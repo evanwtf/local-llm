@@ -26,7 +26,12 @@ import metal_knob as mk
 import metal_knob_ab as driver
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(
+    0, str(pathlib.Path(__file__).resolve().parents[1] / "benchmarks" / "agent")
+)
 
+import child
+import preflight
 from vault_neighbourhood import neighbourhood
 
 
@@ -480,7 +485,7 @@ def test_the_driver_refuses_an_odd_rep_count(tmp_path, monkeypatch) -> None:
     def explode(*a, **k):
         raise AssertionError("a refused run must not reach the machine")
 
-    monkeypatch.setattr(driver.child, "run", explode)
+    monkeypatch.setattr(child, "run", explode)
     rc = driver.main(
         [
             "gathered-heads",
@@ -761,12 +766,8 @@ def test_sweep_completes_its_setup_with_machine_and_arms_mocked(
     prompt.write_text("hello")
     out = tmp_path / "out"
 
-    monkeypatch.setattr(
-        driver.preflight, "acquire_lock", lambda *a, **k: (True, "test")
-    )
-    monkeypatch.setattr(
-        driver.preflight, "release_lock", lambda *a, **k: (True, "test")
-    )
+    monkeypatch.setattr(preflight, "acquire_lock", lambda *a, **k: (True, "test"))
+    monkeypatch.setattr(preflight, "release_lock", lambda *a, **k: (True, "test"))
     # check_admission returns an (on_count, off_count) tuple; run_meta indexes it.
     monkeypatch.setattr(driver, "check_admission", lambda *a, **k: (1, 0))
     arms: list[tuple] = []

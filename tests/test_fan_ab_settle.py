@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import time
 from collections.abc import Iterator
 
 import pytest
@@ -41,8 +42,8 @@ class FakeClock:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeClock]:
     c = FakeClock()
-    monkeypatch.setattr(fan_ab.time, "monotonic", c.monotonic)
-    monkeypatch.setattr(fan_ab.time, "sleep", c.sleep)
+    monkeypatch.setattr(time, "monotonic", c.monotonic)
+    monkeypatch.setattr(time, "sleep", c.sleep)
     yield c
 
 

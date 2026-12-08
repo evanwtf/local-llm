@@ -14,7 +14,7 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from videogen import batch, generate
+from videogen import batch, common, generate
 
 ORDER = [(c, s) for c in ("dog-a", "dog-b", "dog-c") for s in (1, 2, 3)]
 
@@ -132,7 +132,7 @@ def test_frames_already_made_from_this_clip_are_skipped(tmp_path: pathlib.Path) 
     clip = tmp_path / "out" / "h3-t2v" / "dog-b-s2" / "clip.mp4"
     stale = tmp_path / "frames-out" / "h3-t2v" / "dog-c-s3"
     for meta_dir, sha in (
-        (tmp_path / "frames-out" / "h3-t2v" / "dog-b-s2", generate.sha256(clip)),
+        (tmp_path / "frames-out" / "h3-t2v" / "dog-b-s2", common.sha256(clip)),
         (stale, "0" * 64),
     ):
         meta_dir.mkdir(parents=True, exist_ok=True)

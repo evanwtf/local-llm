@@ -55,11 +55,11 @@ def started(row: dict[str, Any]) -> dt.datetime | None:
 
 def split(
     rows: list[dict[str, Any]], moment: dt.datetime
-) -> tuple[list[dict], list[dict], list[dict]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """(before, after, undated). Undated rows are reported, never assigned."""
-    before: list[dict] = []
-    after: list[dict] = []
-    undated: list[dict] = []
+    before: list[dict[str, Any]] = []
+    after: list[dict[str, Any]] = []
+    undated: list[dict[str, Any]] = []
     for row in rows:
         when = started(row)
         if when is None:

@@ -33,6 +33,8 @@ import pathlib
 import sys
 import time
 import urllib.request
+from collections.abc import Sequence
+from typing import Any
 
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parent.parent / "benchmarks" / "agent")
@@ -47,7 +49,7 @@ import logs
 logger = logging.getLogger(__name__)
 
 
-def ablate(payload: dict, name: str) -> dict | None:
+def ablate(payload: dict[str, Any], name: str) -> dict[str, Any] | None:
     """One property removed. None when the payload has nothing to remove.
 
     A `None` is reported as skipped rather than run: an ablation that changed
@@ -126,7 +128,7 @@ ABLATIONS = (
 )
 
 
-def describe(payload: dict) -> str:
+def describe(payload: dict[str, Any]) -> str:
     messages = payload.get("messages") or []
     roles: dict[str, int] = {}
     for m in messages:
@@ -138,7 +140,9 @@ def describe(payload: dict) -> str:
     )
 
 
-def send(base_url: str, token: str, payload: dict, timeout: int) -> int | None:
+def send(
+    base_url: str, token: str, payload: dict[str, Any], timeout: int
+) -> int | None:
     """Generated tokens, or None when the engine did not report them."""
     body = dict(payload)
     # Streaming would need the delta counting `mtp_engagement` does; the
@@ -158,7 +162,7 @@ def send(base_url: str, token: str, payload: dict, timeout: int) -> int | None:
     return (answer.get("usage") or {}).get("completion_tokens")
 
 
-def run(args) -> int:
+def run(args: argparse.Namespace) -> int:
     logs.configure()
     log = pathlib.Path(args.server_log).expanduser()
     if not log.exists():
@@ -220,7 +224,7 @@ def run(args) -> int:
     return 0
 
 
-def parse_args(argv=None):
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--payload", required=True, help="a SHIM_DUMP capture")
     p.add_argument("--server-log", required=True)

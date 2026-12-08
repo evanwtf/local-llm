@@ -41,6 +41,7 @@ import re
 import subprocess
 import time
 from collections.abc import Callable, Iterable
+from typing import Any
 
 import staleness
 
@@ -128,7 +129,8 @@ def _fetch_json(url: str) -> object | None:
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read())
+            data: object = json.loads(resp.read())
+            return data
     except (OSError, ValueError):
         return None
 
@@ -326,7 +328,7 @@ def image_digest_local(ref: str, run: Runner = _run) -> str | None:
         return None
     repo = ref.rsplit(":", 1)[0] if ":" in ref.rsplit("/", 1)[-1] else ref
     for d in digests or []:
-        if d.startswith(repo + "@"):
+        if isinstance(d, str) and d.startswith(repo + "@"):
             return d.split("@", 1)[1]
     return None
 
@@ -722,7 +724,7 @@ def tag_engine_item(
     return Item(name, have, want, state, fix)
 
 
-def backend_items(backend: dict, run: Runner = _run) -> list[Item]:
+def backend_items(backend: dict[str, Any], run: Runner = _run) -> list[Item]:
     """The recipe, image and engine a backend declares. None declared, none
     checked."""
     items = []
@@ -842,7 +844,9 @@ def gate(
     return why
 
 
-def recipe_record(items: Iterable[Item], backend: dict) -> dict | None:
+def recipe_record(
+    items: Iterable[Item], backend: dict[str, Any]
+) -> dict[str, object] | None:
     """The recipe a server ran, for the rows' env: commit, state, upstream.
 
     A pinned recipe also carries its reason, so a reader of the ledger can
@@ -864,7 +868,7 @@ def recipe_record(items: Iterable[Item], backend: dict) -> dict | None:
     return None
 
 
-def facts_record(backend: str, items: Iterable[Item]) -> dict:
+def facts_record(backend: str, items: Iterable[Item]) -> dict[str, Any]:
     """What `server_facts.py` stores in the facts file for the client to check."""
     return {
         "backend": backend,
@@ -902,7 +906,7 @@ def parse_series_started_at(
 
 
 def check_facts(
-    facts: dict,
+    facts: dict[str, Any],
     backend: str | None,
     now: float | None = None,
     *,

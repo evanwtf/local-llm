@@ -39,8 +39,12 @@ SHELL_B = ROOT / "vault" / "restart_between_trials_armB.sh"
 
 for sub in ("scripts", "scripts/lib", "benchmarks/agent"):
     sys.path.insert(0, str(ROOT / sub))
+sys.path.insert(
+    0, str(pathlib.Path(__file__).resolve().parents[1] / "benchmarks" / "agent")
+)
 
 import equiv
+import preflight
 import restart_between_trials as driver
 import wait_ready
 
@@ -126,12 +130,8 @@ def _port(
     """
     home = tmp_path / "home"
     monkeypatch.setattr(driver, "port_answers", lambda *a, **k: True)
-    monkeypatch.setattr(
-        driver.preflight, "acquire_lock", lambda *a, **k: (True, "ours")
-    )
-    monkeypatch.setattr(
-        driver.preflight, "release_lock", lambda *a, **k: (True, "released")
-    )
+    monkeypatch.setattr(preflight, "acquire_lock", lambda *a, **k: (True, "ours"))
+    monkeypatch.setattr(preflight, "release_lock", lambda *a, **k: (True, "released"))
     monkeypatch.setattr(driver, "kv_prefix_audit", lambda *a, **k: None)
     monkeypatch.setattr(
         wait_ready, "ready", equiv.own_server_barrier(out, f"port{arm}")

@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 AGENT = ROOT / "benchmarks" / "agent"
@@ -75,7 +76,9 @@ def run_tests(tree: pathlib.Path, command: str, tests: list[str]) -> dict[str, i
     return got
 
 
-def source_for(cfg: dict, task: dict, override: pathlib.Path | None) -> pathlib.Path:
+def source_for(
+    cfg: dict[str, Any], task: dict[str, Any], override: pathlib.Path | None
+) -> pathlib.Path:
     if override is not None:
         return override
     target = harness.task_target(cfg, task)
@@ -106,8 +109,12 @@ def _passes(got: dict[str, int]) -> bool:
 
 
 def _check_hidden(
-    task: dict, source: pathlib.Path, tree: pathlib.Path, command: str, ref: str
-) -> tuple[dict, list[str]]:
+    task: dict[str, Any],
+    source: pathlib.Path,
+    tree: pathlib.Path,
+    command: str,
+    ref: str,
+) -> tuple[dict[str, Any], list[str]]:
     """Hide, prove hidden, and run the held-out tests twice at the reference."""
     hidden = task["hidden_tests"]
     why = []
@@ -131,12 +138,12 @@ def _check_hidden(
     }, why
 
 
-def _drop(task: dict) -> list[str]:
+def _drop(task: dict[str, Any]) -> list[str]:
     """Names the task strips from its held-out file's imports (#801)."""
     return list(task.get("hidden_drop_imports") or [])
 
 
-def visible_text(task: dict, tree: pathlib.Path) -> str:
+def visible_text(task: dict[str, Any], tree: pathlib.Path) -> str:
     """Everything the agent can read that could name an API: the prompt and
     every Python file in its tree, tests and source alike."""
     parts = [task["prompt"]]
@@ -147,7 +154,11 @@ def visible_text(task: dict, tree: pathlib.Path) -> str:
 
 
 def unseen(
-    task: dict, source: pathlib.Path, tree: pathlib.Path, ref: str, project: set[str]
+    task: dict[str, Any],
+    source: pathlib.Path,
+    tree: pathlib.Path,
+    ref: str,
+    project: set[str],
 ) -> dict[str, list[str]]:
     """replay.unseen_api for this task, on the tree as the agent gets it.
 
@@ -161,7 +172,9 @@ def unseen(
     return replay.unseen_api(hidden, visible_text(task, tree), project)
 
 
-def verify(cfg: dict, task: dict, source: pathlib.Path, work: pathlib.Path) -> dict:
+def verify(
+    cfg: dict[str, Any], task: dict[str, Any], source: pathlib.Path, work: pathlib.Path
+) -> dict[str, Any]:
     """Every number for one task's row, and whether the task is valid."""
     if errors := replay.validate(task):
         return {"task": task["name"], "valid": False, "why": "; ".join(errors)}
@@ -174,7 +187,7 @@ def verify(cfg: dict, task: dict, source: pathlib.Path, work: pathlib.Path) -> d
     if failed := sync(tree):
         return {"task": task["name"], "valid": False, "why": failed}
     why = []
-    got: dict = {"task": task["name"]}
+    got: dict[str, Any] = {"task": task["name"]}
     ref = None
     project = replay.project_names(tree)
     if "hidden_tests" in task:
@@ -232,7 +245,7 @@ def _counted(c: dict[str, int]) -> str:
     return f"{c['passed']} passed, {c['failed']} failed, {c['errors']} errors"
 
 
-def row(got: dict) -> str:
+def row(got: dict[str, Any]) -> str:
     if "commit" not in got:
         return f"| {got['task']} | - | - | - | - | - | - | - | INVALID: {got['why']} |"
     c, a = got["at_commit"], got["after"]

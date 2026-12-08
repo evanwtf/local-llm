@@ -228,7 +228,7 @@ def test_the_export_call_is_standalone(monkeypatch, tmp_path) -> None:
         seen["argv"], seen["cwd"] = argv, kw.get("cwd")
         return subprocess.CompletedProcess(argv, 0, json.dumps(export_for("/w")), "")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     got = run.opencode_session_export(STREAM_2_0_29, tmp_path)
     assert seen["argv"] == ["opencode", "session", "export", "--standalone", "ses_T"]
     assert seen["cwd"] == tmp_path
@@ -237,7 +237,7 @@ def test_the_export_call_is_standalone(monkeypatch, tmp_path) -> None:
 
 def test_a_failed_export_is_none(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(
-        run.subprocess,
+        subprocess,
         "run",
         lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "boom"),
     )

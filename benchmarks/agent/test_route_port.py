@@ -67,8 +67,10 @@ def test_a_declared_upstream_resolves_the_route(tmp_path):
         "base_url": "http://127.0.0.1:8101",
         "engine_url": "http://127.0.0.1:8000",
     }
+    port = run.route_query_port(backend)
+    assert port is not None
     route = ds4_route.route_for(
-        run.route_query_port(backend),
+        port,
         record_path=_record(tmp_path),
         live_pid=lambda port: 4242,
     )
@@ -77,8 +79,10 @@ def test_a_declared_upstream_resolves_the_route(tmp_path):
 
 def test_an_undeclared_upstream_still_reads_unrecorded(tmp_path):
     backend = {"base_url": "http://127.0.0.1:8101"}
+    port = run.route_query_port(backend)
+    assert port is not None
     route = ds4_route.route_for(
-        run.route_query_port(backend),
+        port,
         record_path=_record(tmp_path),
         live_pid=lambda port: 4242,
     )
@@ -92,8 +96,10 @@ def test_the_pid_check_is_untouched_by_the_declaration(tmp_path):
         "base_url": "http://127.0.0.1:8101",
         "engine_url": "http://127.0.0.1:8000",
     }
+    port = run.route_query_port(backend)
+    assert port is not None
     route = ds4_route.route_for(
-        run.route_query_port(backend),
+        port,
         record_path=_record(tmp_path, pid=999),
         live_pid=lambda port: 4242,
     )

@@ -34,6 +34,7 @@ import signal
 import subprocess
 import sys
 import time
+from typing import Any
 
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parents[1] / "benchmarks" / "agent")
@@ -127,7 +128,7 @@ def _port_free(port: int) -> bool:
     return True
 
 
-def load_one(tree: pathlib.Path, model: pathlib.Path, port: int) -> dict:
+def load_one(tree: pathlib.Path, model: pathlib.Path, port: int) -> dict[str, Any]:
     """Load one model with the PLE sidecar, record resident GiB, tear down.
 
     Returns a row: {model, size_gib, resident_gib, ready, error}. `ready` is

@@ -114,3 +114,30 @@ def reason_code(reason: object) -> str:
         return "count_failed"
     m = re.match(r"([a-z_]+):", text)
     return m.group(1) if m and m.group(1) in EXTEND_CODES else "other"
+
+
+__all__ = [
+    "A14B_ARM",
+    "A14B_UNIT",
+    "CLIPS_DIR",
+    "COUNT_FAILED_PREFIX",
+    "EXTEND_CODES",
+    "FASTWAN_ARM",
+    "FASTWAN_UNIT",
+    "FAST_ARMS_FILE",
+    "LOG_NAME",
+    "OVER_CAP_PREFIX",
+    "REWRITE_FAILED",
+    "REWRITE_MODEL",
+    "REWRITE_OFF",
+    "REWRITE_OK",
+    "REWRITE_PORT",
+    "REWRITE_UNIT",
+    "VIDEO_ARM",
+    "VIDEO_UNITS",
+    "VideoUnit",
+    "arm_for_unit",
+    "fastwan_server",
+    "reason_code",
+    "video_server",
+]

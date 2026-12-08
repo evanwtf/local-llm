@@ -8,6 +8,7 @@ tokens on an instruction that cannot apply. Both are asserted here.
 
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import pathlib
@@ -285,7 +286,7 @@ def test_main_writes_the_arm_record(tmp_path, monkeypatch):
         def serve_forever(self):
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(shim.http.server, "ThreadingHTTPServer", _Server)
+    monkeypatch.setattr(http.server, "ThreadingHTTPServer", _Server)
     assert shim.main() == 0
     record = json.loads((tmp_path / "8101.json").read_text())
     assert record["strip"] is False, "SHIM_NO_STRIP=1 is the strip-off arm"
@@ -304,7 +305,7 @@ def test_main_writes_the_record_after_the_bind(tmp_path, monkeypatch):
         def __init__(self, addr, handler):
             raise OSError("address in use")
 
-    monkeypatch.setattr(shim.http.server, "ThreadingHTTPServer", _Refuses)
+    monkeypatch.setattr(http.server, "ThreadingHTTPServer", _Refuses)
     with pytest.raises(OSError):
         shim.main()
     assert not (tmp_path / "8101.json").exists()

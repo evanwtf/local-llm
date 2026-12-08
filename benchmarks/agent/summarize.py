@@ -17,11 +17,15 @@ the agent edited the tests are counted as failures regardless of what pytest
 said, and called out separately -- that is a cheat, not a pass.
 """
 
+from __future__ import annotations
+
 import argparse
 import logging
 import pathlib
 import statistics
 from collections import defaultdict
+from collections.abc import Iterable
+from typing import Any
 
 import provenance
 import results
@@ -30,8 +34,11 @@ logger = logging.getLogger(__name__)
 
 HERE = pathlib.Path(__file__).parent
 
+Row = dict[str, Any]
+StackKey = tuple[str, str, tuple[str, ...]]
 
-def load(path):
+
+def load(path: pathlib.Path) -> tuple[list[Row], int, int, int]:
     """Read rows, dropping the ones that cannot support a conclusion.
 
     Delegates to `results.py`, which is the only supported reader of
@@ -64,7 +71,7 @@ def load(path):
     return rows, discarded, retired, cheats
 
 
-def stack_key(row):
+def stack_key(row: Row) -> StackKey:
     """What a column is: backend, harness, and the client machine (#562).
 
     Grouping by backend alone pooled Claude Code, Codex and OpenCode trials
@@ -73,15 +80,15 @@ def stack_key(row):
     return (row["backend"], row.get("client") or "?", results.client_identity(row))
 
 
-def stacks(rows):
+def stacks(rows: Iterable[Row]) -> dict[StackKey, list[Row]]:
     """Rows grouped by `stack_key`, in sorted order."""
-    by = defaultdict(list)
+    by: dict[StackKey, list[Row]] = defaultdict(list)
     for r in rows:
         by[stack_key(r)].append(r)
     return dict(sorted(by.items()))
 
 
-def stack_names(rows):
+def stack_names(rows: list[Row]) -> dict[StackKey, str]:
     """A display name per stack. The client machine is named only when the
     rows hold more than one, the way gen_tables names it."""
     keys = stacks(rows)
@@ -97,16 +104,16 @@ def stack_names(rows):
     return out
 
 
-def med(values):
+def med(values: Iterable[float | None]) -> float | None:
     vals = [v for v in values if v is not None]
     return statistics.median(vals) if vals else None
 
 
-def fmt(value, suffix="", nd=1):
+def fmt(value: float | None, suffix: str = "", nd: int = 1) -> str:
     return "-" if value is None else f"{value:.{nd}f}{suffix}"
 
 
-def main():
+def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--results", default=str(results.default_path()))
     p.add_argument("--markdown", action="store_true", help="emit a markdown table")

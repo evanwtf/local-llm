@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import batch as batchlib
+import ds4_server
 import strip_ab_report
 import strip_toggle_ab
 import targets_ab
@@ -76,9 +77,9 @@ def test_a_dry_run_starts_nothing_and_stops_nothing(tmp_path, monkeypatch) -> No
         raise AssertionError("a dry run must not touch the machine")
 
     monkeypatch.setattr(tool_shim, "serving", explode)
-    monkeypatch.setattr(targets_ab.ds4_server, "serving", explode)
-    monkeypatch.setattr(targets_ab.batchlib, "machine", explode)
-    monkeypatch.setattr(targets_ab.batchlib, "run_one", explode)
+    monkeypatch.setattr(ds4_server, "serving", explode)
+    monkeypatch.setattr(batchlib, "machine", explode)
+    monkeypatch.setattr(batchlib, "run_one", explode)
     monkeypatch.setattr(targets_ab, "sync_targets", explode)
 
     manifest = tmp_path / "m.jsonl"

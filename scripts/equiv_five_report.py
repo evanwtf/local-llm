@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import pathlib
 import sys
+from collections.abc import Collection
+from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 for sub in ("scripts", "scripts/lib", "benchmarks/agent"):
@@ -60,7 +62,7 @@ def run_flags_only(argv: list[str]) -> list[str]:
     raise AssertionError(f"no run.py in argv: {argv}")
 
 
-def verdict(name: str, shell_only, port_only) -> str:
+def verdict(name: str, shell_only: Collection[Any], port_only: Collection[Any]) -> str:
     if not shell_only and not port_only:
         return f"{name}: IDENTICAL (empty canonical diff)"
     bits = []
@@ -155,7 +157,7 @@ def report_greedy_mtp() -> None:
 # ---------------------------------------------------------------- strip_toggle
 
 
-def _batch(driver_backend: str, driver_prefix: str):
+def _batch(driver_backend: str, driver_prefix: str) -> batchlib.Batch:
     return batchlib.Batch(
         repo=REPO,
         results=pathlib.Path("out") / "results.jsonl",

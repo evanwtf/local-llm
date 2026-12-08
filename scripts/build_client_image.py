@@ -27,6 +27,7 @@ import json
 import pathlib
 import platform
 import subprocess
+from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 CONTEXT = REPO / "docker" / "opencode-client"
@@ -90,7 +91,7 @@ def check_pins(
     ]
 
 
-def _run(argv: list[str], **kw) -> subprocess.CompletedProcess:
+def _run(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, capture_output=True, text=True, check=False, **kw)
 
 

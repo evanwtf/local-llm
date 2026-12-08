@@ -8,6 +8,7 @@ by hand.
 
 from __future__ import annotations
 
+import results
 import sizing
 
 
@@ -124,7 +125,7 @@ def test_the_default_ledger_is_this_machines(monkeypatch, tmp_path):
     an absent ledger reads as empty, so every published cell went missing."""
     ledger = tmp_path / "results.jsonl"
     seen: list[object] = []
-    monkeypatch.setattr(sizing.results, "default_path", lambda: ledger)
+    monkeypatch.setattr(results, "default_path", lambda: ledger)
     monkeypatch.setattr(sizing, "report", lambda path: seen.append(path))
     assert sizing.main([]) == 0
     assert seen == [ledger]

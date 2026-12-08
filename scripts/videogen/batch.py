@@ -69,6 +69,7 @@ from videogen.common import (
     DEFAULT_ROOT,
     IMAGE_INPUTS_ROOT,
     InsideRepo,
+    Refused,
     refuse_inside_repo,
     sha256,
 )
@@ -237,7 +238,7 @@ def run_batch(
     if arms_file is None:
         try:
             arms_file = generate.find_arms_file(arm)
-        except generate.Refused as err:
+        except Refused as err:
             logger.error("%s", err)
             return generate.REFUSED
     arms = generate.load_json(arms_file)
@@ -291,7 +292,7 @@ def run_batch(
                     arms_file=arms_file,
                     inputs_root=inputs_root,
                 )
-            except (generate.Refused, ValueError, TypeError, KeyError) as err:
+            except (Refused, ValueError, TypeError, KeyError) as err:
                 logger.error("%s", err)
                 status = generate.REFUSED
                 break

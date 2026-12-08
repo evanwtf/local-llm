@@ -26,7 +26,7 @@ def test_the_query_carries_the_configured_head(monkeypatch: pytest.MonkeyPatch) 
         argvs.append(argv)
         return subprocess.CompletedProcess(argv, 0, stdout='"12.5"\n', stderr="")
 
-    monkeypatch.setattr(gu.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     assert gu.prometheus_p90() == 12.5
     query = argvs[0][argvs[0].index("-d") + 2]
     assert query == (
@@ -47,7 +47,7 @@ def test_an_unnamed_head_is_a_loud_unknown_not_a_query(
     def refuse(*_: Any, **__: Any) -> None:
         raise AssertionError("queried Prometheus with no head name")
 
-    monkeypatch.setattr(gu.subprocess, "run", refuse)
+    monkeypatch.setattr(subprocess, "run", refuse)
     with caplog.at_level(logging.WARNING):
         assert gu.prometheus_p90() is None
     assert "LOCAL_LLM_DGX_HEAD" in caplog.text

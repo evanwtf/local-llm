@@ -24,6 +24,8 @@ import signal
 import subprocess
 import tempfile
 import time
+from collections.abc import Mapping, Sequence
+from typing import IO
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +87,9 @@ def cgroup_oom_kills(root: pathlib.Path = CGROUP_ROOT) -> int | None:
     return None
 
 
-def default_client_cap_gib(env=None, root: pathlib.Path = CGROUP_ROOT) -> float:
+def default_client_cap_gib(
+    env: Mapping[str, str] | None = None, root: pathlib.Path = CGROUP_ROOT
+) -> float:
     """The client watcher's cap in GiB; 0 means the watcher is off.
 
     An explicit `LOCAL_LLM_CLIENT_MEM_CAP_GIB` wins. Inside a cgroup with a
@@ -229,7 +233,13 @@ def sample_tree_rss_gib(pid: int) -> float:
     return tree_rss_gib(pid, _rss_kib_by_pid())
 
 
-def run_capped(cmd, cwd, timeout, cap_gib, env=None):
+def run_capped(
+    cmd: Sequence[str],
+    cwd: str | pathlib.Path | None,
+    timeout: float,
+    cap_gib: float | None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], float, bool]:
     """subprocess.run, but killed if the process tree exceeds `cap_gib`.
 
     Returns (CompletedProcess-like, peak_gib, killed_for_memory).
@@ -250,7 +260,15 @@ def run_capped(cmd, cwd, timeout, cap_gib, env=None):
         return _run_capped_spooled(cmd, cwd, timeout, cap_gib, env, out_f, err_f)
 
 
-def _run_capped_spooled(cmd, cwd, timeout, cap_gib, env, out_f, err_f):
+def _run_capped_spooled(
+    cmd: Sequence[str],
+    cwd: str | pathlib.Path | None,
+    timeout: float,
+    cap_gib: float | None,
+    env: Mapping[str, str] | None,
+    out_f: IO[str],
+    err_f: IO[str],
+) -> tuple[subprocess.CompletedProcess[str], float, bool]:
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,

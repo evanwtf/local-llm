@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import subprocess
 import sys
 import types
 
@@ -82,7 +83,7 @@ def test_the_machine_reports_plausible_die_temperatures():
 def test_fan_rpm_is_absent_rather_than_wrong_when_fancontrol_fails(monkeypatch):
     """A missing tool must not put a fabricated speed next to a temperature."""
     monkeypatch.setattr(
-        thermals.subprocess,
+        subprocess,
         "run",
         lambda *a, **k: types.SimpleNamespace(returncode=1, stdout="", stderr="no"),
     )
@@ -91,7 +92,7 @@ def test_fan_rpm_is_absent_rather_than_wrong_when_fancontrol_fails(monkeypatch):
 
 def test_fan_rpm_survives_garbage_output(monkeypatch):
     monkeypatch.setattr(
-        thermals.subprocess,
+        subprocess,
         "run",
         lambda *a, **k: types.SimpleNamespace(
             returncode=0, stdout="not json", stderr=""
@@ -110,7 +111,7 @@ def test_fan_rpm_reports_each_fan_and_the_maximum(monkeypatch):
         }
     )
     monkeypatch.setattr(
-        thermals.subprocess,
+        subprocess,
         "run",
         lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=payload, stderr=""),
     )
@@ -124,7 +125,7 @@ def test_a_stopped_fan_is_zero_not_missing(monkeypatch):
     """Idle Apple Silicon genuinely stops its fans; 0 is a reading."""
     payload = json.dumps({"fans": [{"index": 0, "actual_rpm": 0, "mode": "auto"}]})
     monkeypatch.setattr(
-        thermals.subprocess,
+        subprocess,
         "run",
         lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=payload, stderr=""),
     )
@@ -179,7 +180,7 @@ def test_gpu_thermals_absent_when_nvidia_smi_is_missing(monkeypatch):
 def test_gpu_thermals_absent_on_nonzero_exit(monkeypatch):
     monkeypatch.setattr(thermals, "NVIDIA", "/usr/bin/nvidia-smi")
     monkeypatch.setattr(
-        thermals.subprocess,
+        subprocess,
         "run",
         lambda *a, **k: types.SimpleNamespace(returncode=9, stdout="", stderr="err"),
     )

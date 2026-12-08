@@ -45,6 +45,7 @@ import signal
 import sys
 import tomllib
 import urllib.parse
+from collections.abc import Sequence
 from typing import Any, TypeGuard
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -516,7 +517,9 @@ PROJECT_ENV = "/opt/harness-venv"
 
 
 def mount_args(
-    home: pathlib.Path, mounts=MOUNTS, sources: dict[str, pathlib.Path] | None = None
+    home: pathlib.Path,
+    mounts: Sequence[tuple[str, str]] = MOUNTS,
+    sources: dict[str, pathlib.Path] | None = None,
 ) -> list[str]:
     """`-v host:container` for each mount, same relative path under HOME.
 
@@ -532,7 +535,9 @@ def mount_args(
     return out
 
 
-def missing_mounts(home: pathlib.Path, mounts=MOUNTS) -> list[str]:
+def missing_mounts(
+    home: pathlib.Path, mounts: Sequence[tuple[str, str]] = MOUNTS
+) -> list[str]:
     """Which mounts do not exist on the host, so the failure is named early."""
     return [rel for rel, _ in mounts if not (home / rel).exists()]
 
@@ -573,7 +578,11 @@ def translate_paths(command: list[str], home: pathlib.Path) -> list[str]:
 OUTPUT_OPTIONS = ("--results", "--client-log", "--solutions")
 
 
-def lost_outputs(command: list[str], home: pathlib.Path, mounts=MOUNTS) -> list[str]:
+def lost_outputs(
+    command: list[str],
+    home: pathlib.Path,
+    mounts: Sequence[tuple[str, str]] = MOUNTS,
+) -> list[str]:
     """Output options whose path the container deletes when it exits.
 
     An absolute path outside every read-write mount lives only in the
@@ -632,7 +641,7 @@ def container_argv(
     volumes: list[str] | tuple[str, ...] = (),
     mem_limit_gib: float | None = DEFAULT_MEM_LIMIT_GIB,
     name: str | None = None,
-    mounts=MOUNTS,
+    mounts: Sequence[tuple[str, str]] = MOUNTS,
     sources: dict[str, pathlib.Path] | None = None,
 ) -> list[str]:
     """`docker run` with a trial's posture: user, privileges, mounts, limit.

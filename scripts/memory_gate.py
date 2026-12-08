@@ -43,6 +43,7 @@ import re
 import subprocess
 import sys
 import time
+from typing import TextIO
 
 GIB = 1024 * 1024  # /proc/meminfo is in kB
 BYTES_PER_GIB = 1024**3
@@ -163,7 +164,7 @@ def gate(
     timeout: float,
     interval: float,
     settle_readings: int,
-    out=sys.stdout,
+    out: TextIO = sys.stdout,
 ) -> bool:
     """True once memory is above the floor and has stopped falling.
 

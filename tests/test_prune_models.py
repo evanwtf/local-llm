@@ -14,6 +14,9 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
+import shutil
+import subprocess
+
 import prune_models as pm
 
 
@@ -127,12 +130,12 @@ def test_an_ollama_entry_never_touches_the_filesystem(monkeypatch) -> None:
         calls.append(cmd)
         return Result()
 
-    monkeypatch.setattr(pm.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
 
     def explode(*a, **k):  # pragma: no cover - must never be reached
         raise AssertionError("rmtree called for an Ollama model")
 
-    monkeypatch.setattr(pm.shutil, "rmtree", explode)
+    monkeypatch.setattr(shutil, "rmtree", explode)
 
     entry = next(e for e in pm.PLAN if e.name == "ornith-35b-retired")
     assert pm.remove(entry, dry_run=False) is True
@@ -145,7 +148,7 @@ def test_a_failed_ollama_rm_is_reported_not_swallowed(monkeypatch) -> None:
         stdout = ""
         stderr = "model not found"
 
-    monkeypatch.setattr(pm.subprocess, "run", lambda *a, **k: Result())
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: Result())
     entry = next(e for e in pm.PLAN if e.name == "ornith-35b-retired")
     assert pm.remove(entry, dry_run=False) is False
 
@@ -224,7 +227,7 @@ def _ps_returning(lines: list[str], monkeypatch) -> None:
         stdout = "PID COMMAND\n" + "\n".join(lines)
         stderr = ""
 
-    monkeypatch.setattr(pm.subprocess, "run", lambda *a, **k: Result())
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: Result())
 
 
 def test_an_rsync_of_the_ollama_store_is_detected(monkeypatch) -> None:

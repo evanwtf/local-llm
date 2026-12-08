@@ -36,7 +36,7 @@ import pathlib
 import re
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -232,7 +232,13 @@ def latest_versions(offline: bool = False) -> dict[str, str | None]:
             cached = {}
     fresh = time.time() - cached.get("fetched_at", 0) < CACHE_TTL_SECONDS
     if offline or fresh:
-        return cached.get("versions", {})
+        cached_versions = cached.get("versions", {})
+        if not isinstance(cached_versions, dict):
+            return {}
+        return {
+            str(k): (v if isinstance(v, str) else None)
+            for k, v in cached_versions.items()
+        }
 
     versions: dict[str, str | None] = {}
     for name, (_argv, repo) in TOOLS.items():
@@ -314,7 +320,11 @@ NOTIFY_REASONS = (
 )
 
 
-def interesting_notifications(items, repos, reasons=NOTIFY_REASONS):
+def interesting_notifications(
+    items: Iterable[dict[str, Any]] | None,
+    repos: Collection[str],
+    reasons: Collection[str] = NOTIFY_REASONS,
+) -> list[dict[str, Any]]:
     """Notifications from repos this project depends on, ranked by directness.
 
     **Read items are kept.** The ds4 mention that mattered arrived by email and

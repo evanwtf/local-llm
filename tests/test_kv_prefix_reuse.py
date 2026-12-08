@@ -32,6 +32,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
+import subprocess
+
 import kv_prefix_reuse as kpr
 
 
@@ -384,7 +386,7 @@ def test_start_server_wipes_the_kv_dir(monkeypatch, tmp_path):
 
     monkeypatch.setattr(shutil, "rmtree", fake_rmtree)
     monkeypatch.setattr(
-        kpr.subprocess,
+        subprocess,
         "Popen",
         lambda *a, **kw: _FakeProc(),
     )

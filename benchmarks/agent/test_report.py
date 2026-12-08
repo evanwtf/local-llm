@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
@@ -48,11 +49,13 @@ def test_summarize_uses_verdict_not_the_passed_field():
 
     A timeout carries passed: None and is a failure, not an absence.
     """
-    rows = [
+    rows: list[dict[str, Any]] = [
         {"wall_seconds": 10.0, "passed": True},
         {"wall_seconds": 30.0, "passed": None, "error": "timeout"},
     ]
-    passed, n, median, worst, spread = report.summarize(rows)
+    got = report.summarize(rows)
+    assert got is not None
+    passed, n, median, worst, spread = got
     assert (passed, n) == (1, 2)
     assert median == 20.0
     assert worst == 30.0

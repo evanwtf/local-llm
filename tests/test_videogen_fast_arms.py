@@ -16,6 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from videogen import generate, serve
+from videogen.common import FAST_ARMS_FILE
 
 HOME = pathlib.Path("/home/u")
 FASTWAN = "FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers"
@@ -25,15 +26,15 @@ LOW = "wan2.2_t2v_A14b_low_noise_lora_rank64_lightx2v_4step_1217.safetensors"
 
 
 def arms() -> dict[str, Any]:
-    return generate.load_json(generate.FAST_ARMS_FILE)
+    return generate.load_json(FAST_ARMS_FILE)
 
 
 def test_the_file_is_registered_and_valid() -> None:
     data = arms()
     generate.check_arms(data)
-    assert generate.FAST_ARMS_FILE in generate.ARMS_FILES
-    assert generate.find_arms_file("fastwan-t2v") == generate.FAST_ARMS_FILE
-    assert generate.find_arms_file("wan-t2v-4step") == generate.FAST_ARMS_FILE
+    assert FAST_ARMS_FILE in generate.ARMS_FILES
+    assert generate.find_arms_file("fastwan-t2v") == FAST_ARMS_FILE
+    assert generate.find_arms_file("wan-t2v-4step") == FAST_ARMS_FILE
     assert sorted(data["arms"]) == ["fastwan-t2v", "wan-t2v-4step"]
     assert data["clips"] == ["dog-a", "dog-b", "dog-c"]
     assert data["seeds"] == [1, 2, 3]
@@ -200,7 +201,7 @@ def test_judge_reads_the_fast_arms_and_their_seeds() -> None:
     from videogen import judge
 
     arms_file, _, media = judge.resolve(["fastwan-t2v", "wan-t2v-4step"], None, None)
-    assert arms_file == generate.FAST_ARMS_FILE and media == "video"
+    assert arms_file == FAST_ARMS_FILE and media == "video"
     cfg, seeds = judge.load_arms(arms_file)
     assert seeds == [1, 2, 3]
     names = judge.model_names(cfg)

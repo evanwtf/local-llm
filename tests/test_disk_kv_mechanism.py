@@ -34,6 +34,7 @@ SCRIPT = ROOT / "vault" / "disk_kv_mechanism_test.sh"
 
 for sub in ("scripts", "scripts/lib", "benchmarks/agent"):
     sys.path.insert(0, str(ROOT / sub))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 
 import disk_kv_mechanism as driver
 import equiv
@@ -124,7 +125,7 @@ def _port(
     """
     home = tmp_path / "home"
     monkeypatch.setattr(tool_shim, "require_running", lambda port=0: "shim ok")
-    monkeypatch.setattr(driver.tool_shim, "require_running", lambda port=0: "shim ok")
+    monkeypatch.setattr(tool_shim, "require_running", lambda port=0: "shim ok")
     monkeypatch.setattr(wait_ready, "ready", equiv.own_server_barrier(out, "port"))
     monkeypatch.setattr(driver, "DS4_TREE", home / "git" / "ds4-metal")
     models = home / "models" / "qwen3.8-flash-next-ds4-q4"
@@ -274,7 +275,7 @@ def test_the_port_refuses_before_it_starts_a_server(tmp_path, monkeypatch) -> No
     def refuse(port: int = 0) -> str:
         raise tool_shim.NotServing("nothing is serving :8101")
 
-    monkeypatch.setattr(driver.tool_shim, "require_running", refuse)
+    monkeypatch.setattr(tool_shim, "require_running", refuse)
     assert driver.main(["--logdir", str(tmp_path / "logs")]) == 1
     assert not out.exists(), "a refusal must not have started anything"
 

@@ -19,6 +19,8 @@ import json
 import pathlib
 
 import ds4_route
+import engine_identity
+import shim_strip
 
 # Real server output, not typed here.
 #
@@ -176,15 +178,12 @@ def _env(monkeypatch, backends, routes):
     monkeypatch.setattr(
         ds4_route, "route_for", lambda port, **kw: routes.get(port, "unrecorded")
     )
-    monkeypatch.setattr(
-        run.ds4_route, "route_for", lambda port, **kw: routes.get(port, "unrecorded")
-    )
     monkeypatch.setattr(run, "probe_server", lambda b: {"served_model_id": "x"})
     monkeypatch.setattr(run, "probe_ollama", lambda b: {})
     monkeypatch.setattr(run, "probe_openai_models", lambda b: {})
     # No strip-shim in these fixtures; stubbed so a record this machine
     # happens to hold cannot stamp a row here.
-    monkeypatch.setattr(run.shim_strip, "strip_for", lambda port, **kw: None)
+    monkeypatch.setattr(shim_strip, "strip_for", lambda port, **kw: None)
     return run.capture_versions({"base_commit": "abc"}, backends)
 
 
@@ -237,11 +236,7 @@ def test_a_hosted_backend_with_no_port_is_not_asked_for_a_route(monkeypatch):
 
 
 def _env_with_engine(monkeypatch, backends, identity):
-    import run
-
-    monkeypatch.setattr(
-        run.engine_identity, "identity", lambda engine, tree=None: identity
-    )
+    monkeypatch.setattr(engine_identity, "identity", lambda engine, tree=None: identity)
     return _env(monkeypatch, backends, {})
 
 

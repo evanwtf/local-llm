@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 
 import local_agent as la
+import unitctl
 
 # --- the stack table: pinned against scripts/local-agent.sh ------------------
 
@@ -221,7 +222,7 @@ def test_server_not_started_twice_when_port_is_busy(
     def refuse(*_a: object, **_k: object) -> None:
         raise AssertionError("unitctl.start must not run when the port is busy")
 
-    monkeypatch.setattr(la.unitctl, "start", refuse)
+    monkeypatch.setattr(unitctl, "start", refuse)
     la.start_server(la.STACKS["fast"])  # must not raise
 
 

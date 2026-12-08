@@ -23,6 +23,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
+import agent_identity
 import worker_claim
 from videogen import (
     a14b_ab,
@@ -381,7 +382,7 @@ def test_run_stops_when_the_claim_is_lost_mid_run(
 def test_claim_command_takes_and_drops_the_named_session_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(a14b_ab.agent_identity, "is_identified", lambda: True)
+    monkeypatch.setattr(agent_identity, "is_identified", lambda: True)
     calls: list[Sequence[str]] = []
 
     def runner(argv: Sequence[str], timeout: float) -> tuple[int, str]:

@@ -32,6 +32,8 @@ import pathlib
 import statistics
 import sys
 import zoneinfo
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Any
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "benchmarks" / "agent"))
@@ -52,7 +54,16 @@ RESOLUTION = 0.56
 SCRIPT_PREFIX = "script-"
 
 
-def cells(rows, backends, client="opencode"):
+Row = dict[str, Any]
+CellKey = tuple[str, str]
+CellSummary = tuple[int, int, float | None, float | None, float | None]
+
+
+def cells(
+    rows: Iterable[Row],
+    backends: Collection[str] | None,
+    client: str = "opencode",
+) -> dict[CellKey, list[Row]]:
     """{(backend, task): [row, ...]} for the backends asked for.
 
     Each cell is reduced to its largest server_argv-compatible subset (#213):
@@ -60,7 +71,7 @@ def cells(rows, backends, client="opencode"):
     pooling them would call the difference a result. The dropped rows are
     holes in n, not passes or fails.
     """
-    got = collections.defaultdict(list)
+    got: dict[CellKey, list[Row]] = collections.defaultdict(list)
     for r in rows:
         if r.get("client") != client:
             continue
@@ -92,7 +103,7 @@ def cells(rows, backends, client="opencode"):
     return got
 
 
-def summarize(rows):
+def summarize(rows: Sequence[Row]) -> CellSummary | None:
     """(passed, n, median, worst, spread) for one cell, or None if empty."""
     if not rows:
         return None
@@ -109,7 +120,7 @@ def summarize(rows):
     )
 
 
-def turns(rows) -> float | None:
+def turns(rows: Iterable[Row]) -> float | None:
     """Median turn count for a cell, or None when no row records one.
 
     A count of agent actions, carrying no timing. It needs no precondition to
@@ -121,7 +132,7 @@ def turns(rows) -> float | None:
     return statistics.median(v) if v else None
 
 
-def seconds_per_turn(rows) -> float | None:
+def seconds_per_turn(rows: Iterable[Row]) -> float | None:
     """Median seconds per turn, or None when it cannot be computed.
 
     Within one backend, wall time is mostly turn count -- r(num_turns,
@@ -150,7 +161,7 @@ def seconds_per_turn(rows) -> float | None:
 HOMOGENEITY_LIMIT = 2.0
 
 
-def homogeneous(rows_by_task: dict) -> tuple[bool, float | None]:
+def homogeneous(rows_by_task: Mapping[str, Sequence[Row]]) -> tuple[bool, float | None]:
     """(is seconds-per-turn readable here, the cell's own spread).
 
     Takes a cell split by task, because the question is whether a turn costs
@@ -164,7 +175,7 @@ def homogeneous(rows_by_task: dict) -> tuple[bool, float | None]:
     return spread <= HOMOGENEITY_LIMIT, spread
 
 
-def retries(rows):
+def retries(rows: Iterable[Row]) -> tuple[int, int]:
     """(total prefill-failure retries, trials that recorded a count) for a cell.
 
     #266: an MTP arm re-prefills on an HTTP 500 (`prefill failed at position
@@ -208,7 +219,7 @@ class HiddenSummary:
     no_result: int
 
 
-def recipes(rows) -> list[tuple[str, str, str, str, int]]:
+def recipes(rows: Iterable[Row]) -> list[tuple[str, str, str, str, int]]:
     """Each recipe the rows ran: (commit, state, upstream, pin reason, rows).
 
     From `env.recipe`, which `server_facts.py` writes since 2026-10-26. A row
@@ -230,7 +241,7 @@ def recipes(rows) -> list[tuple[str, str, str, str, int]]:
     return [(*key, n) for key, n in sorted(counts.items())]
 
 
-def hidden_summary(rows) -> HiddenSummary | None:
+def hidden_summary(rows: Iterable[Row]) -> HiddenSummary | None:
     """Sum the held-out verdict over `rows`, or None when none holds tests out.
 
     #803: this is the half of a `--replay-hard` row that report.py used to
@@ -280,7 +291,9 @@ def distinguishable(a: float | None, b: float | None) -> bool:
     return (hi - lo) / lo >= RESOLUTION
 
 
-def saturated_cells(by_cell, min_trials: int = 3):
+def saturated_cells(
+    by_cell: Mapping[CellKey, Sequence[Row]], min_trials: int = 3
+) -> list[tuple[str, str, int]]:
     """Cells where every trial passed. Saturation is not excellence (#55 A4).
 
     A 100% cell says the task is too easy for this backend to fail, which is a
@@ -303,7 +316,9 @@ def saturated_cells(by_cell, min_trials: int = 3):
     return sorted(saturated)
 
 
-def untouched_cells(by_cell):
+def untouched_cells(
+    by_cell: Mapping[CellKey, Sequence[Row]],
+) -> list[tuple[str, str, str]]:
     """Cells where every trial failed with the same oracle output (#55 A3).
 
     An excision is applied and every trial produces the same failure message ->
@@ -326,7 +341,9 @@ def untouched_cells(by_cell):
     return suspect
 
 
-def unedited_cells(by_cell):
+def unedited_cells(
+    by_cell: Mapping[CellKey, Sequence[Row]],
+) -> list[tuple[str, str, int, int]]:
     """Cells whose failures all left the source unedited (#770, #55 A/2).
 
     `edited_source` says whether `git diff HEAD` showed any change outside
@@ -349,7 +366,9 @@ def unedited_cells(by_cell):
     return suspect
 
 
-def render(by_cell, backends) -> list[str]:
+def render(
+    by_cell: Mapping[CellKey, Sequence[Row]], backends: Sequence[str]
+) -> list[str]:
     tasks = sorted({task for _, task in by_cell})
     out = [f"| task | {' | '.join(backends)} |", "|---" * (len(backends) + 1) + "|"]
     for task in tasks:
@@ -424,29 +443,29 @@ def render(by_cell, backends) -> list[str]:
         for task in hidden_tasks:
             cols = []
             for b in backends:
-                got = hidden_summary(by_cell.get((b, task), []))
-                cols.append(_hidden_cell(got) if got else "-")
+                hid = hidden_summary(by_cell.get((b, task), []))
+                cols.append(_hidden_cell(hid) if hid else "-")
             out.append(f"| `{task}` | {' | '.join(cols)} |")
         out.append("")
         for b in backends:
-            got = hidden_summary(
+            hid = hidden_summary(
                 [r for t in hidden_tasks for r in by_cell.get((b, t), [])]
             )
-            if not got:
+            if not hid:
                 continue
             share = (
-                f" ({got.tests_passed / got.tests_total:.1%})"
-                if got.tests_total
+                f" ({hid.tests_passed / hid.tests_total:.1%})"
+                if hid.tests_total
                 else ""
             )
             line = (
-                f"**{b}** hidden: {got.whole}/{got.rows} whole-task passes, "
-                f"{got.tests_passed}/{got.tests_total} tests{share}"
+                f"**{b}** hidden: {hid.whole}/{hid.rows} whole-task passes, "
+                f"{hid.tests_passed}/{hid.tests_total} tests{share}"
             )
-            if got.invalid:
-                line += f", {got.invalid} invalid"
-            if got.no_result:
-                line += f", {got.no_result} no result"
+            if hid.invalid:
+                line += f", {hid.invalid} invalid"
+            if hid.no_result:
+                line += f", {hid.no_result} no result"
             out.append(line)
 
     if len(backends) == 2:
@@ -526,7 +545,7 @@ def render(by_cell, backends) -> list[str]:
     return out
 
 
-def _instant(text):
+def _instant(text: str) -> datetime.datetime:
     """`text` as an aware datetime; a bound with no offset is New York time."""
     when = datetime.datetime.fromisoformat(text)
     if when.tzinfo is None:
@@ -534,7 +553,9 @@ def _instant(text):
     return when
 
 
-def window(rows, since=None, until=None):
+def window(
+    rows: list[Row], since: str | None = None, until: str | None = None
+) -> list[Row]:
     """Rows whose `started` falls in the half-open-ish range (since, until].
 
     `since` is exclusive and `until` inclusive, matching the original --since.

@@ -29,6 +29,7 @@ import json
 import logging
 import pathlib
 import sys
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
@@ -37,9 +38,9 @@ import logs
 logger = logging.getLogger(__name__)
 
 
-def load_rows(path: pathlib.Path) -> list[dict]:
+def load_rows(path: pathlib.Path) -> list[dict[str, Any]]:
     """Rows that carry a verdict and a trial index. Others are not evidence."""
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     for line in path.read_text(errors="replace").splitlines():
         try:
             row = json.loads(line)
@@ -55,7 +56,7 @@ def load_rows(path: pathlib.Path) -> list[dict]:
     return out
 
 
-def by_trial(rows: list[dict]) -> dict[int, tuple[int, int]]:
+def by_trial(rows: list[dict[str, Any]]) -> dict[int, tuple[int, int]]:
     """trial index -> (passed, total)."""
     table: dict[int, list[int]] = collections.defaultdict(lambda: [0, 0])
     for row in rows:

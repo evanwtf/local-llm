@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import child
 import decode_ab
 import decode_ab_stack as stk
 import equiv
@@ -81,7 +82,7 @@ def test_each_arm_runs_from_its_own_tree_with_its_own_binary(
         seen.append((argv, cwd, log))
         return 0
 
-    monkeypatch.setattr(stk.child, "run", capture)
+    monkeypatch.setattr(child, "run", capture)
     monkeypatch.setattr(decode_ab, "run_lock", _no_lock)
     monkeypatch.setattr(decode_ab, "stamp_prompt", _no_stamp)
     monkeypatch.setattr(decode_ab, "git_out", lambda tree, *_: "abc1234")
@@ -107,7 +108,7 @@ def test_ple_is_appended_only_when_the_arm_has_a_sidecar(tmp_path, monkeypatch) 
         seen.append(argv)
         return 0
 
-    monkeypatch.setattr(stk.child, "run", capture)
+    monkeypatch.setattr(child, "run", capture)
     monkeypatch.setattr(decode_ab, "run_lock", _no_lock)
     monkeypatch.setattr(decode_ab, "stamp_prompt", _no_stamp)
     monkeypatch.setattr(decode_ab, "git_out", lambda tree, *_: "abc1234")
@@ -135,7 +136,7 @@ def test_ssd_streaming_is_appended_only_to_the_arms_that_stream(
         seen.append(argv)
         return 0
 
-    monkeypatch.setattr(stk.child, "run", capture)
+    monkeypatch.setattr(child, "run", capture)
     monkeypatch.setattr(decode_ab, "run_lock", _no_lock)
     monkeypatch.setattr(decode_ab, "stamp_prompt", _no_stamp)
     monkeypatch.setattr(decode_ab, "git_out", lambda tree, *_: "abc1234")
@@ -242,7 +243,7 @@ def test_an_odd_rep_count_is_refused_by_the_cli(tmp_path, monkeypatch) -> None:
     def explode(*a, **k):
         raise AssertionError("a refused run must not reach the machine")
 
-    monkeypatch.setattr(stk.child, "run", explode)
+    monkeypatch.setattr(child, "run", explode)
     monkeypatch.setattr(decode_ab, "run_lock", explode)
     a, b, arms = fake_arms(tmp_path)
     rc = stk.main(

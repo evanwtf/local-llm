@@ -27,6 +27,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from typing import Any
 
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parent.parent / "benchmarks" / "agent")
@@ -50,18 +51,19 @@ SOURCES = (
 )
 
 
-def _get(url: str) -> dict | None:
+def _get(url: str) -> dict[str, Any] | None:
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
         with urllib.request.urlopen(req, timeout=25) as fh:
-            return json.loads(fh.read().decode())
+            data = json.loads(fh.read().decode())
+            return data if isinstance(data, dict) else None
     except urllib.error.HTTPError as exc:
         return {"__http__": exc.code}
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
         return None
 
 
-def _from_fxtwitter(payload: dict) -> dict | None:
+def _from_fxtwitter(payload: dict[str, Any]) -> dict[str, Any] | None:
     tweet = payload.get("tweet")
     if not isinstance(tweet, dict):
         return None
@@ -76,7 +78,7 @@ def _from_fxtwitter(payload: dict) -> dict | None:
     }
 
 
-def _from_syndication(payload: dict) -> dict | None:
+def _from_syndication(payload: dict[str, Any]) -> dict[str, Any] | None:
     if payload.get("__typename") != "Tweet":
         return None
     quote = payload.get("quoted_tweet") or {}
@@ -93,7 +95,7 @@ def _from_syndication(payload: dict) -> dict | None:
 PARSERS = {"fxtwitter": _from_fxtwitter, "syndication": _from_syndication}
 
 
-def verify(post_id: str) -> tuple[str, dict | str]:
+def verify(post_id: str) -> tuple[str, dict[str, Any] | str]:
     """('ok', facts) | ('NOT_FOUND'|'ERROR', reason)."""
     seen_404 = False
     for name, template in SOURCES:

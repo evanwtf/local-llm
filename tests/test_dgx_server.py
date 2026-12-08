@@ -11,6 +11,9 @@ from typing import Any
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+import time
+import urllib.request
+
 import dgx_server
 
 
@@ -69,7 +72,7 @@ def test_start_records_scope_pid_unit_port_and_model(tmp_path, monkeypatch):
     monkeypatch.setattr(dgx_server, "read", lambda *a, **k: None)
     monkeypatch.setattr(dgx_server, "_unit_live", lambda *a: False)
     monkeypatch.setattr(dgx_server, "_port_open", lambda *a: False)
-    monkeypatch.setattr(dgx_server.subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     monkeypatch.setattr(
         dgx_server,
         "unit_properties",
@@ -170,9 +173,7 @@ def test_plain_http_response_is_healthy(tmp_path, monkeypatch):
         def read(self):
             return b"<html>clip viewer</html>"
 
-    monkeypatch.setattr(
-        dgx_server.urllib.request, "urlopen", lambda *a, **k: Response()
-    )
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: Response())
     assert dgx_server._endpoint(8042, "/") == (True, None)
 
 
@@ -199,7 +200,7 @@ def _stub_launch(monkeypatch, seen):
     monkeypatch.setattr(dgx_server, "read", lambda *a, **k: None)
     monkeypatch.setattr(dgx_server, "_unit_live", lambda *a: False)
     monkeypatch.setattr(dgx_server, "_port_open", lambda *a: False)
-    monkeypatch.setattr(dgx_server.subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     monkeypatch.setattr(dgx_server, "unit_properties", lambda unit: _active())
     monkeypatch.setattr(dgx_server, "_scope_pid", lambda props, fallback: 88)
 
@@ -365,7 +366,7 @@ def test_watch_leaves_a_server_above_the_floor_alone(tmp_path, monkeypatch):
     monkeypatch.setattr(
         dgx_server, "_systemctl", lambda *a: pytest.fail("must not stop a healthy unit")
     )
-    monkeypatch.setattr(dgx_server.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     assert dgx_server.watch("vllm", floor_gib=14.0, state_dir=state) == 0
 
 
@@ -379,7 +380,7 @@ def test_an_unreadable_meminfo_never_kills_a_server(tmp_path, monkeypatch):
     monkeypatch.setattr(
         dgx_server, "_systemctl", lambda *a: pytest.fail("must not stop on unknown")
     )
-    monkeypatch.setattr(dgx_server.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     assert dgx_server.watch("vllm", floor_gib=14.0, state_dir=state) == 0
 
 
@@ -390,7 +391,7 @@ def test_watch_without_a_record_says_so(tmp_path):
 def test_mem_available_reads_meminfo(monkeypatch, tmp_path):
     fake = tmp_path / "meminfo"
     fake.write_text("MemTotal:  127654321 kB\nMemAvailable:  29360128 kB\n")
-    monkeypatch.setattr(dgx_server.pathlib, "Path", lambda p: fake)
+    monkeypatch.setattr(pathlib, "Path", lambda p: fake)
     gib = dgx_server.mem_available_gib()
     assert gib is not None
     assert abs(gib - 28.0) < 0.01
@@ -452,7 +453,7 @@ def test_the_watcher_reads_the_state_dir_the_server_was_recorded_in(
         seen["argv"] = argv
         return Proc()
 
-    monkeypatch.setattr(dgx_server.subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     state = tmp_path / "state"
     assert dgx_server._spawn_watcher("vllm", 14.0, tmp_path / "s.log", state) == 4242
     # The child parses its own argv: hand it to main and see what it watches.

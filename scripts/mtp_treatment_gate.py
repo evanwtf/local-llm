@@ -54,7 +54,7 @@ import pathlib
 import socket
 import subprocess
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
@@ -522,7 +522,7 @@ def stage_replay(logdir: pathlib.Path, server_log: pathlib.Path, trials: int) ->
         )
 
 
-def stage(name: str):
+def stage(name: str) -> Callable[[pathlib.Path, pathlib.Path, int], int]:
     """The function for a stage name."""
     return {
         "bypass": stage_bypass,

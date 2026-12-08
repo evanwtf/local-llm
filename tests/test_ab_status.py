@@ -31,7 +31,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
 import ab_status
+import decode_ab_report
 import equiv
+import machine_state
+import thermals
 
 
 def run_dir(base: pathlib.Path, name: str, *, rows: int = 0) -> pathlib.Path:
@@ -113,7 +116,7 @@ def test_no_run_directory_at_all_reads_unreadable(tmp_path, monkeypatch) -> None
     only thing that changed. The sensor is stubbed so the fields under test
     are the two this test is about.
     """
-    monkeypatch.setattr(ab_status.thermals, "reading", lambda: {"die_max_c": 40.0})
+    monkeypatch.setattr(thermals, "reading", lambda: {"die_max_c": 40.0})
     assert ab_status.rows(None) is None
     text, code = ab_status.line(str(tmp_path / "absent"))
     assert "\n" not in text
@@ -133,7 +136,7 @@ def test_a_failing_sensor_reads_unreadable_not_its_own_error_text(
     thermals.py put its last line of output in the `die=` field, where a
     reader takes it for a temperature."""
     monkeypatch.setattr(
-        ab_status.thermals,
+        thermals,
         "reading",
         lambda: (_ for _ in ()).throw(RuntimeError("powermetrics: no such sensor")),
     )
@@ -147,12 +150,12 @@ def test_a_sensor_that_answers_without_a_die_reading_is_not_a_temperature(
     monkeypatch,
 ) -> None:
     """A reading dict is not a promise that the die sensor was in it."""
-    monkeypatch.setattr(ab_status.thermals, "reading", lambda: {"fan_rpm": 2400})
+    monkeypatch.setattr(thermals, "reading", lambda: {"fan_rpm": 2400})
     assert ab_status.die_temp() is None
 
 
 def test_a_die_reading_is_reported_as_a_number(monkeypatch) -> None:
-    monkeypatch.setattr(ab_status.thermals, "reading", lambda: {"die_max_c": 41.5})
+    monkeypatch.setattr(thermals, "reading", lambda: {"die_max_c": 41.5})
     assert ab_status.die_temp() == 41.5
 
 
@@ -160,8 +163,8 @@ def test_a_die_reading_is_reported_as_a_number(monkeypatch) -> None:
 
 
 def lock_status(monkeypatch, status: str) -> None:
-    claim = ab_status.machine_state.Claim("run-lock", "x", 1, status, "")
-    monkeypatch.setattr(ab_status.machine_state, "lock_claim", lambda *a, **k: claim)
+    claim = machine_state.Claim("run-lock", "x", 1, status, "")
+    monkeypatch.setattr(machine_state, "lock_claim", lambda *a, **k: claim)
 
 
 def test_the_lock_is_read_from_the_path_the_lock_actually_uses() -> None:
@@ -179,13 +182,13 @@ def test_the_lock_is_read_from_the_path_the_lock_actually_uses() -> None:
 
 
 def test_a_held_lock_says_held(tmp_path, monkeypatch) -> None:
-    lock_status(monkeypatch, ab_status.machine_state.RUNNING)
+    lock_status(monkeypatch, machine_state.RUNNING)
     text, _ = ab_status.line(str(tmp_path / "absent"))
     assert "lock=held" in text
 
 
 def test_no_lock_says_free(tmp_path, monkeypatch) -> None:
-    lock_status(monkeypatch, ab_status.machine_state.MISSING)
+    lock_status(monkeypatch, machine_state.MISSING)
     text, _ = ab_status.line(str(tmp_path / "absent"))
     assert "lock=free" in text
 
@@ -193,7 +196,7 @@ def test_no_lock_says_free(tmp_path, monkeypatch) -> None:
 def test_a_lock_whose_holder_is_gone_says_stale_not_held(tmp_path, monkeypatch) -> None:
     """The shell's two words could not say this, and it is the one a watcher
     most needs: "wait for it" and "something died" are different orders."""
-    lock_status(monkeypatch, ab_status.machine_state.STALE)
+    lock_status(monkeypatch, machine_state.STALE)
     text, _ = ab_status.line(str(tmp_path / "absent"))
     assert "lock=stale" in text
     assert "lock=held" not in text and "lock=free" not in text
@@ -202,7 +205,7 @@ def test_a_lock_whose_holder_is_gone_says_stale_not_held(tmp_path, monkeypatch) 
 def test_a_holder_that_cannot_be_confirmed_is_not_reported_as_free(
     tmp_path, monkeypatch
 ) -> None:
-    lock_status(monkeypatch, ab_status.machine_state.UNCONFIRMED)
+    lock_status(monkeypatch, machine_state.UNCONFIRMED)
     text, _ = ab_status.line(str(tmp_path / "absent"))
     assert "lock=uncertain" in text
 
@@ -229,7 +232,7 @@ def test_the_report_is_captured_not_echoed(tmp_path, monkeypatch, capsys) -> Non
         said.append(argv)
         return 0
 
-    monkeypatch.setattr(ab_status.decode_ab_report, "main", fake_main)
+    monkeypatch.setattr(decode_ab_report, "main", fake_main)
     root = logging.getLogger()
     handler = logging.StreamHandler(sys.stdout)
     root.addHandler(handler)
@@ -262,7 +265,7 @@ def test_a_root_logger_at_warning_still_hears_the_report(tmp_path, monkeypatch) 
             logging.getLogger("decode_ab_report").info("4 runs: median b/a 1.10")
             return 0
 
-        monkeypatch.setattr(ab_status.decode_ab_report, "main", fake_main)
+        monkeypatch.setattr(decode_ab_report, "main", fake_main)
         assert ab_status.median_line([tmp_path / "r"]) == "4 runs: median b/a 1.10"
         assert root.level == logging.WARNING, "the level must be put back"
     finally:
@@ -278,7 +281,7 @@ def test_the_root_handlers_come_back_even_when_the_report_raises(
     def boom(argv):
         raise ValueError("bad csv")
 
-    monkeypatch.setattr(ab_status.decode_ab_report, "main", boom)
+    monkeypatch.setattr(decode_ab_report, "main", boom)
     got = ab_status.median_line([tmp_path / "r-run1"])
     assert got == "REPORT FAILED: bad csv"
     assert logging.getLogger().handlers == before
@@ -289,7 +292,7 @@ def test_a_nonzero_report_reports_its_last_line(tmp_path, monkeypatch) -> None:
         logging.getLogger("decode_ab_report").info("no usable rows in q4-rep1.csv")
         return 1
 
-    monkeypatch.setattr(ab_status.decode_ab_report, "main", unhappy)
+    monkeypatch.setattr(decode_ab_report, "main", unhappy)
     got = ab_status.median_line([tmp_path / "r-run1"])
     assert got == "REPORT FAILED: no usable rows in q4-rep1.csv"
 
@@ -297,7 +300,7 @@ def test_a_nonzero_report_reports_its_last_line(tmp_path, monkeypatch) -> None:
 def test_a_report_with_no_median_line_says_that_rather_than_guessing(
     tmp_path, monkeypatch
 ) -> None:
-    monkeypatch.setattr(ab_status.decode_ab_report, "main", lambda argv: 0)
+    monkeypatch.setattr(decode_ab_report, "main", lambda argv: 0)
     assert ab_status.median_line([tmp_path / "r-run1"]) == "report gave no median line"
 
 
@@ -310,7 +313,7 @@ def test_the_paired_spelling_is_read_too(tmp_path, monkeypatch) -> None:
         )
         return 0
 
-    monkeypatch.setattr(ab_status.decode_ab_report, "main", one_run)
+    monkeypatch.setattr(decode_ab_report, "main", one_run)
     assert ab_status.median_line([tmp_path / "r"]).startswith("paired median")
 
 
@@ -402,17 +405,15 @@ def test_the_shell_and_the_port_print_the_same_status_line(
     )
     shell_line = got.stdout.strip().split(" | ", 1)[1]
 
-    monkeypatch.setattr(ab_status.thermals, "reading", lambda: {"die_max_c": 60.0})
-    claim = ab_status.machine_state.Claim(
-        "run-lock", "x", 1, ab_status.machine_state.MISSING, ""
-    )
-    monkeypatch.setattr(ab_status.machine_state, "lock_claim", lambda *a, **k: claim)
+    monkeypatch.setattr(thermals, "reading", lambda: {"die_max_c": 60.0})
+    claim = machine_state.Claim("run-lock", "x", 1, machine_state.MISSING, "")
+    monkeypatch.setattr(machine_state, "lock_claim", lambda *a, **k: claim)
 
     def fake_main(argv):
         logging.getLogger("decode_ab_report").info("runs: median 1.152 (n=2)")
         return 0
 
-    monkeypatch.setattr(ab_status.decode_ab_report, "main", fake_main)
+    monkeypatch.setattr(decode_ab_report, "main", fake_main)
     text, code = ab_status.line(str(prefix), want=2)
     assert code == 10
     port_line = text.split(" | ", 1)[1]

@@ -11,7 +11,10 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts"))
 
+import time
+
 import tensorfold_native_two_node as t
+import worker_claim
 
 ARGS = ["--port", "8888", "--context", "262144"]
 
@@ -153,7 +156,7 @@ _HELD = (
 @pytest.fixture(autouse=True)
 def _worker_free(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test reaches the worker over ssh; it reads free unless a test says not."""
-    monkeypatch.setattr(t.worker_claim, "runner", lambda argv, timeout: (0, _FREE, ""))
+    monkeypatch.setattr(worker_claim, "runner", lambda argv, timeout: (0, _FREE, ""))
 
     def no_node(argv: object, timeout: float) -> tuple[int, str, str]:
         raise AssertionError(f"a test reached a node for the key check: {argv}")
@@ -185,9 +188,9 @@ def test_start_selects_flags_or_legacy_from_binary_version(
 
     monkeypatch.setattr(t, "runner", run)
     monkeypatch.setattr(
-        t.subprocess, "run", lambda argv, **kw: seen_commands.append(argv)
+        subprocess, "run", lambda argv, **kw: seen_commands.append(argv)
     )
-    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     assert (
         t.main(
             [
@@ -244,14 +247,14 @@ def test_start_acquires_worker_claim_and_stop_releases_it(
             return 0, "tensorfold-native 1.4.0\n", ""
         return key_runner(argv, timeout)
 
-    monkeypatch.setattr(t.worker_claim, "runner", fake_worker)
+    monkeypatch.setattr(worker_claim, "runner", fake_worker)
     monkeypatch.setattr(t, "runner", fake_runner)
     monkeypatch.setattr(
-        t.subprocess,
+        subprocess,
         "run",
         lambda argv, **kw: subprocess.CompletedProcess(argv, 0),
     )
-    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
 
     assert (
         t.main(
@@ -301,10 +304,10 @@ def test_start_releases_worker_claim_when_launch_fails(
             raise subprocess.CalledProcessError(255, argv)
         return subprocess.CompletedProcess(argv, 0)
 
-    monkeypatch.setattr(t.worker_claim, "runner", fake_worker)
+    monkeypatch.setattr(worker_claim, "runner", fake_worker)
     monkeypatch.setattr(t, "runner", fake_runner)
-    monkeypatch.setattr(t.subprocess, "run", fail_worker_ssh)
-    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+    monkeypatch.setattr(subprocess, "run", fail_worker_ssh)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
 
     with pytest.raises(subprocess.CalledProcessError):
         t.main(
@@ -332,7 +335,7 @@ def _worker_held(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         calls.append(list(argv))
         return 1, _HELD, ""
 
-    monkeypatch.setattr(t.worker_claim, "runner", run)
+    monkeypatch.setattr(worker_claim, "runner", run)
     return calls
 
 
@@ -340,8 +343,8 @@ def test_start_refuses_while_the_worker_is_claimed_and_touches_no_node(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ran: list[object] = []
-    monkeypatch.setattr(t.subprocess, "run", lambda *a, **kw: ran.append(a))
-    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: ran.append(a))
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     checked = _worker_held(monkeypatch)
     argv = ["start", "--binary", "/b", "--nccl-dir", "/n", "--model", "/m"]
     assert t.main([*argv, "--name", "glm"]) == 1
@@ -372,7 +375,7 @@ def _home_with_key(tmp_path: pathlib.Path, size: int = 48, mode: int = 0o600) ->
 
 def _local_runner(
     homes: dict[str, str], seen: list[list[str]] | None = None
-) -> t.worker_claim.Runner:
+) -> worker_claim.Runner:
     """Run the host's shell line locally with HOME set to that host's fake home."""
     real_run = subprocess.run  # bound now: a test may patch subprocess.run later
 
@@ -525,8 +528,8 @@ def test_start_refuses_a_bad_key_and_touches_no_node(
     home = str(tmp_path)  # no key at all
     monkeypatch.setattr(t, "runner", _local_runner({"head": home, t.WORKER_IP: home}))
     ran: list[object] = []
-    monkeypatch.setattr(t.subprocess, "run", lambda *a, **kw: ran.append(a))
-    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: ran.append(a))
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     argv = ["start", "--binary", "/b", "--nccl-dir", "/n", "--model", "/m"]
     assert t.main([*argv, "--name", "glm"]) == 1
     assert ran == []

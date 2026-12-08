@@ -51,6 +51,7 @@ import zoneinfo
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -1661,7 +1662,9 @@ def gpus_idle(head: Node, worker: Node) -> bool | None:
     return all(_idle(p) for p in read)
 
 
-def pair_idle(outlet: dict, head: Node, worker: Node) -> bool | None:
+def pair_idle(
+    outlet: Mapping[str, float | None], head: Node, worker: Node
+) -> bool | None:
     """The pair is idle: from the outlets' 30-min peaks where both plugs read,
     else from GPU power (`gpus_idle`).
 
@@ -1728,7 +1731,7 @@ def render(
     rtt_ms: float | None,
     outlet: dict[str, float | None],
     occupant: str,
-    state: dict,
+    state: dict[str, Any],
     serving: str | None,
     prs: str = "n/a",
     log_age_min: float | None = None,
@@ -1849,8 +1852,8 @@ minutes_since = hb.minutes_since
 
 
 def gather(
-    peer: str, rtt_target: str, state: dict, dry_run: bool = False
-) -> tuple[str, dict]:
+    peer: str, rtt_target: str, state: dict[str, Any], dry_run: bool = False
+) -> tuple[str, dict[str, Any]]:
     """Read both nodes; return the body and the bookkeeping to record."""
     import dgx_metrics  # gcx transport; imported here so tests need no token
 

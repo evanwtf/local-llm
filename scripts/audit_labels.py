@@ -38,6 +38,7 @@ import pathlib
 import re
 import subprocess
 import sys
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
@@ -78,11 +79,11 @@ FAMILY = {
 }
 
 
-def names(issue: dict) -> set[str]:
+def names(issue: dict[str, Any]) -> set[str]:
     return {lab["name"] for lab in issue["labels"]}
 
 
-def findings(issue: dict) -> list[str]:
+def findings(issue: dict[str, Any]) -> list[str]:
     """Every rule this issue breaks, one line each, most serious first."""
     labels = names(issue)
     out: list[str] = []
@@ -114,13 +115,13 @@ def findings(issue: dict) -> list[str]:
     return out
 
 
-def audit(issues: list[dict]) -> dict[int, list[str]]:
+def audit(issues: list[dict[str, Any]]) -> dict[int, list[str]]:
     """Issue number to its findings, for the issues that have any."""
     report = {i["number"]: findings(i) for i in issues}
     return {n: f for n, f in sorted(report.items()) if f}
 
 
-def fetch(limit: int = 500) -> list[dict]:
+def fetch(limit: int = 500) -> list[dict[str, Any]]:
     out = subprocess.run(
         [
             "gh",
@@ -137,7 +138,7 @@ def fetch(limit: int = 500) -> list[dict]:
         text=True,
         check=True,
     )
-    issues: list[dict] = json.loads(out.stdout)
+    issues: list[dict[str, Any]] = json.loads(out.stdout)
     return issues
 
 

@@ -27,6 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import ab_driver
 import batch as batchlib
+import child
 import strip_ab_report
 from source_text import code_of
 
@@ -319,7 +320,7 @@ def test_a_run_that_exits_nonzero_voids_the_read_out(tmp_path, monkeypatch) -> N
     """run.py died after part of a sweep. The manifest got an ordinary entry,
     and `strip_ab_report` then reported the partial sweep as a result."""
     b = _batch(tmp_path)
-    monkeypatch.setattr(batchlib.child, "run", lambda *a, **k: 2)
+    monkeypatch.setattr(child, "run", lambda *a, **k: 2)
     assert batchlib.run_one(b, 1, "legacy") == 2
     entries = [json.loads(line) for line in b.manifest.read_text().splitlines()]
     assert any(e["arm"] == "legacy" for e in entries), "the window is still kept"
@@ -330,7 +331,7 @@ def test_a_run_that_exits_nonzero_voids_the_read_out(tmp_path, monkeypatch) -> N
 
 def test_a_clean_run_is_not_voided(tmp_path, monkeypatch) -> None:
     b = _batch(tmp_path)
-    monkeypatch.setattr(batchlib.child, "run", lambda *a, **k: 0)
+    monkeypatch.setattr(child, "run", lambda *a, **k: 0)
     assert batchlib.run_one(b, 1, "legacy") == 0
     entries = [json.loads(line) for line in b.manifest.read_text().splitlines()]
     assert strip_ab_report.void_reason(entries) is None

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import urllib.request
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
@@ -205,7 +206,7 @@ def test_search_builds_an_author_query(monkeypatch):
         captured["url"] = req.full_url
         return _Resp()
 
-    monkeypatch.setattr(hf_sweep.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     hf_sweep.search("", author="nvidia")
     assert "author=nvidia" in captured["url"]
     assert "search=" not in captured["url"]

@@ -156,7 +156,7 @@ def fold_developer(body: bytes) -> bytes:
 class Proxy(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         body = hoist_system(body)  # /v1/messages, /v1/chat/completions
         body = fold_developer(body)  # /v1/responses
@@ -185,7 +185,7 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def report_failure(self, body: bytes, code: int):
+    def report_failure(self, body: bytes, code: int) -> None:
         """Log the message shape, which is usually enough to spot the problem."""
         global fails
         fails += 1
@@ -214,7 +214,7 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             path.write_text(json.dumps(payload, indent=2))
             logger.error("  wrote %s (contains the full prompt)", path)
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         try:
             with urllib.request.urlopen(upstream + self.path, timeout=60) as response:
                 data = response.read()
@@ -227,11 +227,11 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def log_message(self, *args):
+    def log_message(self, format: str, *args: object) -> None:
         """Silence the default per-request stderr line."""
 
 
-def main():
+def main() -> None:
     global upstream, dump_dir
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)

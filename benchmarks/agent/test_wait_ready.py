@@ -12,6 +12,7 @@ import email.message
 import io
 import json
 import urllib.error
+import urllib.request
 
 import pytest
 import wait_ready
@@ -72,8 +73,7 @@ def test_a_refused_connection_is_just_not_ready_yet(monkeypatch) -> None:
     def boom(*a, **k):
         raise ConnectionRefusedError("nothing listening")
 
-    monkeypatch.setattr(wait_ready, "urllib", wait_ready.urllib)
-    monkeypatch.setattr(wait_ready.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
     ok, detail = wait_ready.serves("http://x", "m", "t")
     assert not ok and "ConnectionRefused" in detail
 
@@ -84,7 +84,7 @@ def test_an_http_error_is_reported_with_its_code(monkeypatch) -> None:
             "u", 503, "Service Unavailable", email.message.Message(), None
         )
 
-    monkeypatch.setattr(wait_ready.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
     ok, detail = wait_ready.serves("http://x", "m", "t")
     assert not ok and detail == "HTTP 503"
 
@@ -95,13 +95,13 @@ def test_health_never_raises(monkeypatch) -> None:
     def boom(*a, **k):
         raise OSError("network gone")
 
-    monkeypatch.setattr(wait_ready.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
     assert isinstance(wait_ready.health("http://x"), str)
 
 
 def _answer(monkeypatch, body) -> None:
     monkeypatch.setattr(
-        wait_ready.urllib.request,
+        urllib.request,
         "urlopen",
         lambda *a, **k: io.BytesIO(json.dumps(body).encode()),
     )

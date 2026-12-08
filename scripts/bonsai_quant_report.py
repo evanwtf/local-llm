@@ -92,9 +92,11 @@ def arm_of(row: dict[str, Any]) -> tuple[str, str]:
     return row["backend"], engine_of(row)
 
 
-def arms(rows: Sequence[dict[str, Any]]) -> dict[tuple[str, str], list[dict]]:
+def arms(
+    rows: Sequence[dict[str, Any]],
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
     """Rows grouped by (backend, engine build), in BACKENDS order."""
-    grouped: dict[tuple[str, str], list[dict]] = collections.defaultdict(list)
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = collections.defaultdict(list)
     for row in rows:
         if row.get("backend") in BACKENDS:
             grouped[arm_of(row)].append(row)
@@ -107,8 +109,8 @@ def tally(rows: Sequence[dict[str, Any]]) -> tuple[int, int]:
     return sum(1 for r in rows if results.verdict(r)), len(rows)
 
 
-def by_task(rows: Sequence[dict[str, Any]]) -> dict[str, list[dict]]:
-    out: dict[str, list[dict]] = collections.defaultdict(list)
+def by_task(rows: Sequence[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
     for row in rows:
         out[row["task"]].append(row)
     return dict(sorted(out.items()))

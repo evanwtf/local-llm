@@ -12,6 +12,7 @@ import logging
 import pathlib
 import sys
 import urllib.error
+import urllib.request
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
 from videogen import extend_prompt, generate
+from videogen.common import Refused
 
 SERVER = "http://127.0.0.1:9000"
 MODEL = "some/instruct-model"
@@ -331,7 +333,7 @@ def test_urllib_post_returns_an_http_error_as_a_reply(monkeypatch) -> None:
             io.BytesIO(b"server error"),
         )
 
-    monkeypatch.setattr(extend_prompt.urllib.request, "urlopen", fail)
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
     reply = extend_prompt.urllib_post(SERVER + "/x", b"{}", 1.0)
     assert reply == extend_prompt.HttpReply(500, b"server error")
 
@@ -515,7 +517,7 @@ def test_a_v2_that_is_not_a_pure_insertion_is_refused(
     tmp_path, edit, base_edit, match
 ) -> None:
     path = v2_copy(tmp_path, edit, base_edit)
-    with pytest.raises(extend_prompt.Refused, match=match):
+    with pytest.raises(Refused, match=match):
         extend_prompt.load_system_prompt(path)
 
 

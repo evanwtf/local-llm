@@ -33,6 +33,7 @@ import argparse
 import pathlib
 import statistics
 import sys
+from typing import Any
 
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parents[1] / "benchmarks" / "agent")
@@ -45,7 +46,7 @@ import results
 TASK_SETS = ("excision", "replay", "hard replay")
 
 
-def task_set(r: dict) -> str:
+def task_set(r: dict[str, Any]) -> str:
     """Which generated table a row belongs to, by gen_tables' own predicates."""
     if gen_tables.is_hard_replay(r):
         return "hard replay"
@@ -55,11 +56,11 @@ def task_set(r: dict) -> str:
 
 
 def row(
-    rows: list[dict],
+    rows: list[dict[str, Any]],
     backend: str,
     client: tuple[str, ...] | None = None,
     tasks: str = "excision",
-) -> dict:
+) -> dict[str, Any]:
     """The quoted columns for one backend on one client machine, one task set.
 
     `client` is a `results.client_identity`. Passing None keeps every row,
@@ -91,7 +92,7 @@ def row(
     }
 
 
-def render(rows: list[dict], backends: list[str]) -> list[str]:
+def render(rows: list[dict[str, Any]], backends: list[str]) -> list[str]:
     """The markdown table: one row per backend, client machine and task set."""
     wanted = [r for r in rows if r.get("backend") in set(backends)]
     clients = results.clients_in(wanted)

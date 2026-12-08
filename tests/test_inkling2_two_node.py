@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts"))
 
 import inkling2_two_node as k
+import worker_claim
 
 #: The default line of the template at the pinned engine revision.
 PINNED_LINE = (
@@ -190,7 +191,7 @@ def test_the_worker_ssh_gives_up_fast(monkeypatch: pytest.MonkeyPatch) -> None:
         seen["argv"], seen["timeout"] = argv, kw.get("timeout")
         raise subprocess.TimeoutExpired(argv, 1)
 
-    monkeypatch.setattr(k.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     r = k.on_node(1, "true")
     assert r.returncode == 124 and "no answer" in r.stderr
     assert f"ConnectTimeout={k.SSH_CONNECT_TIMEOUT_S}" in seen["argv"]  # type: ignore[operator]
@@ -273,7 +274,7 @@ _HELD = (
 @pytest.fixture(autouse=True)
 def _worker_free(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test reaches the worker over ssh; it reads free unless a test says not."""
-    monkeypatch.setattr(k.worker_claim, "runner", lambda argv, timeout: (0, _FREE, ""))
+    monkeypatch.setattr(worker_claim, "runner", lambda argv, timeout: (0, _FREE, ""))
 
 
 def _worker_held(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
@@ -283,7 +284,7 @@ def _worker_held(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         calls.append(list(argv))
         return 1, _HELD, ""
 
-    monkeypatch.setattr(k.worker_claim, "runner", run)
+    monkeypatch.setattr(worker_claim, "runner", run)
     return calls
 
 

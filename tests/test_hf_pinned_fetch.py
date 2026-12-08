@@ -228,7 +228,7 @@ def test_a_good_file_is_skipped_without_curl(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     curl = Curl()
-    monkeypatch.setattr(hpf.subprocess, "run", curl)
+    monkeypatch.setattr(subprocess, "run", curl)
     put(tmp_path, plain())
     assert hpf.fetch("org/repo", "abc", tmp_path, plain()) is None
     assert curl.calls == []
@@ -238,7 +238,7 @@ def test_a_right_size_wrong_hash_file_is_fetched_again(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     curl = Curl()
-    monkeypatch.setattr(hpf.subprocess, "run", curl)
+    monkeypatch.setattr(subprocess, "run", curl)
     put(tmp_path, plain(), b"hellO\n")
     assert hpf.fetch("org/repo", "abc", tmp_path, plain()) is None
     assert len(curl.calls) == 1
@@ -250,7 +250,7 @@ def test_curl_gives_up_on_a_stalled_transfer_and_retries_all_errors(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     curl = Curl()
-    monkeypatch.setattr(hpf.subprocess, "run", curl)
+    monkeypatch.setattr(subprocess, "run", curl)
     hpf.fetch("org/repo", "abc", tmp_path, plain())
     cmd = curl.calls[0]
     assert cmd[cmd.index("--speed-limit") + 1] == "1024"

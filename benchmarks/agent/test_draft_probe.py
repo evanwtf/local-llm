@@ -52,11 +52,13 @@ def test_each_trial_gets_only_its_own_cycles(tmp_path):
     with log.open("a") as handle:
         handle.write(MICRO.format(d=7, c=5) + "\n")
     first = run.draft_fields(probe.sample())
+    assert first is not None
     assert first["cycles"] == 1 and first["accepted"] == 4
 
     with log.open("a") as handle:
         handle.write(SKIP + "\n")
     second = run.draft_fields(probe.sample())
+    assert second is not None
     assert second["cycles"] == 1, "trial 2 must not inherit trial 1's cycle"
     assert second["accepted"] == 0
     assert second["used"] is False
@@ -68,6 +70,7 @@ def test_fields_carry_the_raw_counts_so_used_can_be_recomputed(tmp_path):
     probe = run.DraftProbe(log)
     probe.offset = 0
     fields = run.draft_fields(probe.sample())
+    assert fields is not None
     assert fields["proposed"] == 6
     assert fields["accepted"] == 4
     assert fields["used"] is True
@@ -96,14 +99,18 @@ def test_the_probe_picks_the_reader_that_matches_the_engine(tmp_path):
     ds4 = run.DraftProbe(ds4_log, "ds4")
     with ds4_log.open("a") as handle:
         handle.write(MICRO.format(d=7, c=5) + "\n")
-    assert run.draft_fields(ds4.sample(), ds4.source)["accepted"] == 4
+    ds4_fields = run.draft_fields(ds4.sample(), ds4.source)
+    assert ds4_fields is not None
+    assert ds4_fields["accepted"] == 4
 
     mtplx_log = tmp_path / "trace.jsonl"
     mtplx_log.write_text("")
     mtplx = run.DraftProbe(mtplx_log, "mtplx")
     with mtplx_log.open("a") as handle:
         handle.write(rec(accepted=4, drafted=6) + "\n")
-    assert run.draft_fields(mtplx.sample(), mtplx.source)["accepted"] == 4
+    mtplx_fields = run.draft_fields(mtplx.sample(), mtplx.source)
+    assert mtplx_fields is not None
+    assert mtplx_fields["accepted"] == 4
 
 
 def test_the_row_names_the_mechanism_that_produced_the_number(tmp_path):
@@ -116,6 +123,7 @@ def test_the_row_names_the_mechanism_that_produced_the_number(tmp_path):
     fields = run.draft_fields(
         run.DraftProbe(log, "mtplx").sample(), "mtplx-decode-trace"
     )
+    assert fields is not None
     assert fields["source"] == "mtplx-decode-trace"
 
 
@@ -157,12 +165,9 @@ def test_the_row_says_whether_the_counters_were_asked_for(tmp_path, monkeypatch)
     monkeypatch.delenv("DS4_MTP_TIMING", raising=False)
     off = run.DraftProbe(log, "ds4")
     assert off.counters_requested is False
-    assert (
-        run.draft_fields(off.sample(), off.source, off.counters_requested)[
-            "counters_requested"
-        ]
-        is False
-    )
+    off_fields = run.draft_fields(off.sample(), off.source, off.counters_requested)
+    assert off_fields is not None
+    assert off_fields["counters_requested"] is False
 
     monkeypatch.setenv("DS4_MTP_TIMING", "1")
     on = run.DraftProbe(log, "ds4")

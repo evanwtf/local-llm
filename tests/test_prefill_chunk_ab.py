@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import child
 import decode_ab
 import prefill_chunk_ab as pc
 
@@ -66,7 +67,7 @@ def capture_argvs(monkeypatch) -> list[list[str]]:
     def no_lock(*a, **kw):
         yield
 
-    monkeypatch.setattr(pc.child, "run", fake_run)
+    monkeypatch.setattr(child, "run", fake_run)
     monkeypatch.setattr(decode_ab, "run_lock", no_lock)
     monkeypatch.setattr(decode_ab, "stamp_prompt", lambda *a, **kw: None)
     return seen

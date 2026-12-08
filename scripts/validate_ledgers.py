@@ -22,6 +22,7 @@ import argparse
 import json
 import pathlib
 import sys
+from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
@@ -34,7 +35,7 @@ import results
 ARCHIVE = REPO / "docs" / "archive" / "results-opencode-pre-dir.jsonl"
 
 
-def _key(row: dict) -> tuple:
+def _key(row: dict[str, Any]) -> tuple[Any, ...]:
     return (
         row.get("task"),
         row.get("backend"),
@@ -44,9 +45,9 @@ def _key(row: dict) -> tuple:
     )
 
 
-def _parse(path: pathlib.Path) -> tuple[list[dict], list[str]]:
+def _parse(path: pathlib.Path) -> tuple[list[dict[str, Any]], list[str]]:
     """Rows and parse errors. A malformed line is a violation, not a crash."""
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     errs: list[str] = []
     for i, line in enumerate(path.read_text().splitlines(), start=1):
         if not line.strip():
@@ -65,7 +66,7 @@ def _parse(path: pathlib.Path) -> tuple[list[dict], list[str]]:
     return rows, errs
 
 
-def _archive_keys() -> set[tuple]:
+def _archive_keys() -> set[tuple[Any, ...]]:
     if not ARCHIVE.exists():
         return set()
     out = set()
@@ -79,7 +80,7 @@ def _archive_keys() -> set[tuple]:
 
 
 def validate_ledger(
-    path: pathlib.Path, after: set[str], archive_keys: set[tuple]
+    path: pathlib.Path, after: set[str], archive_keys: set[tuple[Any, ...]]
 ) -> list[str]:
     """Every violation in one ledger. Empty means it holds."""
     v: list[str] = []
@@ -96,7 +97,7 @@ def validate_ledger(
     rows, parse_errs = _parse(path)
     v.extend(parse_errs)
 
-    seen: dict[tuple, int] = {}
+    seen: dict[tuple[Any, ...], int] = {}
     for n, row in enumerate(rows, start=1):
         # 2. Schema conformance is a WRITE-time concern (results.validate stamps
         #    `schema_valid` per row) with grandfathered legacy rows, so this

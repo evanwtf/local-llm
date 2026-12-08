@@ -10,13 +10,19 @@ from __future__ import annotations
 import hashlib
 import json
 import pathlib
+import subprocess
 import sys
 
 import pytest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 
+import replay
 import rescore_hidden as rh
+import run as harness
+import verify_replay_tasks as verifier
 
 
 def row(patch: pathlib.Path | None, sha: str | None, **extra: object) -> dict:
@@ -179,12 +185,12 @@ def test_a_row_without_replay_provenance_is_refused() -> None:
 def test_regrade_refuses_a_changed_task_before_applying_the_patch(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(rh.harness, "build_checkout", lambda *a: None)
-    monkeypatch.setattr(rh.replay, "revert", lambda *a: REPLAY["reverted"])
-    monkeypatch.setattr(rh.replay, "hide", lambda *a: None)
-    monkeypatch.setattr(rh.replay, "resolve", lambda source, ref: "1" * 40)
+    monkeypatch.setattr(harness, "build_checkout", lambda *a: None)
+    monkeypatch.setattr(replay, "revert", lambda *a: REPLAY["reverted"])
+    monkeypatch.setattr(replay, "hide", lambda *a: None)
+    monkeypatch.setattr(replay, "resolve", lambda source, ref: "1" * 40)
     monkeypatch.setattr(
-        rh.subprocess,
+        subprocess,
         "run",
         lambda *a, **k: pytest.fail("the patch must not be applied"),
     )
@@ -207,7 +213,7 @@ def _main_fixture(
     ledger = tmp_path / "results.jsonl"
     ledger.write_text(json.dumps(recorded()) + "\n")
     monkeypatch.setattr(rh, "match", lambda r, d=None: tmp_path / "x.patch")
-    monkeypatch.setattr(rh.verifier, "source_for", lambda *a: tmp_path)
+    monkeypatch.setattr(verifier, "source_for", lambda *a: tmp_path)
     monkeypatch.setattr(rh, "regrade", lambda *a: dict(outcome))
     return ["--task", "replay-web-auth-hidden", "--ledger", str(ledger),
             "--out", str(tmp_path / "out.jsonl")]  # fmt: skip

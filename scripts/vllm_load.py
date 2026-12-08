@@ -30,6 +30,7 @@ import statistics
 import sys
 import time
 import urllib.request
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 import logs
@@ -45,7 +46,7 @@ PROMPT = (
 )
 
 
-def one_stream(base_url: str, model: str, max_tokens: int) -> dict:
+def one_stream(base_url: str, model: str, max_tokens: int) -> dict[str, Any]:
     body = json.dumps(
         {
             "model": model,
@@ -72,7 +73,7 @@ def one_stream(base_url: str, model: str, max_tokens: int) -> dict:
     }
 
 
-def level(base_url: str, model: str, n: int, max_tokens: int) -> dict:
+def level(base_url: str, model: str, n: int, max_tokens: int) -> dict[str, Any]:
     """One concurrency level: n streams launched together."""
     start = time.monotonic()
     with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:

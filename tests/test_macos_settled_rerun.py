@@ -12,6 +12,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
+
 import macos_settled_rerun as m
 
 
@@ -76,5 +77,5 @@ def test_ready_needs_a_200(monkeypatch) -> None:
             url, 503, "Loading model", email.message.Message(), None
         )
 
-    monkeypatch.setattr(m.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
     assert m.answering(8020, "/health") is False

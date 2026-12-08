@@ -20,6 +20,7 @@ import pathlib
 import platform
 import subprocess
 import sys
+from typing import Any
 
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parents[2] / "benchmarks" / "agent")
@@ -65,7 +66,7 @@ def ds4_trees() -> list[pathlib.Path]:
     return sorted(p for p in GIT_DIR.glob("ds4-*") if (p / ".git").exists())
 
 
-def tree_drift(tree: pathlib.Path) -> dict | None:
+def tree_drift(tree: pathlib.Path) -> dict[str, Any] | None:
     """The #70 ancestor check for one tree, via staleness."""
     return staleness.git_drift(tree)
 
@@ -109,7 +110,7 @@ def host_platform_label() -> str:
     return "platform:macOS" if platform.system() == "Darwin" else "platform:Nvidia"
 
 
-def next_top10(label: str | None = None) -> list[dict] | None:
+def next_top10(label: str | None = None) -> list[dict[str, Any]] | None:
     """This host's queue as [{rank, issue, priority, title}], in rank order.
 
     Read live from the labels, the same rule `scripts/make_next.py` prints:
@@ -138,7 +139,7 @@ def next_top10(label: str | None = None) -> list[dict] | None:
     ]
 
 
-def open_p0p1() -> list[dict] | None:
+def open_p0p1() -> list[dict[str, Any]] | None:
     """Open P0 and P1 issues as [{number, title, labels}]. None on failure.
 
     `--limit 200` is deliberate: `gh issue list` defaults to 30 and silently
@@ -168,7 +169,7 @@ def open_p0p1() -> list[dict] | None:
     return _json_list(out)
 
 
-def peer_branches(repo: pathlib.Path = REPO) -> list[dict] | None:
+def peer_branches(repo: pathlib.Path = REPO) -> list[dict[str, str]] | None:
     """Local `peer/*` branches as [{name, head}], sorted by name. None on failure."""
     out = _run(
         [
@@ -190,7 +191,7 @@ def peer_branches(repo: pathlib.Path = REPO) -> list[dict] | None:
     return branches
 
 
-def open_prs() -> list[dict] | None:
+def open_prs() -> list[dict[str, Any]] | None:
     """Open PRs as [{number, title, headRefName}]. None on failure."""
     out = _run(
         [
@@ -210,7 +211,7 @@ def open_prs() -> list[dict] | None:
     return _json_list(out)
 
 
-def _json_list(out: str | None) -> list[dict] | None:
+def _json_list(out: str | None) -> list[dict[str, Any]] | None:
     """A `gh --json` list, [] for no output, None when the call or parse failed."""
     if out is None:
         return None

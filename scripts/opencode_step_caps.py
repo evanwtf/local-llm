@@ -22,6 +22,7 @@ import json
 import logging
 import pathlib
 import sys
+from collections.abc import Iterable
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
@@ -30,7 +31,7 @@ import logs
 logger = logging.getLogger(__name__)
 
 
-def step_tokens(lines) -> list[tuple[int, int]]:
+def step_tokens(lines: Iterable[str]) -> list[tuple[int, int]]:
     """(output, reasoning) tokens for every `step_finish` event, in order.
     Lines that are not JSON, or events of other types, are skipped."""
     steps = []

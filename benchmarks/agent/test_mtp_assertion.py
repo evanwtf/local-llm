@@ -299,12 +299,14 @@ class FakeCounters:
 
 def test_the_row_records_how_many_cycles_bypassed_the_draft_head():
     fields = run.draft_fields(FakeCounters(cycles=244, drafting=120))
+    assert fields is not None
     assert fields["bypassed"] == 124
     assert fields["drafting"] == 120
 
 
 def test_the_row_records_the_drafting_share():
     fields = run.draft_fields(FakeCounters(cycles=244, drafting=120))
+    assert fields is not None
     assert fields["drafting_share"] == pytest.approx(120 / 244)
 
 
@@ -313,6 +315,7 @@ def test_two_arms_with_the_same_accept_rate_are_told_apart():
     # one drafted throughout, the other drafted in a fifth of its cycles.
     whole = run.draft_fields(FakeCounters(cycles=100, drafting=100))
     partial = run.draft_fields(FakeCounters(cycles=100, drafting=20))
+    assert whole is not None and partial is not None
     assert whole["accept_rate"] == partial["accept_rate"]
     assert whole["drafting_share"] != partial["drafting_share"]
 
@@ -330,6 +333,7 @@ def test_a_reader_without_cycles_is_not_given_a_zero():
         requests = 3
 
     fields = run.draft_fields(TraceCounters())
+    assert fields is not None
     assert "bypassed" not in fields
     assert "drafting_share" not in fields
     assert fields["records"] == 12
@@ -341,6 +345,7 @@ def test_a_trial_with_no_cycles_records_no_share():
     fields = run.draft_fields(
         FakeCounters(cycles=0, drafting=0, accepted=0, proposed=0)
     )
+    assert fields is not None
     assert "drafting_share" not in fields
 
 
@@ -436,6 +441,7 @@ def test_the_row_keeps_both_answers_apart():
         counters_requested=False,
         counters_on=True,
     )
+    assert fields is not None
     assert fields["counters_requested"] is False
     assert fields["counters_on"] is True
 

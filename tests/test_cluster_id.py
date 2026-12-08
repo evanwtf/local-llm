@@ -17,6 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import cluster_id
+import hardware_id
 
 
 def test_directory_name_appends_the_node_count() -> None:
@@ -63,12 +64,12 @@ def test_a_mismatched_peer_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     rather than returning the local name.
     """
     monkeypatch.setattr(
-        cluster_id.hardware_id,
+        hardware_id,
         "facts_for_this_machine",
         lambda: ({}, "linux"),
     )
     monkeypatch.setattr(
-        cluster_id.hardware_id,
+        hardware_id,
         "directory_name",
         lambda facts, platform: "Cortex-X925-128GB-GB10",
     )

@@ -26,7 +26,9 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import heartbeat
 from videogen import generate
+from videogen.common import FAST_ARMS_FILE, Refused
 
 UTC = datetime.UTC
 T0 = datetime.datetime(2026, 11, 17, 15, 0, 0, tzinfo=UTC)
@@ -468,7 +470,7 @@ def test_i2v_refuses_a_first_frame_that_is_not_the_recorded_one(
     first_frame: pathlib.Path,
 ) -> None:
     (first_frame / "dog-a" / "first.png").write_bytes(PNG + b"changed")
-    with pytest.raises(generate.Refused, match="refs-v1.json records"):
+    with pytest.raises(Refused, match="refs-v1.json records"):
         make("h3-i2v", first_frame)
 
 
@@ -482,7 +484,7 @@ def test_run_json_records_the_lora_and_precision(
         "dog-a",
         1,
         frames_root=first_frame,
-        arms_file=generate.FAST_ARMS_FILE,
+        arms_file=FAST_ARMS_FILE,
     )
     out = tmp_path / "out"
     server = FakeServer(ok_reply(), serves=(plan.fields["model"],))
@@ -742,7 +744,7 @@ def test_an_unreadable_gpu_proceeds_with_a_warning(
 
 
 def test_the_idle_floor_is_the_heartbeat_gb10_floor() -> None:
-    assert generate.IDLE_W == generate.heartbeat.IDLE_FLOOR_W["gb10"] == 13.0
+    assert generate.IDLE_W == heartbeat.IDLE_FLOOR_W["gb10"] == 13.0
 
 
 def test_an_output_inside_a_repo_is_refused(first_frame: pathlib.Path) -> None:

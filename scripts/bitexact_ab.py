@@ -67,6 +67,7 @@ import re
 import subprocess
 import sys
 import time
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
@@ -195,7 +196,7 @@ def decode_pieces(pieces: list[str]) -> str:
         ) from exc
 
 
-def parse_dump(path: pathlib.Path) -> dict:
+def parse_dump(path: pathlib.Path) -> dict[str, Any]:
     """Parse a --dump-logprobs JSON file; tolerate a crash-truncated tail.
 
     The writer fprintf()s each step as it goes and only fclose()s at the end,
@@ -238,7 +239,9 @@ def parse_dump(path: pathlib.Path) -> dict:
     }
 
 
-def first_divergence(a: dict, b: dict) -> tuple[str, object, str] | None:
+def first_divergence(
+    a: dict[str, Any], b: dict[str, Any]
+) -> tuple[str, object, str] | None:
     """First point where two dumps disagree, as (kind, step, detail).
 
     kinds: prompt_tokens (the trees tokenized the same bytes differently),
@@ -349,8 +352,11 @@ def tokenize_argv(tree: pathlib.Path, gguf: str, prompt: pathlib.Path) -> list[s
 
 
 def run_capture(
-    argv: list[str], env: dict, timeout: int, cwd: pathlib.Path | None = None
-) -> subprocess.CompletedProcess:
+    argv: list[str],
+    env: dict[str, str],
+    timeout: int,
+    cwd: pathlib.Path | None = None,
+) -> subprocess.CompletedProcess[str]:
     # UTF-8, not the locale: ds4 writes UTF-8, and a byte-level vocab's
     # --dump-tokens pieces are display codepoints like U+0120 (#229) that a
     # non-UTF-8 locale would mangle before decode_pieces sees them.
@@ -368,11 +374,11 @@ def run_capture(
 
 def run_arm(
     argv: list[str],
-    env: dict,
+    env: dict[str, str],
     timeout: int,
     dump_path: pathlib.Path,
     cwd: pathlib.Path | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Run one arm and return its parsed dump. Any failure raises ArmFailed.
 
     `cwd` is the arm's own tree. ds4 resolves metal/*.metal relative to the
@@ -410,7 +416,7 @@ def frontier_prompt(
     corpus: pathlib.Path,
     frontier: int,
     out_dir: pathlib.Path,
-    env: dict,
+    env: dict[str, str],
     timeout: int,
 ) -> tuple[pathlib.Path, int]:
     """Cut the corpus at a true token boundary for this frontier.
@@ -772,13 +778,13 @@ def run_frontier(
     trees: dict[str, pathlib.Path],
     corpus: pathlib.Path | None,
     backend_flag: str,
-    env: dict,
+    env: dict[str, str],
     frontier: int,
     out_dir: pathlib.Path,
-) -> dict:
+) -> dict[str, Any]:
     """One frontier: prompt, same-tree self-check, then the A/B."""
     ctx = frontier + args.gen + MARGIN
-    result: dict = {
+    result: dict[str, Any] = {
         "frontier": frontier,
         "ctx": ctx,
         "gen": args.gen,
@@ -809,7 +815,7 @@ def run_frontier(
     result["prompt_tokens"] = ptokens
     result["steps_expected"] = expected_steps
 
-    dumps: dict[str, dict] = {}
+    dumps: dict[str, dict[str, Any]] = {}
 
     def arm_argv(run_name: str) -> list[str]:
         """argv for one run: a1/a2 drive tree A, b drives tree B. The dump
@@ -892,7 +898,7 @@ def run_frontier(
     return result
 
 
-def verdict(report: dict) -> str:
+def verdict(report: dict[str, Any]) -> str:
     results = report["frontier_results"]
     bad = [r for r in results if r["outcome"] == "self_check_failed"]
     failed = [r for r in results if r["outcome"] == "arm_failed"]
@@ -922,7 +928,7 @@ def verdict(report: dict) -> str:
     )
 
 
-def report_lines(report: dict) -> list[str]:
+def report_lines(report: dict[str, Any]) -> list[str]:
     lines = [
         (
             f"bit-exact A/B: {report['a']['label']} @ {report['a']['commit'][:12]} "

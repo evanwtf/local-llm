@@ -45,6 +45,10 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import currency as _currency
 from urllib.parse import urlparse
 
 import memcap
@@ -758,7 +762,7 @@ def parse_lsof(text: str) -> dict[int, int]:
     return ports
 
 
-def backend_ports(backends: dict[str, dict]) -> set[int]:
+def backend_ports(backends: dict[str, dict[str, Any]]) -> set[int]:
     """Every port the selected backends legitimately occupy.
 
     Includes `props_url` and `models_url`: a backend behind the Claude Code
@@ -981,7 +985,9 @@ def check(
     return Report(stale, unmatched, total, ceiling_gib - total)
 
 
-def engines_a_run_would_need(backends: dict[str, dict]) -> dict[str, list[str]]:
+def engines_a_run_would_need(
+    backends: dict[str, dict[str, Any]],
+) -> dict[str, list[str]]:
     """Which distinct server each selected backend talks to, by name.
 
     Keyed by `host:port` of the thing that actually holds the weights --
@@ -999,7 +1005,9 @@ def engines_a_run_would_need(backends: dict[str, dict]) -> dict[str, list[str]]:
     return out
 
 
-def refuse_unless_empty(report: Report, backends: dict[str, dict] | None) -> str | None:
+def refuse_unless_empty(
+    report: Report, backends: dict[str, dict[str, Any]] | None
+) -> str | None:
     """Refuse a measurement run unless the machine is empty but for its own model.
 
     **A model test runs at empty.** Every number this benchmark publishes is a
@@ -1160,7 +1168,7 @@ def metal_tensor_api(llamacpp_root: pathlib.Path | None = None) -> bool | None:
     return None
 
 
-def inspect(backends: dict[str, dict] | None = None) -> Report:
+def inspect(backends: dict[str, dict[str, Any]] | None = None) -> Report:
     """Run the check against this machine right now.
 
     `backends=None` reports without judging: see `check`.
@@ -1220,7 +1228,7 @@ def log_report(report: Report) -> None:
 
 def ds4_equivalence_state(
     tree: pathlib.Path | None = None, model: pathlib.Path | None = None
-) -> tuple[str, dict]:
+) -> tuple[str, dict[str, Any]]:
     """Has ds4's fast Metal route been checked against the reference kernels?
 
     Returns (state, summary). State is "pass", "fail", "stale" or "absent".
@@ -1465,11 +1473,11 @@ def log_versions(offline: bool = False) -> None:
         else:
             logger.info("preflight: %s (%s)", line, state)
 
-    for note in staleness.interesting_notifications(
+    for notif in staleness.interesting_notifications(
         staleness.fetch_notifications(), WATCHED_REPOS
     ):
-        line = f"{note['repo']} [{note['reason']}] {note['type']}: {note['title']}"
-        if note["reason"] in ("mention", "review_requested", "assign"):
+        line = f"{notif['repo']} [{notif['reason']}] {notif['type']}: {notif['title']}"
+        if notif["reason"] in ("mention", "review_requested", "assign"):
             logger.warning("preflight: %s  <- addressed to you", line)
         else:
             logger.info("preflight: %s", line)
@@ -2087,7 +2095,9 @@ def log_ci_status(offline: bool = False) -> None:
         )
 
 
-def engine_release_items(backends: dict, run=None) -> list:
+def engine_release_items(
+    backends: dict[str, dict[str, Any]], run: _currency.Runner | None = None
+) -> list[_currency.Item]:
     """Every engine this machine can serve, against its newest release (#1049).
 
     The operator, 2026-10-12: "Preflight should make sure we're on the latest
@@ -2139,7 +2149,9 @@ def engine_release_items(backends: dict, run=None) -> list:
     return items
 
 
-def check_engine_releases(backends: dict, run=None) -> bool:
+def check_engine_releases(
+    backends: dict[str, dict[str, Any]], run: _currency.Runner | None = None
+) -> bool:
     """Log each engine's release currency; False when any is behind or unknown."""
     items = engine_release_items(backends, run)
     for item in items:
@@ -2385,7 +2397,7 @@ def _ollama_tagged(name: str) -> str:
     return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
 
 
-def check_served_context(backends: dict[str, dict]) -> list[str]:
+def check_served_context(backends: dict[str, dict[str, Any]]) -> list[str]:
     """Backends whose served context is smaller than the one they declare.
 
     Returns a list of human-readable mismatches, empty when every backend agrees

@@ -13,6 +13,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts"))
 
 import vllm_two_node as v
+import worker_claim
 
 
 def _run(rank: int) -> list[str]:
@@ -308,7 +309,7 @@ def test_a_cache_directory_that_cannot_be_created_refuses(
 
 def test_an_unreachable_worker_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        v.subprocess,
+        subprocess,
         "run",
         lambda argv, **_: subprocess.CompletedProcess(argv, 255, "", "no route"),
     )
@@ -384,7 +385,7 @@ def test_start_keeps_the_cache_by_default_on_both_nodes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _Cluster(files=3)
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     assert v.main([*_START, "--", "--served-model-name", "m"]) == 0
     probes = [c for c in fake.calls if "mkdir -p" in c[-1]]
     assert [c[0] for c in probes] == ["bash", "ssh"]  # head, then worker
@@ -408,7 +409,7 @@ def test_start_with_the_cache_off_probes_nothing_and_mounts_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _Cluster()
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     assert v.main([*_START, "--no-autotune-cache"]) == 0
     assert len(fake.calls) == 2
     for node in fake.runs():
@@ -420,7 +421,7 @@ def test_start_refuses_when_the_head_has_no_such_image(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _Cluster(image_id="")
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     with pytest.raises(SystemExit, match="no-autotune-cache"):
         v.main(_START)
     assert fake.runs() == []
@@ -430,7 +431,7 @@ def test_start_refuses_a_bad_env_before_it_makes_a_directory(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _Cluster()
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     with pytest.raises(ValueError, match="fabric setup"):
         v.main([*_START, "--env", "NCCL_IB_HCA=x"])
     assert fake.calls == []
@@ -441,7 +442,7 @@ def test_start_gives_both_ranks_the_same_extra_env(
     monkeypatch: pytest.MonkeyPatch, cache: bool
 ) -> None:
     fake = _Cluster()
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     argv = [*_START, *([] if cache else ["--no-autotune-cache"])]
     argv += ["--env", "VLLM_USE_DEEP_GEMM=0", "--", "--max-num-seqs", "4"]
     assert v.main(argv) == 0
@@ -467,7 +468,7 @@ def test_start_refuses_when_the_worker_has_other_image_layers(
     """#1514 review M1: the IDs differ across the two image stores, so the
     launcher compares the layers, and a mismatch would re-tune at every start."""
     fake = _Cluster(worker_layers='["sha256:l1","sha256:other"]')
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     with pytest.raises(SystemExit, match="different layers"):
         v.main(_START)
     assert fake.runs() == [] and fake.scripts("mkdir -p") == []
@@ -477,7 +478,7 @@ def test_start_refuses_when_the_worker_lacks_the_image(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _Cluster(worker_layers=None)
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     with pytest.raises(SystemExit, match="worker has no image"):
         v.main(_START)
     assert fake.runs() == []
@@ -487,7 +488,7 @@ def test_matching_layers_pass_although_the_two_ids_differ(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _Cluster()
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     assert v.main(_START) == 0
     inspects = [c for c in fake.calls if "docker image inspect" in c[-1]]
     assert [c[0] for c in inspects if "--format" not in c[-1]] == ["bash", "ssh"]
@@ -508,7 +509,7 @@ def test_serve_args_that_turn_autotune_off_get_no_cache(
 ) -> None:
     """#1514 review L2: such a start tunes nothing, so `new` would be false."""
     fake = _Cluster()
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     assert v.main([*_START, "--", "--max-num-seqs", "4", *off]) == 0
     assert fake.scripts("mkdir -p") == [] and fake.scripts("docker image inspect") == []
     for node in fake.runs():
@@ -526,7 +527,7 @@ def test_stop_chowns_a_live_container_then_removes_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _Cluster()
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     assert v.main(["stop", "--name", "n"]) == 0
     scripts = [c[-1] for c in fake.calls]
     for rank, runner in ((0, "bash"), (1, "ssh")):
@@ -542,7 +543,7 @@ def test_stop_chowns_a_dead_containers_cache_through_a_throwaway(
 ) -> None:
     """#1514 review L1: a dead container cannot exec, and the files stayed root's."""
     fake = _Cluster(exec_ok=False)
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     assert v.main(["stop", "--name", "n"]) == 0
     throwaway = fake.scripts("--entrypoint chown")
     assert len(throwaway) == 2
@@ -562,7 +563,7 @@ def test_stop_logs_a_chown_that_fails_both_ways(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     fake = _Cluster(exec_ok=False, throwaway_ok=False)
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     assert v.main(["stop", "--name", "n"]) == 0
     assert "files stay root-owned" in caplog.text
     assert len(fake.scripts("docker rm -f")) == 2
@@ -573,7 +574,7 @@ def test_stop_leaves_a_container_without_a_cache_alone(
     monkeypatch: pytest.MonkeyPatch, labels: str | None
 ) -> None:
     fake = _Cluster(labels=labels)
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     assert v.main(["stop", "--name", "n"]) == 0
     assert fake.scripts("chown") == []
     assert len(fake.scripts("docker rm -f")) == 2
@@ -607,7 +608,7 @@ def test_start_refuses_an_unreachable_worker_as_unreachable(
             return subprocess.CompletedProcess(argv, 255, "", "No route to host")
         return fake(argv, **kw)
 
-    monkeypatch.setattr(v.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     with pytest.raises(SystemExit, match="unreachable"):
         v.main(_START)
     assert fake.runs() == []
@@ -626,7 +627,7 @@ _HELD = (
 @pytest.fixture(autouse=True)
 def _worker_free(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test reaches the worker over ssh; it reads free unless a test says not."""
-    monkeypatch.setattr(v.worker_claim, "runner", lambda argv, timeout: (0, _FREE, ""))
+    monkeypatch.setattr(worker_claim, "runner", lambda argv, timeout: (0, _FREE, ""))
 
 
 def _worker_held(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
@@ -636,7 +637,7 @@ def _worker_held(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         calls.append(list(argv))
         return 1, _HELD, ""
 
-    monkeypatch.setattr(v.worker_claim, "runner", run)
+    monkeypatch.setattr(worker_claim, "runner", run)
     return calls
 
 
@@ -645,7 +646,7 @@ def test_start_refuses_while_the_worker_is_claimed_and_touches_no_node(
     monkeypatch: pytest.MonkeyPatch, cache: bool
 ) -> None:
     fake = _Cluster()
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     checked = _worker_held(monkeypatch)
     argv = [*_START, *([] if cache else ["--no-autotune-cache"])]
     with pytest.raises(SystemExit, match="local-llm-videogen-rewrite.service"):
@@ -658,9 +659,9 @@ def test_start_refuses_when_the_worker_cannot_be_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _Cluster()
-    monkeypatch.setattr(v.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     monkeypatch.setattr(
-        v.worker_claim, "runner", lambda argv, timeout: (255, "", "No route to host")
+        worker_claim, "runner", lambda argv, timeout: (255, "", "No route to host")
     )
     with pytest.raises(SystemExit, match="cannot confirm"):
         v.main(_START)

@@ -33,6 +33,7 @@ import statistics
 import sys
 import time
 import urllib.request
+from typing import Any
 
 TRIVIAL = "Reply with just: OK"
 # A realistic agent first turn: a system-ish instruction plus a small file, so
@@ -82,7 +83,8 @@ def engine_ttft_ms(
 
 def _metrics(base_url: str) -> str:
     with urllib.request.urlopen(base_url.rstrip("/") + "/metrics", timeout=10) as r:
-        return r.read().decode(errors="replace")
+        body: bytes = r.read()
+        return body.decode(errors="replace")
 
 
 def _stream_ttft_ms(base_url: str, model: str, prompt: str) -> float | None:
@@ -115,7 +117,7 @@ def _stream_ttft_ms(base_url: str, model: str, prompt: str) -> float | None:
     return None
 
 
-def probe(base_url: str, model: str, prompt: str) -> dict:
+def probe(base_url: str, model: str, prompt: str) -> dict[str, Any]:
     """One request: client-observed TTFT and the engine's own TTFT for it."""
     metric = "vllm:time_to_first_token_seconds"
     before = parse_histogram(_metrics(base_url), metric)

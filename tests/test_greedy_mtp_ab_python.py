@@ -25,7 +25,12 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import time
+
+import ds4_server
 import greedy_mtp_ab as driver
+import preflight
+import unitctl
 from source_text import code_of
 
 SHELL = ROOT / "vault" / "greedy_mtp_ab.sh"
@@ -138,7 +143,7 @@ def test_the_lock_is_released_when_the_shim_never_answers(
 def test_a_busy_machine_is_refused_and_nothing_starts(monkeypatch, tmp_path) -> None:
     events = _wire(monkeypatch, tmp_path)
     monkeypatch.setattr(
-        driver.preflight, "acquire_lock", lambda *a, **k: (False, "held by #39")
+        preflight, "acquire_lock", lambda *a, **k: (False, "held by #39")
     )
     with pytest.raises(RuntimeError, match="held by #39"):
         driver.sweep(2, 1, "b", tmp_path, 4242)
@@ -282,15 +287,13 @@ def _wire(
     """Replace every effect with a recorder. No process, no port, no server."""
     events: list[str] = []
 
-    monkeypatch.setattr(
-        driver.preflight, "acquire_lock", lambda *a, **k: (True, "ours")
-    )
+    monkeypatch.setattr(preflight, "acquire_lock", lambda *a, **k: (True, "ours"))
 
     def fake_release_lock(*a, **k):
         events.append("lock-release")
         return (True, "released")
 
-    monkeypatch.setattr(driver.preflight, "release_lock", fake_release_lock)
+    monkeypatch.setattr(preflight, "release_lock", fake_release_lock)
 
     class FakeUnit:
         pid = 4243
@@ -299,15 +302,15 @@ def _wire(
         events.append("shim-start")
         return FakeUnit()
 
-    monkeypatch.setattr(driver.unitctl, "start", fake_start)
+    monkeypatch.setattr(unitctl, "start", fake_start)
 
     def fake_stop(*a, **k):
         events.append("shim-stop")
         return "stopped"
 
-    monkeypatch.setattr(driver.unitctl, "stop", fake_stop)
-    monkeypatch.setattr(driver.unitctl, "read", lambda *a, **k: None)
-    monkeypatch.setattr(driver.unitctl, "state", lambda *a: driver.unitctl.RUNNING)
+    monkeypatch.setattr(unitctl, "stop", fake_stop)
+    monkeypatch.setattr(unitctl, "read", lambda *a, **k: None)
+    monkeypatch.setattr(unitctl, "state", lambda *a: unitctl.RUNNING)
     monkeypatch.setattr(driver, "port_answers", lambda *a, **k: shim_ready)
 
     @contextlib.contextmanager
@@ -319,7 +322,7 @@ def _wire(
             wants.append(want_mtp)
         yield FakeUnit()
 
-    monkeypatch.setattr(driver.ds4_server, "serving", fake_serving)
+    monkeypatch.setattr(ds4_server, "serving", fake_serving)
 
     def fake_run_arm(backend, tag, logdir, batch, trials):
         events.append("arm")
@@ -330,7 +333,7 @@ def _wire(
     monkeypatch.setattr(driver, "KV_MTP", tmp_path / "kv-mtp")
     monkeypatch.setattr(driver, "KV_PLAIN", tmp_path / "kv-plain")
     if not shim_ready:
-        monkeypatch.setattr(driver.time, "monotonic", _clock())
+        monkeypatch.setattr(time, "monotonic", _clock())
     return events
 
 

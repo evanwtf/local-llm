@@ -11,6 +11,9 @@ import json
 import pathlib
 import subprocess
 
+import cluster_id
+import hardware_id
+import preflight
 import pytest
 import server_facts
 
@@ -70,15 +73,13 @@ def tasks(tmp_path, monkeypatch) -> pathlib.Path:
     """A tasks file, and a head node that probes as one Spark."""
     import run
 
-    monkeypatch.setattr(
-        server_facts.hardware_id, "facts_for_this_machine", lambda: ({}, "linux")
-    )
-    monkeypatch.setattr(server_facts.hardware_id, "directory_name", lambda f, p: SINGLE)
-    monkeypatch.setattr(server_facts.cluster_id, "verify_and_name", lambda p: CLUSTER)
-    monkeypatch.setattr(server_facts.cluster_id, "peer_lan_name", lambda p: "w.lan")
-    monkeypatch.setattr(server_facts.cluster_id, "peer_facts", lambda p: {})
+    monkeypatch.setattr(hardware_id, "facts_for_this_machine", lambda: ({}, "linux"))
+    monkeypatch.setattr(hardware_id, "directory_name", lambda f, p: SINGLE)
+    monkeypatch.setattr(cluster_id, "verify_and_name", lambda p: CLUSTER)
+    monkeypatch.setattr(cluster_id, "peer_lan_name", lambda p: "w.lan")
+    monkeypatch.setattr(cluster_id, "peer_facts", lambda p: {})
     monkeypatch.setattr(server_facts, "peer_container_settings", lambda *a: {})
-    monkeypatch.setattr(server_facts.preflight, "machine_facts", dict)
+    monkeypatch.setattr(preflight, "machine_facts", dict)
     monkeypatch.setattr(run, "capture_versions", lambda *a, **k: {"server_argv": ARGV})
     path = tmp_path / "tasks.toml"
     path.write_text(TASKS)
@@ -169,7 +170,7 @@ def test_cluster_facts_describe_every_node(tasks, monkeypatch):
     """#680 finding 3: memory_gib stays per node, so rows compare across
     batches; env.cluster says how many nodes and what the worker has."""
     monkeypatch.setattr(
-        server_facts.cluster_id,
+        cluster_id,
         "peer_facts",
         lambda p: {"cpu_count": 20, "memory_gib": 121.7},
     )
@@ -385,7 +386,7 @@ def _fake_ssh(monkeypatch, answer):
             raise answer
         return answer
 
-    monkeypatch.setattr(server_facts.cluster_id, "ssh", ssh)
+    monkeypatch.setattr(cluster_id, "ssh", ssh)
     return seen
 
 
@@ -681,7 +682,7 @@ def test_an_ssh_failure_records_a_fixed_phrase(monkeypatch, caplog, result, expe
             raise result
         return result
 
-    monkeypatch.setattr(server_facts.cluster_id.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     with caplog.at_level("WARNING", logger="server_facts"):
         got = server_facts.peer_container_settings(
             "node2.example.invalid", _HEAD, _SPEC
@@ -727,7 +728,7 @@ def test_collect_records_autotune_cache_digests_on_head_and_worker(
         ssh_cmds.append(cmd)
         return "0123456789abcdef\n"
 
-    monkeypatch.setattr(server_facts.cluster_id, "ssh", fake_ssh)
+    monkeypatch.setattr(cluster_id, "ssh", fake_ssh)
 
     data = server_facts.collect("pair", tasks, cluster_peer="worker-peer")
     ac = data["env"]["autotune_cache"]
@@ -743,10 +744,10 @@ def test_enrich_autotune_cache_digests_handles_ssh_failure_without_aborting(
     fake_home = tmp_path / "home"
     monkeypatch.setattr(pathlib.Path, "home", classmethod(lambda cls: fake_home))
     monkeypatch.setattr(
-        server_facts.cluster_id,
+        cluster_id,
         "ssh",
         lambda peer, cmd: (_ for _ in ()).throw(
-            server_facts.cluster_id.ClusterVerificationError("down", "ssh failed", 255)
+            cluster_id.ClusterVerificationError("down", "ssh failed", 255)
         ),
     )
     env = {"autotune_cache": {"key": "k-1", "rank0": "new", "rank1": "new"}}

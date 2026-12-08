@@ -28,6 +28,7 @@ import json
 import logging
 import pathlib
 import sys
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 sys.path.insert(
@@ -41,7 +42,7 @@ import logs
 logger = logging.getLogger(__name__)
 
 
-def derive(row: dict) -> str | None:
+def derive(row: dict[str, Any]) -> str | None:
     """The version of the client that took this row, or None.
 
     A lookup of `env[client]`, nothing more. No inference from timestamps, no

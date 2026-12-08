@@ -9,13 +9,20 @@ from __future__ import annotations
 
 import datetime as dt
 import pathlib
+import platform
 import sys
 
 import pytest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(SCRIPTS / "lib"))
 
 import cluster_heartbeat as hb
+import heartbeat as heartbeat_mod
+import service_claim
+import worker_claim
+from videogen import clip_log
 
 EDT = dt.timezone(dt.timedelta(hours=-4), "EDT")
 NOW = dt.datetime(2026, 9, 24, 9, 40, tzinfo=EDT)
@@ -530,7 +537,7 @@ def test_the_enabled_a14b_unit_is_the_head_unit():
     assert "FastWan" not in line
     assert hb.unit_alerts(head, worker, NOW) == []
     assert hb.serves(head, worker, NOW)["head"] == "A14B (#1592)"
-    port, _model = hb.clip_log.video_server(hb.clip_log.A14B_ARM)
+    port, _model = clip_log.video_server(clip_log.A14B_ARM)
     assert hb.target(hb.current(head)[0]) == (port, _model)
 
 
@@ -765,7 +772,7 @@ def test_an_unread_enable_state_falls_back_to_the_default_arm():
     unit, read as before."""
     head = with_unit(node(51), unit_probe(FASTWAN, "active"))
     assert hb.enabled_video(head) is None
-    default = hb.clip_log.VIDEO_UNITS[hb.clip_log.VIDEO_ARM].unit
+    default = clip_log.VIDEO_UNITS[clip_log.VIDEO_ARM].unit
     assert [s.unit for s in hb.current(head)] == [default, REWRITE]
     assert hb.video_alerts(head) == []
 
@@ -1032,8 +1039,8 @@ def test_gather_survives_a_naive_clips_row(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(hb, "CLIPS_LOG", log)
     monkeypatch.setattr(hb, "_run", lambda cmd, timeout=60: "")
-    monkeypatch.setattr(hb.service_claim, "held", lambda: None)
-    monkeypatch.setattr(hb.hb, "read_prs", list)
+    monkeypatch.setattr(service_claim, "held", lambda: None)
+    monkeypatch.setattr(heartbeat_mod, "read_prs", list)
     fake = types.ModuleType("dgx_metrics")
 
     def boom(*_a: object) -> None:
@@ -1226,7 +1233,7 @@ def test_each_probe_reads_its_claim_with_a_timeout():
         # machine_state.py survey (whose STATE_MARKER + multiline JSON would be
         # discarded by worker_claim.parse).
         assert "machine_state.py" not in p
-        assert hb.worker_claim.STATE_MARKER not in p
+        assert worker_claim.STATE_MARKER not in p
     assert "machine_claim" not in hb.probe(hb.units_on("head"))
 
 
@@ -1414,7 +1421,7 @@ def test_scrub_removes_addresses_home_paths_and_session_ids():
 
 
 def test_the_head_name_inside_the_worker_lock_is_removed(monkeypatch):
-    monkeypatch.setattr(hb.platform, "node", lambda: "Head-Box.lan")
+    monkeypatch.setattr(platform, "node", lambda: "Head-Box.lan")
     lock = dict(BATCH_LOCK, what="rank 0 on head-box, rank 1 here")
     line = hb.units_line(head_up(), stopped_worker(held_by(lock)), NOW)
     assert "by rank 0 on <host>, rank 1 here)" in line
@@ -1497,9 +1504,9 @@ def test_gather_wires_both_claims_into_the_units_line(monkeypatch, tmp_path):
     monkeypatch.setattr(hb, "_run", run)
     monkeypatch.setattr(hb, "CLIPS_LOG", tmp_path / "absent.jsonl")
     monkeypatch.setattr(
-        hb.service_claim, "held", lambda: hb.service_claim.Hold(FASTWAN, 1, "x")
+        service_claim, "held", lambda: service_claim.Hold(FASTWAN, 1, "x")
     )
-    monkeypatch.setattr(hb.hb, "read_prs", list)
+    monkeypatch.setattr(heartbeat_mod, "read_prs", list)
     fake = types.ModuleType("dgx_metrics")
 
     def boom(*_a: object) -> None:
@@ -1603,12 +1610,12 @@ def test_the_probe_reads_each_active_unit_with_a_timeout():
     curl's own limit and a `timeout -k` backstop, at each unit's port."""
     head = hb.probe(hb.units_on("head"))
     worker = hb.probe(hb.units_on("worker"))
-    port, model = hb.clip_log.fastwan_server()
+    port, model = clip_log.fastwan_server()
     assert f"curl -s -m {hb.READY_CURL_S}" in head
     assert f"http://127.0.0.1:{port}/health" in head
     # Two curls per video unit; each runs only while its unit is active.
     assert head.count(f"timeout -k 2 {hb.READY_TIMEOUT_S} curl") == 4
-    a14b_port, _ = hb.clip_log.video_server(hb.clip_log.A14B_ARM)
+    a14b_port, _ = clip_log.video_server(clip_log.A14B_ARM)
     assert f"http://127.0.0.1:{a14b_port}/v1/models" in head
     assert f"is-active -q {A14B} 2>/dev/null; then" in head
     assert f"timeout -k 2 {hb.READY_TIMEOUT_S} curl" in head
@@ -1616,7 +1623,7 @@ def test_the_probe_reads_each_active_unit_with_a_timeout():
     assert f"grep -cF '\"{model}\"'" in head
     assert f"is-active -q {FASTWAN} 2>/dev/null; then" in head
     assert "http://127.0.0.1:8030/v1/models" in worker and "8040" not in worker
-    assert f"grep -cF '\"{hb.clip_log.REWRITE_MODEL}\"'" in worker
+    assert f"grep -cF '\"{clip_log.REWRITE_MODEL}\"'" in worker
     assert hb.READY_CURL_S < hb.READY_TIMEOUT_S < 10
     assert "ready:" not in hb.probe()  # no units, no read
 
@@ -1797,7 +1804,7 @@ def test_the_ports_come_from_one_place():
 
     fastwan, _a14b, rewrite = (hb.target(s) for s in hb.ALWAYS_LOADED)
     assert fastwan is not None and rewrite is not None
-    arm = hb.clip_log.FASTWAN_ARM
+    arm = clip_log.FASTWAN_ARM
     assert make_clip.default_server(arm=arm) == f"http://127.0.0.1:{fastwan[0]}"
     assert make_clip.server_block(arm=arm)["served_model_name"] == fastwan[1]
     assert make_clip.REWRITE_SERVER.endswith(f":{rewrite[0]}")
@@ -1826,7 +1833,7 @@ BROKEN_ARMS = {
 
 @pytest.mark.parametrize("text", BROKEN_ARMS.values(), ids=BROKEN_ARMS.keys())
 def test_a_broken_arms_file_reads_unknown(monkeypatch, tmp_path, text):
-    monkeypatch.setattr(hb.clip_log, "FAST_ARMS_FILE", _arms(tmp_path, text))
+    monkeypatch.setattr(clip_log, "FAST_ARMS_FILE", _arms(tmp_path, text))
     fastwan = hb.ALWAYS_LOADED[0]
     assert hb.target(fastwan) is None
     assert hb.ready_command(fastwan) == ""
@@ -1848,7 +1855,7 @@ def test_a_broken_arms_file_reads_unknown(monkeypatch, tmp_path, text):
 def test_set_works_with_no_arms_file(monkeypatch, tmp_path):
     import json
 
-    monkeypatch.setattr(hb.clip_log, "FAST_ARMS_FILE", tmp_path / "absent.json")
+    monkeypatch.setattr(clip_log, "FAST_ARMS_FILE", tmp_path / "absent.json")
     state = tmp_path / "hb.json"
     assert hb.main(["--state", str(state), "--set", '{"task": "t"}']) == 0
     assert json.loads(state.read_text())["task"] == "t"
@@ -1943,8 +1950,8 @@ def test_gather_wires_both_ready_reads_into_the_units_line(monkeypatch, tmp_path
 
     monkeypatch.setattr(hb, "_run", run)
     monkeypatch.setattr(hb, "CLIPS_LOG", tmp_path / "absent.jsonl")
-    monkeypatch.setattr(hb.service_claim, "held", lambda: None)
-    monkeypatch.setattr(hb.hb, "read_prs", list)
+    monkeypatch.setattr(service_claim, "held", lambda: None)
+    monkeypatch.setattr(heartbeat_mod, "read_prs", list)
     fake = types.ModuleType("dgx_metrics")
 
     def boom(*_a: object) -> None:
@@ -1954,7 +1961,7 @@ def test_gather_wires_both_ready_reads_into_the_units_line(monkeypatch, tmp_path
     fake.inlet_air = boom  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
     body, _ = hb.gather("peer", "rtt", {"issue": 1})
-    port, _model = hb.clip_log.fastwan_server()
+    port, _model = clip_log.fastwan_server()
     assert f"127.0.0.1:{port}/v1/models" in seen["head"]
     assert ":8030/" not in seen["head"]
     assert "127.0.0.1:8030/v1/models" in seen["worker"]
@@ -2307,8 +2314,8 @@ def _stub_gather_env(monkeypatch, tmp_path, run):
 
     monkeypatch.setattr(hb, "_run", run)
     monkeypatch.setattr(hb, "CLIPS_LOG", tmp_path / "absent.jsonl")
-    monkeypatch.setattr(hb.service_claim, "held", lambda: None)
-    monkeypatch.setattr(hb.hb, "read_prs", list)
+    monkeypatch.setattr(service_claim, "held", lambda: None)
+    monkeypatch.setattr(heartbeat_mod, "read_prs", list)
     fake = types.ModuleType("dgx_metrics")
 
     def boom(*_a: object) -> None:
@@ -2532,8 +2539,8 @@ def test_gather_surfaces_a_failed_daily_preflight(monkeypatch, tmp_path):
 
     monkeypatch.setattr(hb, "_run", run)
     monkeypatch.setattr(hb, "CLIPS_LOG", tmp_path / "absent.jsonl")
-    monkeypatch.setattr(hb.service_claim, "held", lambda: None)
-    monkeypatch.setattr(hb.hb, "read_prs", list)
+    monkeypatch.setattr(service_claim, "held", lambda: None)
+    monkeypatch.setattr(heartbeat_mod, "read_prs", list)
     fake = types.ModuleType("dgx_metrics")
     fake.wall_power = lambda _w: {}  # type: ignore[attr-defined]
     fake.inlet_air = lambda: None  # type: ignore[attr-defined]

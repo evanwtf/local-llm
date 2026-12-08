@@ -18,7 +18,9 @@ HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE / "scripts"))
 sys.path.insert(0, str(HERE / "benchmarks" / "agent"))
 
+import provenance
 import report
+import summarize as ledger_summary
 
 
 @pytest.fixture
@@ -29,10 +31,10 @@ def seen(monkeypatch: pytest.MonkeyPatch) -> list[pathlib.Path]:
         got.append(pathlib.Path(path))
         return [], 0, 0, 0
 
-    monkeypatch.setattr(report.ledger_summary, "load", load)
-    monkeypatch.setattr(report.provenance, "configure", lambda *a, **k: None)
-    monkeypatch.setattr(report.provenance, "tee", lambda *a, **k: None)
-    monkeypatch.setattr(report.provenance, "banner", lambda *a, **k: None)
+    monkeypatch.setattr(ledger_summary, "load", load)
+    monkeypatch.setattr(provenance, "configure", lambda *a, **k: None)
+    monkeypatch.setattr(provenance, "tee", lambda *a, **k: None)
+    monkeypatch.setattr(provenance, "banner", lambda *a, **k: None)
     return got
 
 

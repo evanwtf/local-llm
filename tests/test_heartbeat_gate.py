@@ -17,6 +17,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
+import time
+
 import heartbeat as hb
 import heartbeat_gate as gate
 
@@ -36,7 +38,7 @@ def state_file(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> pathl
 @pytest.fixture(autouse=True)
 def no_naps(monkeypatch: pytest.MonkeyPatch) -> None:
     """The retries would sleep 5.5 s in every blocking test."""
-    monkeypatch.setattr(gate.time, "sleep", lambda _: None)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
 
 
 def signed() -> str:

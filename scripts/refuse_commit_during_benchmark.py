@@ -50,6 +50,7 @@ import os
 import pathlib
 import platform
 import sys
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
@@ -98,7 +99,7 @@ FOREIGN = "foreign"
 CORRUPT = "corrupt"
 
 
-def read_lock(path: pathlib.Path | None = None) -> dict | None:
+def read_lock(path: pathlib.Path | None = None) -> dict[str, Any] | None:
     """The lock as written, None when absent, {"corrupt": True} when unreadable.
 
     Mirrors `preflight.read_lock`. An unparseable file is not evidence that
@@ -127,7 +128,7 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
-def lock_state(lock: dict | None, hostname: str) -> tuple[str, str]:
+def lock_state(lock: dict[str, Any] | None, hostname: str) -> tuple[str, str]:
     """Classify the lock: (state, one-line explanation).
 
     The same states `preflight.lock_state` returns, minus `ours` -- this hook

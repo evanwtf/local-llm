@@ -330,7 +330,7 @@ def test_a_second_save_of_one_trial_keeps_the_first(worktree, tmp_path):
     second = grade.save_solution(out, "t1", worktree)
     assert first["solution_patch"] != second["solution_patch"]
     kept = pathlib.Path(first["solution_patch"]).read_bytes()
-    assert grade.hashlib.sha256(kept).hexdigest() == first["solution_sha256"]
+    assert hashlib.sha256(kept).hexdigest() == first["solution_sha256"]
 
 
 def test_the_run_tag_names_the_patch(worktree, tmp_path):
@@ -383,7 +383,7 @@ def test_gates_scrubs_uv_project_environment_and_keeps_uv_frozen(
         seen["env"] = kw.get("env")
         return types.SimpleNamespace(returncode=0, stdout="[]\n", stderr="")
 
-    monkeypatch.setattr(grade.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     got = grade.gates(worktree, timeout=30, tools=["ruff"])
     assert got == {"ruff": 0}
     env = seen["env"]

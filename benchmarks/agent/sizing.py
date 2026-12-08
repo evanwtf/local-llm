@@ -32,6 +32,7 @@ import math
 import pathlib
 import random
 import statistics
+from typing import Any
 
 import provenance
 import results
@@ -173,7 +174,7 @@ def report(path: pathlib.Path) -> None:
         )
 
     logger.info("=== where each measured combination stands ===")
-    cells: dict[tuple[str, str], list[dict]] = {}
+    cells: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for r in rows:
         cells.setdefault((r["backend"], r.get("client") or "claude"), []).append(r)
     ranked = []

@@ -60,7 +60,7 @@ import logging
 import pathlib
 import sys
 from dataclasses import dataclass
-from typing import NoReturn, TextIO
+from typing import Any, NoReturn, TextIO
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
@@ -181,7 +181,7 @@ def read_tool_calls(path: pathlib.Path) -> list[ToolCall]:
     return calls
 
 
-def _parse_tool_call(event: dict, lineno: int) -> ToolCall:
+def _parse_tool_call(event: dict[str, Any], lineno: int) -> ToolCall:
     part = event.get("part")
     if not isinstance(part, dict):
         raise TranscriptError(f"line {lineno} tool_use has no part object")

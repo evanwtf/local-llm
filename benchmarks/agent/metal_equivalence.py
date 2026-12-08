@@ -45,6 +45,7 @@ import pathlib
 import re
 import subprocess
 import time
+from typing import Any
 
 SUMMARY_MARK = "Tensor summary"
 DEFAULT_CACHE = pathlib.Path(
@@ -66,7 +67,7 @@ _INT = (
 _FLOAT = ("worst_rms", "worst_max_abs", "worst_top20_max_abs")
 
 
-def parse_summary(text: str, route: str | None = None) -> dict:
+def parse_summary(text: str, route: str | None = None) -> dict[str, Any]:
     """The `Tensor summary` line as numbers. {} when the run printed none.
 
     `route` selects which line, and a run can print more than one. Against the
@@ -162,7 +163,7 @@ def write_verdict(
     *,
     fingerprint: str,
     verdict: str,
-    summary: dict,
+    summary: dict[str, Any],
     label: str = "",
 ) -> None:
     """Record one verdict, keeping the others.
@@ -189,7 +190,7 @@ def write_verdict(
     tmp.replace(path)
 
 
-def read_cache(path: pathlib.Path) -> dict | None:
+def read_cache(path: pathlib.Path) -> dict[str, Any] | None:
     try:
         got = json.loads(pathlib.Path(path).read_text())
     except (OSError, json.JSONDecodeError):
@@ -197,7 +198,7 @@ def read_cache(path: pathlib.Path) -> dict | None:
     return got if isinstance(got, dict) else None
 
 
-def cached_entry(path: pathlib.Path, fingerprint: str | None) -> dict | None:
+def cached_entry(path: pathlib.Path, fingerprint: str | None) -> dict[str, Any] | None:
     """The stored entry for this exact (binary, model), or None."""
     got = read_cache(path)
     if not got or fingerprint is None:
@@ -225,7 +226,7 @@ def cached_verdict(path: pathlib.Path, fingerprint: str | None) -> str:
 
 def run_test(
     tree: pathlib.Path, model: pathlib.Path, timeout: int = 1800
-) -> tuple[str, dict, str]:
+) -> tuple[str, dict[str, Any], str]:
     """Run the equivalence test now. Returns (verdict, summary, output)."""
     binary = pathlib.Path(tree) / "ds4_test"
     env = dict(os.environ, DS4_TEST_MODEL=str(model))

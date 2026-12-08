@@ -27,6 +27,7 @@ import json
 import logging
 import pathlib
 import sys
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
@@ -54,7 +55,7 @@ STATE_FILE = preflight.PEER_STATUS_PATH
 STATE_DIR = STATE_FILE.parent
 
 
-def _snapshot(repo: pathlib.Path) -> dict:
+def _snapshot(repo: pathlib.Path) -> dict[str, Any]:
     """The signals worth watching, as a comparable dict."""
     # None from any of these is "could not read", and stays None here: the
     # diff skips an unread signal rather than reporting everything in it gone.
@@ -107,14 +108,15 @@ def _snapshot(repo: pathlib.Path) -> dict:
     }
 
 
-def _load_previous() -> dict:
+def _load_previous() -> dict[str, Any]:
     try:
-        return json.loads(STATE_FILE.read_text())
+        data = json.loads(STATE_FILE.read_text())
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
-def _save(current: dict) -> None:
+def _save(current: dict[str, Any]) -> None:
     try:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         STATE_FILE.write_text(json.dumps(current, indent=2, sort_keys=True))
@@ -122,7 +124,7 @@ def _save(current: dict) -> None:
         logger.warning("could not write %s", STATE_FILE)
 
 
-def _str_keys(d: dict) -> dict:
+def _str_keys(d: dict[Any, Any]) -> dict[str, Any]:
     """The same mapping with str keys. See _diff."""
     return {str(k): v for k, v in d.items()}
 
@@ -131,7 +133,7 @@ def _str_keys(d: dict) -> dict:
 UNREAD_OK = ("branches", "prs")
 
 
-def _carry_forward(prev: dict, cur: dict) -> dict:
+def _carry_forward(prev: dict[str, Any], cur: dict[str, Any]) -> dict[str, Any]:
     """The snapshot to save: an unread signal keeps its last good value.
 
     Saving None would make the next good read diff against nothing, and every
@@ -144,7 +146,7 @@ def _carry_forward(prev: dict, cur: dict) -> dict:
     return out
 
 
-def _diff(prev: dict, cur: dict) -> list[str]:
+def _diff(prev: dict[str, Any], cur: dict[str, Any]) -> list[str]:
     """Human lines for what changed between two snapshots.
 
     A signal that is None on either side was not read, so nothing can be said
@@ -204,7 +206,7 @@ def _diff(prev: dict, cur: dict) -> list[str]:
     return out
 
 
-def _summary(cur: dict) -> str:
+def _summary(cur: dict[str, Any]) -> str:
     """The one-line summary, always printed."""
     branches, prs = cur.get("branches", {}), cur.get("prs", {})
     n_branches = "unknown" if branches is None else len(branches)

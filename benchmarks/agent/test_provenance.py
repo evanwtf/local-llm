@@ -283,10 +283,10 @@ def test_harness_dirty_ignores_the_results_file(tmp_path, monkeypatch) -> None:
     repo = _dirt_repo(tmp_path)
     (repo / "results.jsonl").write_text('{}\n{"row": 2}\n')
     monkeypatch.setattr(run, "HERE", repo)
-    assert run.provenance.code_is_dirty(repo) is False
+    assert provenance.code_is_dirty(repo) is False
 
     (repo / "code.py").write_text("x = 2\n")
-    assert run.provenance.code_is_dirty(repo) is True
+    assert provenance.code_is_dirty(repo) is True
 
 
 def test_an_untracked_run_directory_is_not_code_dirt(tmp_path) -> None:

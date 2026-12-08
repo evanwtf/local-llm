@@ -28,6 +28,7 @@ import logging
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 
 import provenance
 
@@ -106,8 +107,8 @@ def ready(
     token: str = "local",
     timeout: int = DEFAULT_TIMEOUT,
     interval: int = DEFAULT_INTERVAL,
-    sleep=time.sleep,
-    now=time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    now: Callable[[], float] = time.monotonic,
 ) -> bool:
     """Poll until a real completion succeeds. Returns False on timeout."""
     deadline = now() + timeout

@@ -10,6 +10,7 @@ import argparse
 import pathlib
 import sys
 import tomllib
+from typing import Any
 
 import pytest
 import replay
@@ -176,7 +177,7 @@ def _args(**kw):
     return argparse.Namespace(**{**base, **kw})
 
 
-CFG = {
+CFG: dict[str, Any] = {
     "repo": "~/git/gmail-archive",
     "base_commit": "56e55cc",
     "task": [
@@ -441,7 +442,7 @@ def test_a_failed_new_file_scan_excludes_the_row(history, tmp_path, monkeypatch)
     out of every aggregate and says why."""
     repo, _parent, commit = history
     monkeypatch.setattr(
-        run.replay, "track_new_files", lambda wt: "fatal: Unable to create index.lock"
+        replay, "track_new_files", lambda wt: "fatal: Unable to create index.lock"
     )
     monkeypatch.setitem(
         run.CLIENTS,

@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import engine_identity
 import stack_arm
 from source_text import code_of
 from stack_arm import Arm
@@ -309,7 +310,7 @@ def test_the_identity_line_delegates_rather_than_re_deriving(monkeypatch) -> Non
     rev-parse` inside the Cellar answers with HOMEBREW's HEAD -- it labelled a
     brew arm with a real sha of the wrong repo."""
     monkeypatch.setattr(
-        stack_arm.engine_identity,
+        engine_identity,
         "identity",
         lambda engine, tree=None: {
             "engine_tree": "/g/ds4",
@@ -323,8 +324,8 @@ def test_a_dirty_engine_tree_is_marked() -> None:
     """A dirty tree's sha does not name its binary."""
     import stack_arm as sa
 
-    original = sa.engine_identity.identity
-    sa.engine_identity.identity = lambda engine, tree=None: {
+    original = engine_identity.identity
+    engine_identity.identity = lambda engine, tree=None: {
         "engine_tree": "/g/ds4",
         "engine_version": "abc1234",
         "engine_dirty": True,
@@ -332,7 +333,7 @@ def test_a_dirty_engine_tree_is_marked() -> None:
     try:
         assert "-dirty" in sa.identity_line(ds4_arm())
     finally:
-        sa.engine_identity.identity = original
+        engine_identity.identity = original
 
 
 def test_an_unresolvable_engine_says_so_rather_than_printing_a_question_mark(
@@ -340,7 +341,7 @@ def test_an_unresolvable_engine_says_so_rather_than_printing_a_question_mark(
 ) -> None:
     """Printing `?` for a brew binary would read as a failed lookup of a sha,
     which is how a run record stops being evidence."""
-    monkeypatch.setattr(stack_arm.engine_identity, "identity", lambda e, tree=None: {})
+    monkeypatch.setattr(engine_identity, "identity", lambda e, tree=None: {})
     assert "unknown kind" in stack_arm.identity_line(ds4_arm())
 
 

@@ -37,6 +37,7 @@ import statistics
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from ctypes import c_char_p, c_double, c_int, c_uint32, c_uint64, c_void_p
 from typing import Any
 
@@ -57,7 +58,7 @@ UTF8 = 0x08000100
 PLAUSIBLE = (0.0, 150.0)
 
 
-def _frameworks():
+def _frameworks() -> tuple[ctypes.CDLL, ctypes.CDLL]:
     iokit = ctypes.CDLL(ctypes.util.find_library("IOKit"))
     cf = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
     # Declared once: the two tables below share these loop names, and the
@@ -107,14 +108,14 @@ def read_sensors() -> list[tuple[str, float]]:
         return []
     iokit, cf = _frameworks()
 
-    def cfstr(s: str):
+    def cfstr(s: str) -> Any:
         return cf.CFStringCreateWithCString(None, s.encode(), UTF8)
 
-    def cfnum(n: int):
+    def cfnum(n: int) -> Any:
         v = ctypes.c_int32(n)
         return cf.CFNumberCreate(None, 3, ctypes.byref(v))
 
-    def tostr(ref) -> str:
+    def tostr(ref: Any) -> str:
         if not ref:
             return ""
         buf = ctypes.create_string_buffer(256)
@@ -242,7 +243,11 @@ def parse_nvidia_smi(text: str) -> dict[str, float | int]:
             continue
         fields = dict(zip(_NVIDIA_QUERY, parts, strict=True))
 
-        def num(key: str, cast=float, fields=fields):
+        def num(
+            key: str,
+            cast: Callable[[str], Any] = float,
+            fields: dict[str, str] = fields,
+        ) -> Any:
             value = fields.get(key, "")
             if not value or value.upper() == "N/A" or value.startswith("["):
                 return None
@@ -336,7 +341,7 @@ def main() -> int:
     if not args.quiet:
         provenance.banner(logger, engines=False)
 
-    def emit() -> dict:
+    def emit() -> dict[str, Any]:
         got = reading()
         if not got.get("sensors") and "gpu_temp_max_c" not in got:
             logger.error("no thermal source readable (no die sensors, no nvidia-smi)")
@@ -360,7 +365,7 @@ def main() -> int:
             )
         return got
 
-    def _readable(got: dict) -> bool:
+    def _readable(got: dict[str, Any]) -> bool:
         return bool(got.get("sensors")) or "gpu_temp_max_c" in got
 
     first = emit()

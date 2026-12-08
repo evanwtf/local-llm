@@ -16,6 +16,7 @@ import logging
 import os
 import pathlib
 import sys
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,7 @@ def _own_tier() -> str | None:
 
 
 def missing(
-    backends: dict[str, dict],
+    backends: dict[str, dict[str, Any]],
     config: pathlib.Path = CONFIG,
     own_tier: str | None | _Unset = UNSET,
 ) -> list[str]:
@@ -104,7 +105,7 @@ def missing(
     )
 
 
-def _is_foreign_tier(spec: dict, own_tier: str | None) -> bool:
+def _is_foreign_tier(spec: dict[str, Any], own_tier: str | None) -> bool:
     """True when this backend belongs to hardware this is not.
 
     The rule is symmetric: a machine can serve exactly the backends whose tier
@@ -120,7 +121,9 @@ def _is_foreign_tier(spec: dict, own_tier: str | None) -> bool:
     return (spec.get("tier") or None) != own_tier
 
 
-def log_report(backends: dict[str, dict], config: pathlib.Path = CONFIG) -> None:
+def log_report(
+    backends: dict[str, dict[str, Any]], config: pathlib.Path = CONFIG
+) -> None:
     declared = declared_models(config)
     if declared is None:
         logger.warning(
@@ -151,7 +154,9 @@ def log_report(backends: dict[str, dict], config: pathlib.Path = CONFIG) -> None
         logger.warning("opencode: %s", conflict)
 
 
-def sampling_for(model: str, config: pathlib.Path | None = None) -> dict | None:
+def sampling_for(
+    model: str, config: pathlib.Path | None = None
+) -> dict[str, Any] | None:
     """The sampler options OpenCode is configured to send for `model`.
 
     None means "cannot tell" -- an unreadable config or a model that is not
@@ -183,7 +188,9 @@ def sampling_for(model: str, config: pathlib.Path | None = None) -> dict | None:
     return dict((spec[name] or {}).get("options") or {})
 
 
-def small_model_conflict(selected: set[str], config: pathlib.Path = CONFIG):
+def small_model_conflict(
+    selected: set[str], config: pathlib.Path = CONFIG
+) -> str | None:
     """A complaint when `small_model` is set and is not the one model selected.
 
     #301. OpenCode uses `small_model` for incidental work -- session titles,

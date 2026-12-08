@@ -88,7 +88,7 @@ STALE = "stale"
 # It only bites when start and stop happen in one process, which is exactly
 # what the `serving()` context manager does. Started from the CLI and stopped
 # from another, the process is re-parented to init and reaped there.
-_OWNED: dict[str, subprocess.Popen] = {}
+_OWNED: dict[str, subprocess.Popen[bytes]] = {}
 
 
 @dataclasses.dataclass(frozen=True)

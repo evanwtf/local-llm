@@ -60,6 +60,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ MAX_TOKENS = 4000
 # are the cases a plausible-but-wrong implementation gets wrong.
 
 
-def _assert_lines(calls: list[tuple[str, tuple, object]]) -> str:
+def _assert_lines(calls: list[tuple[str, tuple[Any, ...], object]]) -> str:
     """`assert f(args) == expected` for each case, expectation computed."""
     return "\n".join(
         f"assert {fn}({', '.join(repr(a) for a in args)}) == {want!r}, "
@@ -308,7 +309,7 @@ def _post_openai(
 PROTOCOLS = {"anthropic": _post, "openai": _post_openai}
 
 
-def _post_for(backend: dict) -> Callable[..., tuple[str, str | None]]:
+def _post_for(backend: dict[str, Any]) -> Callable[..., tuple[str, str | None]]:
     """The probe for this backend's declared protocol. An unknown name raises:
     a typo must not silently fall back to a road the client never takes."""
     name = backend.get("smoke_protocol", "anthropic")
@@ -319,7 +320,7 @@ def _post_for(backend: dict) -> Callable[..., tuple[str, str | None]]:
     return PROTOCOLS[name]
 
 
-def _ran_out(row: dict) -> bool:
+def _ran_out(row: dict[str, Any]) -> bool:
     """True when the model was still working, not wrong: a timeout or an
     exhausted token budget. Distinct from producing a bad answer."""
     return row.get("stop_reason") == "max_tokens" or "Timeout" in (
@@ -327,7 +328,7 @@ def _ran_out(row: dict) -> bool:
     )
 
 
-def _unavailable(row: dict) -> bool:
+def _unavailable(row: dict[str, Any]) -> bool:
     """True when the backend never answered at all.
 
     A server that is listening but still loading returns 503; a stopped one
@@ -350,10 +351,10 @@ def _unavailable(row: dict) -> bool:
 
 
 def check(
-    backend: dict,
+    backend: dict[str, Any],
     deadline: int = DEADLINE_SECONDS,
     post: Callable[..., tuple[str, str | None]] | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Run the three exercises. Returns one row per task; never raises."""
     post = post or _post_for(backend)
     rows = []
@@ -393,11 +394,11 @@ def check(
 
 
 def gate(
-    backend: dict,
+    backend: dict[str, Any],
     name: str,
     deadline: int = DEADLINE_SECONDS,
     post: Callable[..., tuple[str, str | None]] | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Refuse to start a batch against a backend that cannot do the basics.
 
     A hosted backend (no `base_url`) is skipped and said to be skipped: the

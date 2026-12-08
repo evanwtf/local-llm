@@ -45,6 +45,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 import dgx_hosts
@@ -59,7 +60,7 @@ BUSY_OCCUPANCY = 50.0
 TARGET = 80.0
 
 
-def _dcgmi() -> dict:
+def _dcgmi() -> dict[str, Any]:
     """Temperature and power from dcgmi, which reports both more directly.
 
     See docs/dcgmi.md. The profiling fields that would be genuinely better than
@@ -109,7 +110,7 @@ def _dcgmi() -> dict:
     return {}
 
 
-def _query() -> dict:
+def _query() -> dict[str, Any]:
     """One reading, or an empty dict when nvidia-smi cannot answer."""
     try:
         out = subprocess.run(
@@ -180,7 +181,7 @@ def _resident_gib() -> float:
     return total / 1024 / 1024
 
 
-def is_busy(sample: dict, idle_watts: float = IDLE_WATTS) -> bool:
+def is_busy(sample: dict[str, Any], idle_watts: float = IDLE_WATTS) -> bool:
     """Real work. **Power is the primary indicator, not occupancy.**
 
     Measured on a GB10 with a heavy model:
@@ -210,12 +211,12 @@ def is_busy(sample: dict, idle_watts: float = IDLE_WATTS) -> bool:
     """
     watts = sample.get("watts")
     if watts is not None:
-        return watts >= idle_watts
+        return float(watts) >= idle_watts
     occ = sample.get("occupancy")
-    return occ is not None and occ >= BUSY_OCCUPANCY
+    return occ is not None and float(occ) >= BUSY_OCCUPANCY
 
 
-def sample(path: pathlib.Path) -> dict:
+def sample(path: pathlib.Path) -> dict[str, Any]:
     got = _dcgmi() or _query()
     if not got:
         return {}
@@ -229,7 +230,7 @@ def sample(path: pathlib.Path) -> dict:
     return got
 
 
-def load(path: pathlib.Path, hours: float) -> list[dict]:
+def load(path: pathlib.Path, hours: float) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     cutoff = datetime.datetime.now().astimezone() - datetime.timedelta(hours=hours)
@@ -244,7 +245,9 @@ def load(path: pathlib.Path, hours: float) -> list[dict]:
     return out
 
 
-def report(rows: list[dict], hours: float, target: float = TARGET) -> dict:
+def report(
+    rows: list[dict[str, Any]], hours: float, target: float = TARGET
+) -> dict[str, Any]:
     if not rows:
         return {"samples": 0, "utilization": None, "target": target, "meets": False}
     busy = sum(1 for r in rows if r.get("busy"))
@@ -357,7 +360,7 @@ def prometheus_p90(window: str = PROM_WINDOW) -> float | None:
     return None
 
 
-def machine_state(log: pathlib.Path, window: int = 10) -> dict:
+def machine_state(log: pathlib.Path, window: int = 10) -> dict[str, Any]:
     """Is the machine failing to make progress? A verdict with its reason.
 
     No single instantaneous signal answers this, and every one of them has been
