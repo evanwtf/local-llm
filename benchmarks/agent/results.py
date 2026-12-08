@@ -138,6 +138,11 @@ OPTIONAL: dict[str, type | tuple[type, ...]] = {
     # batch whose OpenCode entry disagrees, so the value is what the client
     # sent. Absent on other clients and on every row before it.
     "client_effort": str,
+    # #1611. Per-call client-side TTFT measured by the local streaming proxy
+    # between the client and the model server: send to first streamed token.
+    "client_ttft_ms_median": (int, float),
+    "client_ttft_ms_p90": (int, float),
+    "client_ttft_calls": int,
 }
 
 

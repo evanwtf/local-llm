@@ -1110,6 +1110,7 @@ def join(
         tools: list[str] | None = None
         calls: Row | None = None
         ttft: list[float] | None = None
+        client_ttft: Row | None = None
         if r["arm"] == "gym":
             capture = gym_capture(r)
             if capture:
@@ -1124,6 +1125,24 @@ def join(
             stream = ours_stream(result, ours_logs)
             if stream is not None:
                 calls = {**repetition(ours_calls(stream)), "source": stream.name}
+            if result is not None:
+                med = result.get("client_ttft_ms_median")
+                p90 = result.get("client_ttft_ms_p90")
+                cnt = result.get("client_ttft_calls")
+                if (
+                    isinstance(med, (int, float))
+                    and not isinstance(med, bool)
+                    and isinstance(p90, (int, float))
+                    and not isinstance(p90, bool)
+                    and isinstance(cnt, int)
+                    and not isinstance(cnt, bool)
+                    and cnt > 0
+                ):
+                    client_ttft = {
+                        "median": float(med),
+                        "p90": float(p90),
+                        "calls": cnt,
+                    }
         sc = (
             score_gym_failure(r, failure, startup, gym_agent_timeout(r))
             if failure is not None
@@ -1148,6 +1167,7 @@ def join(
                 "cancelled_s": cancelled,
                 "overhead_s": wall - model_s - cancelled,
                 "ttft_ms": ttft,
+                "client_ttft": client_ttft,
                 "engine": engine,
                 "score": sc,
                 # Gym's own count keeps only trials with a rollout row: it drops
@@ -1461,11 +1481,38 @@ def decision(joined: Sequence[Row], label: str, sizes: dict[str, int]) -> Row:
         label, len(bp), pct(*tm["wall_s"]), *tm["model_s"], *tm["overhead_s"], *tm["cancelled_s"],
     )  # fmt: skip
     ttft = [x for t in joined if t["arm"] == "gym" for x in (t.get("ttft_ms") or [])]
+    ours_ttft_list = [
+        x for t in joined if t["arm"] == "ours" for x in (t.get("ttft_ms") or [])
+    ]
+    ours_summaries = [
+        t["client_ttft"]
+        for t in joined
+        if t["arm"] == "ours" and isinstance(t.get("client_ttft"), dict)
+    ]
+    if ours_ttft_list:
+        med = _median(ours_ttft_list)
+        p90 = percentile(ours_ttft_list, 0.9)
+        calls = len(ours_ttft_list)
+        ours_ttft: Row | None = {"median": med, "p90": p90, "calls": calls}
+        ours_note = f"ours median {_s(med)} ms, p90 {_s(p90)} ms over {calls} calls"
+    elif ours_summaries:
+        med = _median([float(s["median"]) for s in ours_summaries])
+        p90 = _median([float(s["p90"]) for s in ours_summaries])
+        calls = sum(int(s["calls"]) for s in ours_summaries)
+        ours_ttft = {"median": med, "p90": p90, "calls": calls}
+        ours_note = (
+            f"ours median {_s(med)} ms, p90 {_s(p90)} ms over {calls} calls "
+            "(trial client_ttft_ms_*)"
+        )
+    else:
+        ours_ttft = None
+        ours_note = (
+            "ours not recorded (run.py's step_ttft_ms_* is OpenCode's post-response "
+            "serialization, #444, and first_content_ms covers only the first turn)"
+        )
     logger.info(
-        "TTFT (%s) client side: Gym median %s ms, p90 %s ms over %d calls (capture latency_ttft_ms); "
-        "ours not recorded (run.py's step_ttft_ms_* is OpenCode's post-response "
-        "serialization, #444, and first_content_ms covers only the first turn)",
-        label, _s(_median(ttft)), _s(percentile(ttft, 0.9)), len(ttft),
+        "TTFT (%s) client side: Gym median %s ms, p90 %s ms over %d calls (capture latency_ttft_ms); %s",
+        label, _s(_median(ttft)), _s(percentile(ttft, 0.9)), len(ttft), ours_note,
     )  # fmt: skip
     return {
         "pairs": n,
@@ -1494,7 +1541,7 @@ def decision(joined: Sequence[Row], label: str, sizes: dict[str, int]) -> Row:
                 "p90": percentile(ttft, 0.9),
                 "calls": len(ttft),
             },
-            "ours": None,
+            "ours": ours_ttft,
         },
     }
 

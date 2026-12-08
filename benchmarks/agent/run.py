@@ -52,6 +52,7 @@ _SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts"
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
+import client_ttft
 import dirfix
 import ds4_route
 import engine_identity
@@ -6193,6 +6194,7 @@ def one_trial(
     t0 = None
     launched_ms = None
     parse = None
+    ttft_proxy = None
     try:
         if not is_script:
             # 1. Hollow out the target, then make it the repository's only commit.
@@ -6344,103 +6346,112 @@ def one_trial(
         if container_limit is not None:
             result["client_mem_limit_gib"] = round(container_limit, 2)
         oom_before = memcap.cgroup_oom_kills()
-        if idle_watchdog:
-            # #1450: None means "not given on the command line", so the
-            # backend key, then the tier default, then the global floor apply.
-            floor_watts, floor_source = timeout_policy.resolve_idle_floor(
-                idle_floor_watts, backend
-            )
-            result["idle_floor_watts"] = floor_watts
-            logger.info(
-                "%s: GPU-idle-stall floor %g W (from %s), window %.0fs (#1450)",
-                name,
-                floor_watts,
-                floor_source,
-                idle_stall_secs,
-            )
-            # #1453: where the engine says whether a request runs, a sample is
-            # idle only when it runs none AND the GPU is under the engine-rule
-            # floor. A failed engine read falls back to the power rule above.
-            engine_signal, rule_why = timeout_policy.engine_signal_for(
-                backend, name=backend_name
-            )
-            engine_kw: dict[str, Any] = {"power_only_reason": rule_why}
-            if engine_signal is not None:
-                engine_floor, engine_source = timeout_policy.resolve_engine_idle_floor(
+        base_client_env = agent_env(backend, worktree)
+        with client_ttft.trial_proxy(
+            client, backend, base_client_env, worktree, enabled=not dry_run
+        ) as (ttft_proxy, client_env):
+            if idle_watchdog:
+                # #1450: None means "not given on the command line", so the
+                # backend key, then the tier default, then the global floor apply.
+                floor_watts, floor_source = timeout_policy.resolve_idle_floor(
                     idle_floor_watts, backend
                 )
-                result["idle_engine_floor_watts"] = engine_floor
-                metrics_url = timeout_policy.engine_metrics_url(backend)
-                # engine_signal_for gives a signal only with a URL to read.
-                assert metrics_url is not None
-                engine_kw = {
-                    "engine": engine_sampler
-                    or functools.partial(
-                        timeout_policy.fetch_engine_reading,
-                        metrics_url,
-                        engine_signal,
-                    ),
-                    "engine_floor_watts": engine_floor,
-                    "engine_floor_source": engine_source,
-                    "engine_name": f"{engine_signal.engine} ({engine_signal.running})",
-                }
+                result["idle_floor_watts"] = floor_watts
                 logger.info(
-                    "%s: GPU-idle-stall %s at %s, below %g W (from %s); power "
-                    "rule below %g W when the engine cannot be read (#1453)",
+                    "%s: GPU-idle-stall floor %g W (from %s), window %.0fs (#1450)",
                     name,
-                    rule_why,
-                    metrics_url,
-                    engine_floor,
-                    engine_source,
                     floor_watts,
+                    floor_source,
+                    idle_stall_secs,
                 )
-            else:
-                logger.info("%s: GPU-idle-stall %s", name, rule_why)
-            watchdog = timeout_policy.IdleStallWatchdog(
-                watts_sampler
-                or (
-                    # #562: the GPU that goes idle is the server's; on a
-                    # two-node server, both (#680 finding 10).
-                    functools.partial(remote.cluster_gpu_watts, nodes)
-                    if (nodes := _server_nodes())
-                    else timeout_policy.gpu_watts
-                ),
-                idle_floor_watts=floor_watts,
-                idle_floor_source=floor_source,
-                idle_stall_secs=idle_stall_secs,
-                **engine_kw,
-            )
-            proc = timeout_policy.run_client_with_watchdog(
-                argv,
-                cwd=worktree,
-                env=agent_env(backend, worktree),
-                timeout=timeout,
-                watchdog=watchdog,
-                memory_cap_gib=CLIENT_MEM_CAP_GIB or None,
-                log=logger,
-            )
-            if proc.idle_stalled or proc.timed_out or proc.memory_killed:
-                exc = subprocess.TimeoutExpired(
-                    cmd=argv, timeout=timeout, output=proc.stdout, stderr=proc.stderr
+                # #1453: where the engine says whether a request runs, a sample is
+                # idle only when it runs none AND the GPU is under the engine-rule
+                # floor. A failed engine read falls back to the power rule above.
+                engine_signal, rule_why = timeout_policy.engine_signal_for(
+                    backend, name=backend_name
                 )
-                if proc.memory_killed:
-                    reason = "memory-cap"
-                elif proc.idle_stalled:
-                    reason = "gpu-idle-stall"
+                engine_kw: dict[str, Any] = {"power_only_reason": rule_why}
+                if engine_signal is not None:
+                    engine_floor, engine_source = (
+                        timeout_policy.resolve_engine_idle_floor(
+                            idle_floor_watts, backend
+                        )
+                    )
+                    result["idle_engine_floor_watts"] = engine_floor
+                    metrics_url = timeout_policy.engine_metrics_url(backend)
+                    # engine_signal_for gives a signal only with a URL to read.
+                    assert metrics_url is not None
+                    engine_kw = {
+                        "engine": engine_sampler
+                        or functools.partial(
+                            timeout_policy.fetch_engine_reading,
+                            metrics_url,
+                            engine_signal,
+                        ),
+                        "engine_floor_watts": engine_floor,
+                        "engine_floor_source": engine_source,
+                        "engine_name": f"{engine_signal.engine} ({engine_signal.running})",
+                    }
+                    logger.info(
+                        "%s: GPU-idle-stall %s at %s, below %g W (from %s); power "
+                        "rule below %g W when the engine cannot be read (#1453)",
+                        name,
+                        rule_why,
+                        metrics_url,
+                        engine_floor,
+                        engine_source,
+                        floor_watts,
+                    )
                 else:
-                    reason = "wall-clock"
-                # Extra facts ride on the stdlib exception; the handler reads
-                # them back with getattr and a default.
-                exc.timeout_reason = reason  # type: ignore[attr-defined]  # see above
-                exc.client_peak_rss_gib = proc.peak_rss_gib  # type: ignore[attr-defined]  # see above
-                raise exc
-        else:
-            proc = run(
-                argv,
-                cwd=worktree,
-                env=agent_env(backend, worktree),
-                timeout=timeout,
-            )
+                    logger.info("%s: GPU-idle-stall %s", name, rule_why)
+                watchdog = timeout_policy.IdleStallWatchdog(
+                    watts_sampler
+                    or (
+                        # #562: the GPU that goes idle is the server's; on a
+                        # two-node server, both (#680 finding 10).
+                        functools.partial(remote.cluster_gpu_watts, nodes)
+                        if (nodes := _server_nodes())
+                        else timeout_policy.gpu_watts
+                    ),
+                    idle_floor_watts=floor_watts,
+                    idle_floor_source=floor_source,
+                    idle_stall_secs=idle_stall_secs,
+                    **engine_kw,
+                )
+                proc = timeout_policy.run_client_with_watchdog(
+                    argv,
+                    cwd=worktree,
+                    env=client_env,
+                    timeout=timeout,
+                    watchdog=watchdog,
+                    memory_cap_gib=CLIENT_MEM_CAP_GIB or None,
+                    log=logger,
+                )
+                if proc.idle_stalled or proc.timed_out or proc.memory_killed:
+                    exc = subprocess.TimeoutExpired(
+                        cmd=argv,
+                        timeout=timeout,
+                        output=proc.stdout,
+                        stderr=proc.stderr,
+                    )
+                    if proc.memory_killed:
+                        reason = "memory-cap"
+                    elif proc.idle_stalled:
+                        reason = "gpu-idle-stall"
+                    else:
+                        reason = "wall-clock"
+                    # Extra facts ride on the stdlib exception; the handler reads
+                    # them back with getattr and a default.
+                    exc.timeout_reason = reason  # type: ignore[attr-defined]  # see above
+                    exc.client_peak_rss_gib = proc.peak_rss_gib  # type: ignore[attr-defined]  # see above
+                    raise exc
+            else:
+                proc = run(
+                    argv,
+                    cwd=worktree,
+                    env=client_env,
+                    timeout=timeout,
+                )
         oom_after = memcap.cgroup_oom_kills()
         if oom_before is not None and oom_after is not None and oom_after > oom_before:
             exc = subprocess.TimeoutExpired(
@@ -6691,6 +6702,8 @@ def one_trial(
                 grade.save_solution(solutions, name, worktree, base=base, tag=run_tag)
             )
         shutil.rmtree(worktree, ignore_errors=True)
+    if ttft_proxy is not None:
+        result.update(ttft_proxy.fields())
     # #266: prefill-failure 500s the server threw during THIS trial, which the
     # client retried silently. None when no server log was given (unknown, not
     # zero); 0 on a control arm that had one, which is the number the MTP-vs-
