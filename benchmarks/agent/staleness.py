@@ -28,6 +28,8 @@ must never read as agreement, because then the operator stops looking.
 
 from __future__ import annotations
 
+import dataclasses
+import functools
 import json
 import logging
 import pathlib
@@ -43,6 +45,14 @@ logger = logging.getLogger(__name__)
 # "rust-v0.150.1", "codex-cli 0.148.0" and "2.1.251 (Claude Code)"; Ollama
 # prints its version inside a warning sentence.
 _NUMBERS = re.compile(r"(\d+(?:\.\d+)+)")
+# Same leading numeric run, plus optional release-candidate and post-release
+# suffixes such as TensorRT-LLM's `1.4.0rc4`, `1.4.0rc5`, `1.3.0rc5.post1`
+# (#1475). Delimiters are `.` or `-` (or none), never whitespace, so prose
+# around a version string cannot match.
+_RELEASE = re.compile(
+    r"(\d+(?:\.\d+)+)(?:[.-]?rc(\d+))?(?:[.-]?post(\d+))?",
+    re.IGNORECASE,
+)
 
 # name -> (command to print the installed version, GitHub repo for releases)
 TOOLS: dict[str, tuple[list[str], str]] = {
@@ -69,6 +79,46 @@ CACHE = pathlib.Path.home() / ".cache" / "local-llm" / "upstream-versions.json"
 CACHE_TTL_SECONDS = 3600
 
 
+@functools.total_ordering
+@dataclasses.dataclass(frozen=True)
+class ReleaseVersion:
+    """Numeric release version with RC and post-release ordering (#1475).
+
+    Ordering follows PEP 440 for the suffixes engines ship:
+    `1.3.0rc5 < 1.3.0rc5.post1 < 1.3.0rc6 < 1.3.0 < 1.3.0.post1 < 1.4.0rc0 < 1.4.0`.
+    Base tuples of different lengths are right-padded with zeros (`1.2 == 1.2.0`).
+    """
+
+    base: tuple[int, ...]
+    rc: int | None = None
+    post: int = 0
+
+    def _pair(
+        self, other: ReleaseVersion
+    ) -> tuple[
+        tuple[tuple[int, ...], int, int, int], tuple[tuple[int, ...], int, int, int]
+    ]:
+        width = max(len(self.base), len(other.base))
+        a_base = self.base + (0,) * (width - len(self.base))
+        b_base = other.base + (0,) * (width - len(other.base))
+        return (
+            (a_base, 0 if self.rc is not None else 1, self.rc or 0, self.post),
+            (b_base, 0 if other.rc is not None else 1, other.rc or 0, other.post),
+        )
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, ReleaseVersion):
+            return NotImplemented
+        a, b = self._pair(other)
+        return a == b
+
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, ReleaseVersion):
+            return NotImplemented
+        a, b = self._pair(other)
+        return a < b
+
+
 def parse(text: str | None) -> tuple[int, ...] | None:
     """Pull a version tuple out of whatever a tool or a tag says."""
     if not text:
@@ -79,18 +129,28 @@ def parse(text: str | None) -> tuple[int, ...] | None:
     return tuple(int(part) for part in found.group(1).split("."))
 
 
+def parse_release(text: str | None) -> ReleaseVersion | None:
+    """Pull a version with optional `rcN` and `.postN` suffixes (#1475)."""
+    if not text:
+        return None
+    found = _RELEASE.search(text)
+    if not found:
+        return None
+    base = tuple(int(part) for part in found.group(1).split("."))
+    rc = int(found.group(2)) if found.group(2) is not None else None
+    post = int(found.group(3)) if found.group(3) is not None else 0
+    return ReleaseVersion(base=base, rc=rc, post=post)
+
+
 def compare(installed: str | None, latest: str | None) -> str:
     """One of current / behind / ahead / unknown.
 
     `unknown` whenever either side cannot be parsed. Never `current` -- a
     version check that cannot read a version has not agreed with anything.
     """
-    a, b = parse(installed), parse(latest)
+    a, b = parse_release(installed), parse_release(latest)
     if a is None or b is None:
         return "unknown"
-    width = max(len(a), len(b))
-    a += (0,) * (width - len(a))
-    b += (0,) * (width - len(b))
     if a == b:
         return "current"
     return "behind" if a < b else "ahead"

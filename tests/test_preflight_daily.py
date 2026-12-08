@@ -338,3 +338,28 @@ def test_the_daily_gate_never_asks_a_registry_about_a_local_image(
     assert registry == ["vllm/vllm-openai:v0.34.0"]
     assert "not on the worker" in caplog.text
     assert "from its registry" not in caplog.text
+
+
+def test_pulled_tracked_image_without_recipe_dir_is_a_daily_target():
+    """#1475: standalone tracked engine images (e.g. nvcr.io TensorRT-LLM)
+    with no recipe_dir enter daily targets when pulled locally, while unpulled,
+    nightly, and retired backends stay out."""
+    pulled = "nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc4"
+    absent = "nvcr.io/nvidia/tensorrt-llm/release:1.3.0"
+    cfg = {
+        "backend": {
+            "trt": {"image": pulled},
+            "trt_absent": {"image": absent},
+            "nightly": {"image": "vllm/vllm-openai:nightly-abc"},
+            "old": {"image": pulled, "retired": "superseded"},
+        }
+    }
+
+    def run(argv: list[str], timeout: int = 30) -> str | None:
+        if argv[:4] == ["docker", "image", "inspect", pulled]:
+            return '["nvcr.io/nvidia/tensorrt-llm/release@sha256:813f751b"]'
+        return None
+
+    recipes, images = pd.targets(cfg, run)
+    assert recipes == set()
+    assert images == {pulled}

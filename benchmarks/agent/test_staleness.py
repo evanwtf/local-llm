@@ -320,3 +320,24 @@ def test_npm_latest_is_none_when_the_lookup_fails_or_is_garbage():
 def test_opencode_is_read_from_npm_not_github_releases():
     assert staleness.TOOLS["opencode"][1] == ""
     assert staleness.NPM_PACKAGES["opencode"] == "@opencode/cli"
+
+
+def test_release_candidate_and_post_release_ordering():
+    """#1475: TensorRT-LLM's 1.4 line ships as rcN tags (and .postN hotfixes)
+    ahead of the latest stable release; rc ordering must be numeric and below
+    the final release."""
+    assert staleness.compare("1.4.0rc4", "1.4.0rc5") == "behind"
+    assert staleness.compare("1.4.0rc5", "1.4.0rc5") == "current"
+    assert staleness.compare("1.4.0rc5", "1.4.0rc4") == "ahead"
+    assert staleness.compare("1.4.0rc5", "1.4.0") == "behind"
+    assert staleness.compare("1.4.0", "1.4.0rc5") == "ahead"
+    assert staleness.compare("1.4.0rc0", "1.4.0rc1") == "behind"
+    assert staleness.compare("1.4.0rc0", "1.4.0") == "behind"
+    assert staleness.compare("1.3.0rc9", "1.3.0rc10") == "behind"
+    assert staleness.compare("1.3.0rc5", "1.3.0rc5.post1") == "behind"
+    assert staleness.compare("1.3.0rc5.post1", "1.3.0rc5.post2") == "behind"
+    assert staleness.compare("1.3.0rc5.post2", "1.3.0rc6") == "behind"
+    assert staleness.compare("1.3.0", "1.3.0.post1") == "behind"
+    assert staleness.compare("1.4.0rc4", "1.3.0") == "ahead"
+    # Existing staleness.parse() contract stays a plain int tuple.
+    assert staleness.parse("1.4.0rc4") == (1, 4, 0)
