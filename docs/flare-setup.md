@@ -16,6 +16,10 @@ v0.3.2 with one local commit. That path serves a prepared package and skips the
 export steps below. The build, launch and smoke record are in the
 `glm53ffp4hyperflaredual2xrc` backend in `benchmarks/agent/tasks.toml`.
 
+**Update, 2026-12-07 (#1548):** Rebuilt at Hyperflare v0.7.1 (`a2606642`) with
+the same 4-line driver-580 attribute-11 skip (`f95c6d6f`); see
+`glm53ffp4hyperflarev071dual2xrc` in `benchmarks/agent/tasks.toml`.
+
 Flare is not NVIDIA FLARE, the federated-learning SDK at
 https://developer.nvidia.com/flare. The two share a name only.
 

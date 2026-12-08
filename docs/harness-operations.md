@@ -132,6 +132,12 @@ Historical multi-client rows stay valid.
   and `chatTemplateKwargs` is refused: OpenCode sends it unchanged and the
   server ignores it. `client_container.py` refuses a batch whose entry disagrees,
   and each OpenCode row records the value as `client_effort`.
+- **A backend states its OpenCode output cap with `client_output_limit` (#1507).**
+  `check_opencode_provider` and `run.py` verify the entry's `limit.context`
+  matches `context_tokens` (or `client_context_limit`) and `limit.output`
+  matches `client_output_limit`, refusing missing or mismatched limits before
+  any trial, and OpenCode rows record `client_context_limit` and
+  `client_output_limit`.
 
 ### Where OpenCode works (#67, #1086)
 

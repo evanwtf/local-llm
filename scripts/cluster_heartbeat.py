@@ -392,7 +392,7 @@ def probe(
         )
     if claim:
         out += (
-            f"; ( {worker_claim.status_command(CLAIM_TIMEOUT_S, KILL_AFTER_S)} )"
+            f"; ( {worker_claim.status_command(CLAIM_TIMEOUT_S, KILL_AFTER_S, include_state=False)} )"
             " 2>/dev/null"
             " | sed 's/^/claim:/'"
         )
