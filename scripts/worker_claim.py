@@ -38,6 +38,7 @@ claim is never a launcher's own.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import json
 import logging
@@ -45,17 +46,25 @@ import pathlib
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
+import agent_identity
 import node_claims
 import node_image
 
 import logs
 
 logger = logging.getLogger(__name__)
+
+#: Shared agent identity for two-node launchers claiming the worker (#1572).
+#: Using one launcher agent rather than the invoking session's identity ensures
+#: `stop` in another session (or a manual operator shell) can release it.
+LAUNCHER_AGENT = "two-node-launcher"
+#: Delimiter separating `machine_claim.py status --json` from `machine_state.py --json`.
+STATE_MARKER = "---STATE---"
 
 #: `run(argv, timeout)` -> (exit status, stdout, stderr). stdout carries the
 #: record; stderr carries uv's and the identity warning's lines. Tests pass a
@@ -121,14 +130,18 @@ runner: Runner = _run
 def status_command(timeout_s: int | None = None, kill_after_s: int = 2) -> str:
     """The remote shell line. `FIND_UV` finds uv where ssh's PATH does not.
 
-    `timeout_s` bounds the `uv run` on the node (`timeout -k K N`), for a
-    caller that must not wait the whole ssh call on it (the cluster
-    heartbeat, #1574).
+    Runs both `machine_claim.py status --json` (lock claim) and
+    `machine_state.py --json` (unrecorded GPU servers/benchmarks, #1572) in one
+    ssh call, keeping `machine_claim`'s exit code. `timeout_s` bounds each
+    `uv run` (`timeout -k K N`), for callers that cannot wait the whole ssh call.
     """
     bound = "" if timeout_s is None else f"timeout -k {kill_after_s} {timeout_s} "
     return (
         f"{node_claims.FIND_UV}cd {node_claims.REMOTE_REPO} && {bound}"
-        '"$UV" run --frozen --no-sync python scripts/machine_claim.py status --json'
+        '"$UV" run --frozen --no-sync python scripts/machine_claim.py status --json; '
+        f'rc=$?; echo "{STATE_MARKER}"; '
+        f'{bound}"$UV" run --frozen --no-sync python scripts/machine_state.py --json '
+        "|| true; exit $rc"
     )
 
 
@@ -153,15 +166,44 @@ def _record(line: str) -> WorkerClaim | None:
 
 
 def parse(out: str) -> WorkerClaim | None:
-    """The last stdout line that is a record, or None if no line is one."""
-    for line in reversed(out.splitlines()):
+    """The last stdout line before `STATE_MARKER` that is a record, or None."""
+    claim_out = out.split(STATE_MARKER, 1)[0]
+    for line in reversed(claim_out.splitlines()):
         if line.strip() and (claim := _record(line)) is not None:
             return claim
     return None
 
 
-def read(host: str = node_image.WORKER_IP, run: Runner | None = None) -> WorkerClaim:
-    """The worker's claim. Raises Unconfirmed when it cannot be read or trusted."""
+def parse_state(out: str) -> dict[str, Any] | None:
+    """Parse the `machine_state.py --json` block after `STATE_MARKER`.
+
+    Returns None when `STATE_MARKER` is absent (for callers or older checkouts
+    that ran `machine_claim.py status --json` alone). Raises Unconfirmed when
+    `STATE_MARKER` is present but the state JSON cannot be read (#1572).
+    """
+    if STATE_MARKER not in out:
+        return None
+    tail = out.split(STATE_MARKER, 1)[1]
+    start = tail.find("{")
+    if start == -1:
+        raise Unconfirmed(
+            "machine_state.py --json produced no JSON object after state marker (#1572)"
+        )
+    try:
+        data = json.loads(tail[start:])
+    except ValueError as exc:
+        raise Unconfirmed(
+            f"machine_state.py --json produced unreadable JSON ({exc}) (#1572)"
+        ) from exc
+    if not isinstance(data, dict) or not isinstance(data.get("claims"), list):
+        raise Unconfirmed("machine_state.py --json omitted `claims` list (#1572)")
+    return data
+
+
+def read_with_state(
+    host: str = node_image.WORKER_IP, run: Runner | None = None
+) -> tuple[WorkerClaim, dict[str, Any] | None]:
+    """The worker's claim and (when emitted) `machine_state.py --json` survey."""
     run = run or runner
     status, out, err = run([*node_claims.SSH, host, status_command()], STATUS_TIMEOUT_S)
     tail = scrub(" ".join(err.strip().splitlines()[-2:])[:300]) or "no message"
@@ -189,7 +231,42 @@ def read(host: str = node_image.WORKER_IP, run: Runner | None = None) -> WorkerC
             f"machine_claim.py status on {host} says free but busy="
             f"{claim.busy} and exit {status}"
         )
+    state = parse_state(out)
+    return claim, state
+
+
+def read(host: str = node_image.WORKER_IP, run: Runner | None = None) -> WorkerClaim:
+    """The worker's claim. Raises Unconfirmed when it cannot be read or trusted."""
+    claim, _ = read_with_state(host, run)
     return claim
+
+
+def _unrecorded_refusal(host: str, state: Mapping[str, Any]) -> str | None:
+    """Refusal when `machine_state.py --json` sees an unrecorded GPU occupant."""
+    unrecorded = [
+        c
+        for c in state.get("claims") or ()
+        if isinstance(c, Mapping) and c.get("status") == "UNRECORDED"
+    ]
+    if not unrecorded:
+        return None
+    parts = []
+    for c in unrecorded:
+        what = scrub(str(c.get("what") or "unknown"))
+        pid = c.get("pid")
+        gib = c.get("resident_gib")
+        meta = []
+        if pid is not None:
+            meta.append(f"pid {pid}")
+        if isinstance(gib, (int, float)):
+            meta.append(f"{gib:.1f} GiB")
+        suffix = f" ({', '.join(meta)})" if meta else ""
+        parts.append(f"{what}{suffix}")
+    return (
+        f"the worker ({host}) has an unrecorded GPU occupant: {', '.join(parts)} "
+        f"(#1572). Stop it on the worker or inspect with "
+        f"`ssh {host} uv run python scripts/machine_state.py`."
+    )
 
 
 def refusal(
@@ -201,15 +278,17 @@ def refusal(
     """None if the worker is free for a two-node launch, else why not.
 
     `own_what` is the `what` of a claim this launch took on the worker. That
-    claim does not refuse; a service claim always does.
+    claim does not refuse; a service claim or unrecorded GPU server always does.
     """
     try:
-        claim = read(host, run)
+        claim, state = read_with_state(host, run)
     except Unconfirmed as exc:
         return (
             f"cannot confirm the worker ({host}) is free, so the two-node launch "
             f"refuses (#1568): {exc}"
         )
+    if state is not None and (why_unrecorded := _unrecorded_refusal(host, state)):
+        return why_unrecorded
     if claim.state == "free":
         return None
     what = scrub(claim.field("what")) or "unspecified work"
@@ -254,6 +333,105 @@ def refusal(
         f"the worker ({host}) is held ({claim.state}: {scrub(claim.why)}) "
         f"(#1568). Wait for it, or follow {STEP3}."
     )
+
+
+def _launcher_claim_command(action: str, launcher: str, what: str | None = None) -> str:
+    """Build `machine_claim.py <action>` with launcher identity for ssh (#1572)."""
+    import shlex
+
+    ident = " ".join(
+        f"{var}={shlex.quote(value)}"
+        for var, value in (
+            (agent_identity.AGENT_VAR, LAUNCHER_AGENT),
+            (agent_identity.MODEL_VAR, launcher),
+            (agent_identity.EFFORT_VAR, "none"),
+        )
+    )
+    tail = f" --what {shlex.quote(what)}" if what is not None else ""
+    return (
+        f"{node_claims.FIND_UV}cd {node_claims.REMOTE_REPO} && {ident} "
+        f'"$UV" run --frozen --no-sync python scripts/machine_claim.py '
+        f"{action}{tail}"
+    )
+
+
+def launch_what(launcher: str, name: str) -> str:
+    """Human-readable `what` string for a launcher's worker session claim."""
+    caller = agent_identity.identity()[0]
+    by = f" by {caller}" if caller != agent_identity.UNIDENTIFIED else ""
+    return f"two-node {launcher} {name}{by} (#1572)"
+
+
+def acquire(
+    host: str = node_image.WORKER_IP,
+    what: str = "two-node launch (#1572)",
+    *,
+    launcher: str = "two-node",
+    run: Runner | None = None,
+) -> str | None:
+    """Take a session claim on the worker for a two-node launch; None on success."""
+    run = run or runner
+    cmd = _launcher_claim_command("acquire", launcher, what)
+    status, out, err = run([*node_claims.SSH, host, cmd], node_claims.CLAIM_TIMEOUT_S)
+    if status == 0:
+        logger.info("claimed worker %s for %r", host, what)
+        return None
+    detail = (
+        scrub(" ".join((err or out).strip().splitlines()[-2:])[:300])
+        or f"exit {status}"
+    )
+    return f"cannot claim the worker ({host}) for {what!r} (#1572): {detail}"
+
+
+def release(
+    host: str = node_image.WORKER_IP,
+    *,
+    launcher: str = "two-node",
+    run: Runner | None = None,
+) -> str | None:
+    """Release the launcher's session claim on the worker; None on success."""
+    run = run or runner
+    cmd = _launcher_claim_command("release", launcher)
+    status, out, err = run([*node_claims.SSH, host, cmd], node_claims.CLAIM_TIMEOUT_S)
+    if status == 0:
+        logger.info("released worker %s claim", host)
+        return None
+    detail = (
+        scrub(" ".join((err or out).strip().splitlines()[-2:])[:300])
+        or f"exit {status}"
+    )
+    msg = (
+        f"could NOT release worker ({host}) claim (#1572): {detail}. "
+        f"Check with `ssh {host} uv run python scripts/machine_state.py`"
+    )
+    logger.warning("%s", msg)
+    return msg
+
+
+class _LaunchGuard:
+    """Marks a two-node launch successful so the worker claim stays held."""
+
+    def __init__(self) -> None:
+        self.succeeded = False
+
+    def keep(self) -> None:
+        self.succeeded = True
+
+
+@contextlib.contextmanager
+def keep_on_success(
+    host: str = node_image.WORKER_IP,
+    *,
+    launcher: str = "two-node",
+    run: Runner | None = None,
+) -> Iterator[_LaunchGuard]:
+    """Release the worker claim on any non-success exit (return 1 or exception)."""
+    guard = _LaunchGuard()
+    try:
+        yield guard
+    finally:
+        if not guard.succeeded:
+            release(host, launcher=launcher, run=run)
 
 
 def rev_command() -> str:

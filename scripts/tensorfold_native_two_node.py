@@ -272,29 +272,40 @@ def start(args: argparse.Namespace) -> int:
     if bad_key := rank_secret_refusal():
         logger.error("refusing to start: %s", bad_key)
         return 1
-    common = {
-        "binary": args.binary,
-        "nccl_dir": args.nccl_dir,
-        "model": args.model,
-        "serve_args": args.serve_args,
-        "use_rank_flags": uses_rank_flags(args.binary),
-    }
-    head = detached(
-        rank_command(rank=0, **common), args.log_dir + f"/{args.name}-rank0.log",
-        pid_file(args.name, 0),
-    )  # fmt: skip
-    logger.info("rank 0 (head, first): %s", head)
-    subprocess.run(["bash", "-c", head], check=True)
-    time.sleep(RANK0_HEAD_START_S)
-    # A relative path: ssh starts in the worker's home, and a quoted ~ would
-    # not expand.
-    worker = detached(
-        rank_command(rank=1, **common), f"{args.name}-rank1.log",
-        pid_file(args.name, 1),
-    )  # fmt: skip
-    logger.info("rank 1 (worker): %s", worker)
-    subprocess.run(["ssh", "-n", "-o", "BatchMode=yes", WORKER_IP, worker], check=True)
-    logger.info("started %s on both ranks; rank 0 serves HTTP", args.name)
+    if err := worker_claim.acquire(
+        WORKER_IP,
+        worker_claim.launch_what("tensorfold-native", args.name),
+        launcher="tensorfold-native",
+    ):
+        logger.error("rank 1 refuses: %s", err)
+        return 1
+    with worker_claim.keep_on_success(WORKER_IP, launcher="tensorfold-native") as guard:
+        common = {
+            "binary": args.binary,
+            "nccl_dir": args.nccl_dir,
+            "model": args.model,
+            "serve_args": args.serve_args,
+            "use_rank_flags": uses_rank_flags(args.binary),
+        }
+        head = detached(
+            rank_command(rank=0, **common), args.log_dir + f"/{args.name}-rank0.log",
+            pid_file(args.name, 0),
+        )  # fmt: skip
+        logger.info("rank 0 (head, first): %s", head)
+        subprocess.run(["bash", "-c", head], check=True)
+        time.sleep(RANK0_HEAD_START_S)
+        # A relative path: ssh starts in the worker's home, and a quoted ~ would
+        # not expand.
+        worker = detached(
+            rank_command(rank=1, **common), f"{args.name}-rank1.log",
+            pid_file(args.name, 1),
+        )  # fmt: skip
+        logger.info("rank 1 (worker): %s", worker)
+        subprocess.run(
+            ["ssh", "-n", "-o", "BatchMode=yes", WORKER_IP, worker], check=True
+        )
+        logger.info("started %s on both ranks; rank 0 serves HTTP", args.name)
+        guard.keep()
     return 0
 
 
@@ -327,6 +338,7 @@ def stop(args: argparse.Namespace) -> int:
             status = 1
         else:
             logger.info("stopped %s rank %d on %s", args.name, rank, host)
+    worker_claim.release(WORKER_IP, launcher="tensorfold-native")
     return status
 
 

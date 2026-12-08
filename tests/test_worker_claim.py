@@ -451,3 +451,105 @@ def test_the_cli_check_rev_exits_1_when_behind_and_0_when_current(
     monkeypatch.setattr(worker_claim, "runner", make_runner(second))
     assert worker_claim.main(["--check-rev"]) == 0
     assert "current with origin/main" in caplog.text
+
+
+# --- #1572: catch unrecorded GPU servers, acquire & release worker claim ------
+
+
+def test_status_command_queries_machine_state_as_well() -> None:
+    cmd = worker_claim.status_command()
+    assert "scripts/machine_claim.py status --json" in cmd
+    assert worker_claim.STATE_MARKER in cmd
+    assert "scripts/machine_state.py --json" in cmd
+
+
+def test_refusal_catches_unrecorded_gpu_server_when_lock_is_free() -> None:
+    state = {
+        "verdict": "BUSY",
+        "why": "a resident model server that no record mentions",
+        "claims": [
+            {
+                "source": "ps",
+                "what": "vllm",
+                "pid": 12345,
+                "status": "UNRECORDED",
+                "resident_gib": 74.2,
+            }
+        ],
+    }
+    out = (
+        json.dumps(FREE)
+        + f"\n{worker_claim.STATE_MARKER}\n"
+        + json.dumps(state, indent=2)
+        + "\n"
+    )
+    why = worker_claim.refusal(HOST, run=FakeSsh(0, out))
+    assert why is not None
+    assert "unrecorded GPU occupant" in why
+    assert "vllm (pid 12345, 74.2 GiB)" in why
+    assert "#1572" in why
+
+
+def test_refusal_allows_own_claim_when_machine_state_shows_no_unrecorded() -> None:
+    what = "two-node vllm vllm (#1572)"
+    record = session_claim(worker_claim.LAUNCHER_AGENT, what)
+    state = {
+        "verdict": "BUSY",
+        "why": "session claim",
+        "claims": [
+            {
+                "source": "run-lock",
+                "what": what,
+                "pid": None,
+                "status": "CLAIMED",
+            }
+        ],
+    }
+    out = (
+        json.dumps(record)
+        + f"\n{worker_claim.STATE_MARKER}\n"
+        + json.dumps(state, indent=2)
+        + "\n"
+    )
+    assert worker_claim.refusal(HOST, run=FakeSsh(1, out), own_what=what) is None
+
+
+def test_refusal_fails_closed_when_state_marker_has_bad_json() -> None:
+    out = json.dumps(FREE) + f"\n{worker_claim.STATE_MARKER}\nnot-json\n"
+    why = worker_claim.refusal(HOST, run=FakeSsh(0, out))
+    assert why is not None and "cannot confirm" in why
+
+
+def test_acquire_and_release_pass_launcher_identity() -> None:
+    seen: list[list[str]] = []
+
+    def run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
+        seen.append(list(argv))
+        return 0, "", ""
+
+    assert (
+        worker_claim.acquire(HOST, "two-node vllm m", launcher="vllm", run=run) is None
+    )
+    assert worker_claim.release(HOST, launcher="vllm", run=run) is None
+    assert len(seen) == 2
+    assert f"LOCAL_LLM_AGENT={worker_claim.LAUNCHER_AGENT}" in seen[0][-1]
+    assert "LOCAL_LLM_MODEL=vllm" in seen[0][-1]
+    assert "machine_claim.py acquire --what" in seen[0][-1]
+    assert "machine_claim.py release" in seen[1][-1]
+
+
+def test_keep_on_success_releases_only_when_not_kept() -> None:
+    seen: list[list[str]] = []
+
+    def run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
+        seen.append(list(argv))
+        return 0, "", ""
+
+    with worker_claim.keep_on_success(HOST, launcher="vllm", run=run) as guard:
+        guard.keep()
+    assert seen == []
+
+    with worker_claim.keep_on_success(HOST, launcher="vllm", run=run):
+        pass
+    assert len(seen) == 1
+    assert "machine_claim.py release" in seen[0][-1]
