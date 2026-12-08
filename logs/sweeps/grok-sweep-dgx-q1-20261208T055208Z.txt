@@ -1,0 +1,61 @@
+# grok sweep (dgx), q1
+# requested window: last 72 hours
+# written:  2026-12-08T05:52:08Z  (local: 2026-12-08 00:52:08 EST)
+# query:    Search X for posts and replies from @MiaAI_lab, @sudoingX, @0xSero, @jayleaton, @ashxhart, @no_stp_on_snek, @Raullen, @Brooooook_lyn, @bleysg, @ViC305, @yume_arasaki, @sfxnz, @plotarmordev, @AlexanderChopra, @JoesInvestments, @mrru5s3ll in the last 72 hours about running LLMs on NVIDIA DGX Spark or GB10 (one or two Sparks): vLLM, TensorFold, SGLang, TensorRT-LLM, Hyperflare, NVFP4, FP8, EXL3 recipes, two-node tensor parallel, coding agents. Output ONE bullet per post and nothing else -- no preamble, no summary: - <UTC timestamp> | @handle | <post URL> | <the claim in one sentence> Omit any item without both a URL and a UTC timestamp. If nothing matches, output exactly: NO RESULTS
+
+warning: ignoring the sandbox config ~/git/.grok/sandbox.toml: Not a directory (os error 20); the profiles it defines are missing
+I'll search those accounts for DGX Spark and GB10 posts from the last 72 hours.
+
+The first pass found Spark posts, but it stopped at the newest ten. I'll page back through the rest of the 72-hour window and the accounts that did not show up.
+
+- 2026-12-08T03:38:00Z | @plotarmordev | https://x.com/plotarmordev/status/2130144838230392941 | Coding agents spend half the run on prefill, and on Qwen4-35B FP8 the DGX Spark reads prompts faster than a Mac Studio M3 Ultra.
+- 2026-12-08T00:01:00Z | @sudoingX | https://x.com/sudoingX/status/2130090228803141789 | A DGX Spark can run CI on its 20 ARM cores while the Blackwell GPU serves a local MoE.
+- 2026-12-07T23:42:00Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2130085448626123102 | She affirms a Kimi K3.1 Pro setup that puts 14 DGX Sparks on vision, compaction, prompt cache, and drafting.
+- 2026-12-07T23:26:36Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2130081571533197530 | The two-Spark GLM 5.3 Flash build is faster, and the one-Spark build is still strong for coding.
+- 2026-12-07T23:11:46Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2130077839307517988 | GLM-5.3-Flash EXL3 at 2.33 bpw fits on one DGX Spark, and a recipe is coming.
+- 2026-12-07T21:50:38Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2130057421704061293 | GLM 5.3 Flash is running as a work in progress on one DGX Spark.
+- 2026-12-07T21:15:00Z | @ViC305 | https://x.com/ViC305/status/2130048454697345345 | On a DGX Spark, SAGE-REXL3 4.65 bpw measures 167.4 tok/s and BF16 measures 94.2 tok/s, both with DFlash2.
+- 2026-12-07T20:08:51Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2130031805508333847 | An update to Inkling 2 Mini for DGX Spark is coming.
+- 2026-12-07T19:22:29Z | @ViC305 | https://x.com/ViC305/status/2130020139349549257 | He asks how much of Ling-3.2-Flash can be kept on a single DGX Spark.
+- 2026-12-07T15:50:28Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129966781343072597 | The single-Spark recipe work is there to support RTX Spark laptops.
+- 2026-12-07T14:26:35Z | @jayleaton | https://x.com/jayleaton/status/2129945671042322654 | kaizenai.codes is live with 50+ recipes and 208+ measured runs across TensorFold, SGLang, vLLM, and llama.cpp, synced with SparkModelBench.
+- 2026-12-07T13:30:38Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129931591312970109 | She reposts that Inkling 2 Mini now runs natively on a Windows on ARM laptop after the DGX Spark recipe port.
+- 2026-12-07T13:30:00Z | @plotarmordev | https://x.com/plotarmordev/status/2129931433691255215 | One Inkling 2 Mini recipe now covers a DGX Spark and a Windows on ARM laptop, with 115 tok/s on code measured on battery.
+- 2026-12-07T12:22:07Z | @sfxnz | https://x.com/sfxnz/status/2129914350718574985 | Sparkline 0.5.0 adds DGX Spark tuning tips, a model-fit check, and one-click recipes.
+- 2026-12-07T11:21:55Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129899198556549560 | The Inkling 2 Mini DGX Spark TensorFold recipe now also runs on RTX Spark, and later one-Spark recipes will too.
+- 2026-12-07T11:16:17Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129897782123074022 | She received an MSI RTX Spark laptop and will make her single DGX Spark recipes run on RTX Sparks.
+- 2026-12-07T11:00:00Z | @ViC305 | https://x.com/ViC305/status/2129893685407936987 | Cyber-Frost-35B SAGE-REXL3 ships with an ExLlamaV3 recipe that includes DGX Spark configs, MTP, and DFlash2.
+- 2026-12-07T11:00:00Z | @ViC305 | https://x.com/ViC305/status/2129893684430733462 | Each Cyber-Frost-35B SAGE-EXL3 quant is listed at a 1M context on a 128 GB DGX Spark with an FP16 cache.
+- 2026-12-07T01:30:00Z | @sudoingX | https://x.com/sudoingX/status/2129750238105637231 | DeepSeek V4.1 Flash at 2.8 bits per weight fits his two DGX Sparks with a KLD of 0.0198 against the original weights.
+- 2026-12-07T00:01:00Z | @sudoingX | https://x.com/sudoingX/status/2129727842032247207 | His Dec 6 tier list ranks uncensored models for one DGX Spark, including Qwen 3.8 Flash-Next at 29 tok/s and 44.4 tok/s with MTP.
+- 2026-12-06T20:06:49Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129668909041414473 | She reposts a claim that a small watcher can inject latent KV steering into a larger model cache on Mac Studio and Spark hardware.
+- 2026-12-06T19:23:30Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129658005507444818 | Ergo is a work in progress on four DGX Sparks.
+- 2026-12-06T16:45:14Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129618178724532717 | GLM 5.3 Flash is coming to one DGX Spark and keeps about 97–98% of 4-bit quality on coding, agent work, and tool calling, tested against BF16 and live on one Spark.
+- 2026-12-06T13:14:39Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129565181323743446 | On the one-Spark Qwen4 recipe, she says to use the second Spark for something else.
+- 2026-12-06T13:10:00Z | @plotarmordev | https://x.com/plotarmordev/status/2129564011012477078 | A training run filled one DGX Spark and froze it, and agents that log in through that box made the other Sparks look down until a power cycle.
+- 2026-12-06T13:03:52Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129562466531303822 | Her Qwen4 DGX Spark recipe has no NVFP4 option.
+- 2026-12-06T11:25:11Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129537632572965133 | Qwen4-35B FP8 on one DGX Spark does 80 tok/s on one stream and 233 tok/s across 16 streams, with a Cyber FP8 lane and 512k context.
+- 2026-12-06T10:45:00Z | @plotarmordev | https://x.com/plotarmordev/status/2129527520689365381 | A new Qwen4 setup for DGX Spark is coming and should beat the current public builds, with numbers withheld until it is ready.
+- 2026-12-06T09:05:10Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129502397466644717 | For local models on a budget of at most $5k, she recommends a second-hand DGX Spark.
+- 2026-12-06T09:02:22Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129501692802768994 | 64 GB DGX Sparks support clustering.
+- 2026-12-06T08:30:09Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129493584101429494 | Qwen4-35B for DGX Spark, with looping, drops soon.
+- 2026-12-06T08:15:00Z | @plotarmordev | https://x.com/plotarmordev/status/2129489772649263264 | His agent queue across three DGX Sparks and a Mac Studio assigns jobs from free memory and GPU capacity without a named machine.
+- 2026-12-06T07:18:00Z | @plotarmordev | https://x.com/plotarmordev/status/2129475427563385266 | Qwen4 is easy to run on a 128 GB Spark and much harder to fit on a normal gaming card.
+- 2026-12-06T06:14:26Z | @plotarmordev | https://x.com/plotarmordev/status/2129459432149135486 | Antigravity teamwork on a DGX Spark read profiler logs, skipped 15 past dead ends, and flagged three math and cache issues before any cloud GPU spend.
+- 2026-12-06T04:32:49Z | @0xSero | https://x.com/0xSero/status/2129433859959783700 | GLM-5.3 at 4 bpw on four DGX Sparks is 25% faster than the previous fastest recipe after a DSpine drafter update.
+- 2026-12-06T04:32:48Z | @ViC305 | https://x.com/ViC305/status/2129433854821953705 | The EXL3 engine began optimized for GB10, and later gained more architectures.
+- 2026-12-06T00:13:48Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129368674838397258 | More releases are coming for owners of one DGX Spark.
+- 2026-12-05T23:43:21Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129361010310234491 | Ergo-1.1T EXL3 fits on four DGX Sparks at 5.68x smaller than BF16, and the full recipe is coming.
+- 2026-12-05T19:12:51Z | @sfxnz | https://x.com/sfxnz/status/2129292940379820507 | Qwen4-35B-A3B on one DGX Spark with vLLM does 66.6 tok/s for one user, 294 tok/s at 16 users, about 6100 tok/s prefill, and a 4.04M-token KV cache.
+- 2026-12-05T18:44:00Z | @plotarmordev | https://x.com/plotarmordev/status/2129285676810346756 | He stopped a DeepSeek inference server so training could use all three DGX Sparks, and he now negotiates GPU time with his agents.
+- 2026-12-05T17:54:42Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129273272332370096 | She posted Qwen4-35B FP8 results on a DGX Spark.
+- 2026-12-05T14:50:00Z | @sfxnz | https://x.com/sfxnz/status/2129226788773736875 | A Qwen4-35B-A3B FP8 recipe for one DGX Spark was about to drop.
+- 2026-12-05T14:15:00Z | @plotarmordev | https://x.com/plotarmordev/status/2129217980902867017 | A November arXiv study on GB10, the DGX Spark chip, found a 4-bit build changed 6 overall answers versus full precision and made 436 individual answers worse.
+- 2026-12-05T13:10:31Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129201755875373138 | Her latest Qwen4-35B FP8 prefill numbers on a DGX Spark are much better, and she is adding looping.
+- 2026-12-05T11:53:31Z | @sudoingX | https://x.com/sudoingX/status/2129182378077847980 | Ling 3.2 Air on two DGX Sparks under vLLM, with MTP off, writes 47 tok/s at 1k context and 38.6 tok/s at 128k and works well with Hermes on agent tasks.
+- 2026-12-05T11:00:01Z | @ViC305 | https://x.com/ViC305/status/2129168911165743435 | He published Qwen4-35B-A3B SAGE-EXL3 4.65 bpw and 3.27 bpw weights plus an inference recipe for the RTX 4090 and DGX Spark.
+- 2026-12-05T11:00:00Z | @ViC305 | https://x.com/ViC305/status/2129168909995507954 | SAGE-EXL3 Qwen4-35B-A3B reports lower KL than EXLR8, TensorFold TFQ, and Unsloth Q4, and the new engine targets Grace-Blackwell and RTX GPUs.
+- 2026-12-05T10:01:02Z | @MiaAI_lab | https://x.com/MiaAI_lab/status/2129154071072501765 | Ergo on four DGX Sparks is about 30 tok/s decode and 1500 tok/s prefill, with a goal of 40 tok/s and 2000+ tok/s prefill without quality loss.
+- 2026-12-05T06:32:54Z | @mrru5s3ll | https://x.com/mrru5s3ll/status/2129101689017786606 | On the single-Spark Qwen4 recipe he gets 65 tok/s on agent turns at 256k with FP8, and he says NVFP4 is not worth the speed because accuracy drops more than usual.
+- 2026-12-05T06:01:46Z | @mrru5s3ll | https://x.com/mrru5s3ll/status/2129093855727558877 | In that same single-Spark Qwen4 thread, he says NVFP4 accuracy on this model is poor at 4-bit.
+- 2026-12-05T05:52:38Z | @mrru5s3ll | https://x.com/mrru5s3ll/status/2129091556829487613 | FP8 is better on that Qwen4 Spark stack and still runs well on the Spark.
