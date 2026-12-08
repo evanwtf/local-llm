@@ -71,7 +71,29 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def make_run(root: pathlib.Path, arm: str, clip: str, seed: int) -> None:
+_DEFAULT_JPEGS: dict[tuple[tuple[int, int], tuple[int, int, int]], bytes] = {}
+
+
+def _jpeg_bytes(size: tuple[int, int], color: tuple[int, int, int]) -> bytes:
+    key = (size, color)
+    cached = _DEFAULT_JPEGS.get(key)
+    if cached is None:
+        buf = io.BytesIO()
+        Image.new("RGB", size, color).save(buf, format="JPEG", quality=85)
+        cached = buf.getvalue()
+        _DEFAULT_JPEGS[key] = cached
+    return cached
+
+
+def make_run(
+    root: pathlib.Path,
+    arm: str,
+    clip: str,
+    seed: int,
+    *,
+    still_size: tuple[int, int] = (1280, 720),
+    strip_size: tuple[int, int] = (2560, 720),
+) -> None:
     """A scored clip under out/ and its frames under frames-out/."""
     clip_bytes = f"mp4 {arm} {clip} {seed}".encode()
     out = root / "out" / arm / f"{clip}-s{seed}"
@@ -86,8 +108,13 @@ def make_run(root: pathlib.Path, arm: str, clip: str, seed: int) -> None:
     frames = root / "frames-out" / arm / f"{clip}-s{seed}"
     frames.mkdir(parents=True)
     hashes: dict[str, str] = {}
-    for name in ("s01.jpg", "s02.jpg", "strip.jpg", "first.png"):
-        data = f"{name} {arm} {clip} {seed}".encode()
+    for i, name in enumerate(("s01.jpg", "s02.jpg", "strip.jpg", "first.png")):
+        if name.endswith(".jpg"):
+            sz = strip_size if name == "strip.jpg" else still_size
+            tone = (seed * 40 + i * 25) % 256
+            data = _jpeg_bytes(sz, (tone, (tone + 60) % 256, (tone + 120) % 256))
+        else:
+            data = f"{name} {arm} {clip} {seed}".encode()
         (frames / name).write_bytes(data)
         hashes[name] = sha(data)
     meta = {"clip_sha256": sha(clip_bytes), "outputs_sha256": hashes}
@@ -229,7 +256,14 @@ def test_blind_copies_only_stills_and_strip(env: Env, blind_dir: pathlib.Path) -
             "strip.jpg",
         ]
         src = pathlib.Path(run["run_dir"])
-        assert (folder / "s01.jpg").read_bytes() == (src / "s01.jpg").read_bytes()
+        for name in ("s01.jpg", "s02.jpg", "strip.jpg"):
+            blind_file = folder / name
+            assert run["blind_files_sha256"][name] == sha(blind_file.read_bytes())
+            with Image.open(blind_file) as im:
+                want = judge.BLIND_VIDEO_SIZE[
+                    "strip" if name == "strip.jpg" else "still"
+                ]
+                assert im.size == want
         assert run["arm"] in ARMS
         clip = pathlib.Path(run["clip_path"])
         assert clip == env[0].resolve() / "out" / run["arm"] / src.name / "clip.mp4"
@@ -238,6 +272,68 @@ def test_blind_copies_only_stills_and_strip(env: Env, blind_dir: pathlib.Path) -
     assert not list(blind_dir.rglob("first.png"))
     assert not list(blind_dir.rglob("meta.json"))
     assert not list(blind_dir.rglob("*.json"))
+
+
+def test_blind_normalizes_video_arms_with_different_frame_sizes_and_ingest_checks_hash(
+    tmp_path: pathlib.Path, prompts_file: pathlib.Path, arms_file: pathlib.Path
+) -> None:
+    """#1590: arms whose stills/strips differ in height (e.g. A14B 1280x738 vs
+    FastWan 1280x704) are re-encoded to BLIND_VIDEO_SIZE, recorded in
+    blind_files_sha256, and verified on ingest."""
+    root = tmp_path / "vg"
+    # Arm 1 mimics A14B geometry; Arm 2 mimics FastWan geometry.
+    make_run(root, "h3-t2v", "dog-a", 1, still_size=(1280, 738), strip_size=(2560, 740))
+    make_run(
+        root, "wan-t2v", "dog-a", 1, still_size=(1280, 704), strip_size=(2560, 704)
+    )
+    out = tmp_path / "blind"
+    key_path = tmp_path / "key.json"
+    judge.blind(
+        list(ARMS),
+        clips=["dog-a"],
+        out=out,
+        root=root,
+        key_path=key_path,
+        prompts_file=prompts_file,
+        arms_file=arms_file,
+        allow_missing=True,
+    )
+    key = json.loads(key_path.read_text())
+    assert len(key["runs"]) == 2
+    for run_id, run in key["runs"].items():
+        folder = out / "dog-a" / run_id
+        for name in ("s01.jpg", "s02.jpg", "strip.jpg"):
+            path = folder / name
+            assert sha(path.read_bytes()) == run["blind_files_sha256"][name]
+            with Image.open(path) as im:
+                want = judge.BLIND_VIDEO_SIZE[
+                    "strip" if name == "strip.jpg" else "still"
+                ]
+                assert im.size == want
+                assert im.info.get("exif") is None
+
+    # Tampering with a normalized blind still is refused by ingest.
+    victim_id = next(iter(key["runs"]))
+    (out / "dog-a" / victim_id / "s01.jpg").write_bytes(b"tampered")
+    answers = {
+        run_id: {
+            "items": [{"n": n, "true": True, "why": "ok"} for n in (1, 2, 3)],
+            "defects": [],
+            "notes": "",
+        }
+        for run_id in key["runs"]
+    }
+    reply = tmp_path / "reply.json"
+    reply.write_text(json.dumps(answers))
+    with pytest.raises(judge.Refused, match="changed since the blind run"):
+        judge.ingest(
+            out,
+            reply,
+            key_path=key_path,
+            root=root,
+            scores_root=root / "scores",
+            judge_label="test",
+        )
 
 
 def test_blind_key_is_outside_the_tree_and_private(

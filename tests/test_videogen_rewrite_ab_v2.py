@@ -9,6 +9,7 @@ tests in test_videogen_rewrite_ab.py.
 from __future__ import annotations
 
 import hashlib
+import io
 import itertools
 import json
 import pathlib
@@ -16,6 +17,7 @@ import sys
 from typing import Any
 
 import pytest
+from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -109,8 +111,11 @@ class FakeClips:
     def run_frames(self, clip: pathlib.Path, out: pathlib.Path, overwrite: bool) -> int:
         out.mkdir(parents=True, exist_ok=True)
         hashes = {}
-        for name in ("s01.jpg", "s02.jpg", "strip.jpg"):
-            data = f"{name} {out}".encode()
+        for i, name in enumerate(("s01.jpg", "s02.jpg", "strip.jpg")):
+            buf = io.BytesIO()
+            size = (64, 18) if name == "strip.jpg" else (32, 18)
+            Image.new("RGB", size, (i * 50, 120, 180)).save(buf, format="JPEG")
+            data = buf.getvalue()
             (out / name).write_bytes(data)
             hashes[name] = hashlib.sha256(data).hexdigest()
         meta = {

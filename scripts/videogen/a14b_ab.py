@@ -17,7 +17,8 @@ rewrites and seeds, sent to the A14B server with the recipe of
 `fast-arms-v1.json` (`arms.wan-t2v-4step` and `servers.wan-t2v-4step`).
 `run` asks no LLM for a rewrite: it reads each prompt from the #1567
 `rewrites.json`, and refuses one that is missing or whose sha256 differs
-from the prereg. This module does not import `extend_prompt`.
+from the prereg. This module does not import or call `extend_prompt` directly
+(`rewrite_ab` imports it, but nothing here invokes it) (#1590).
 
 **The worker claim (#1585 review M1).** The A14B server needs the whole
 worker for about 75 min, and `serve.py --start --host` takes no claim. A
@@ -79,7 +80,9 @@ prereg's rule, the reported-only numbers and the report numbers. The
 statistics are `paired_stats.py` (through `rewrite_ab.paired_lines`) and
 the #1578 percentile bootstrap (`clip_judge_eval.bootstrap_interval`).
 
-Exit codes: 0 done, 1 a request failed, 2 refused before any request.
+Exit codes: 0 done, 1 a request failed, 2 refused (before any request when an
+upfront guard fails, or mid-run if the worker claim is lost or `generate`
+refuses) (#1590).
 """
 
 from __future__ import annotations
@@ -526,7 +529,11 @@ def _generate(plan: generate.Plan, server: str, out: pathlib.Path) -> int:
     )
 
 
-def make_plan(job: Job, arms_file: pathlib.Path = FAST_ARMS_FILE) -> generate.Plan:
+def make_plan(
+    job: Job,
+    arms_file: pathlib.Path = FAST_ARMS_FILE,
+    prompts_file: pathlib.Path = generate.PROMPTS_FILE,
+) -> generate.Plan:
     """The A14B request for one job: the recipe's fields, the stored rewrite."""
     arms = generate.load_json(arms_file)
     generate.check_arms(arms)
@@ -546,6 +553,7 @@ def make_plan(job: Job, arms_file: pathlib.Path = FAST_ARMS_FILE) -> generate.Pl
         fallback=False,
         server=server,
         arms_file=arms_file,
+        prompts_file=prompts_file,
     )
 
 
@@ -661,6 +669,7 @@ def run(
     loaded = lora_lines(deps.server_log())
     with rewrite_ab.clips_lock(root):
         link_fastwan(prereg, root, source_root)
+        prompts_path = prereg_path.parent / str(prereg.data["prompts"])
         made = skipped = 0
         for n, job in enumerate(jobs, 1):
             out = root / "out" / A14B / job.pair.run
@@ -670,11 +679,16 @@ def run(
                 # The claim must still be this run's before each request.
                 check_claim(deps.claim)
                 logger.info("%s", job_line(n, job))
-                rc = deps.generate(make_plan(job, arms_file), server, out)
+                rc = deps.generate(
+                    make_plan(job, arms_file, prompts_file=prompts_path), server, out
+                )
                 if rc != 0:
                     return rc
                 run_json = out / "run.json"
                 record = rewrite_ab.read_object(run_json)
+                # #1590: keep top-level prompts_sha256 aligned with the prereg's
+                # meme-v2 prompts file (not generate.py's v1.json default).
+                record["prompts_sha256"] = prereg.setup.prompts_sha256
                 record[BLOCK] = {
                     "prereg": prereg.setup.version,
                     "prereg_sha256": sha256(prereg_path),
@@ -1050,20 +1064,47 @@ def build_parser() -> argparse.ArgumentParser:
         default=SOURCE_ROOT,
         help=f"the #1567 root (default {SOURCE_ROOT})",
     )
+    # #1590: accept --root and --source-root after the subcommand as well as
+    # before it, without letting subparser defaults clobber top-level values.
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument(
+        "--root",
+        type=pathlib.Path,
+        default=argparse.SUPPRESS,
+        help=f"default {ROOT}",
+    )
+    shared.add_argument(
+        "--source-root",
+        type=pathlib.Path,
+        default=argparse.SUPPRESS,
+        help=f"the #1567 root (default {SOURCE_ROOT})",
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser(
-        "inputs", help="print the prereg's inputs block from the #1567 files"
+        "inputs",
+        parents=[shared],
+        help="print the prereg's inputs block from the #1567 files",
     )
-    sub.add_parser("claim", help=f"take the worker's session claim ({CLAIM_WHAT})")
-    sub.add_parser("release", help="drop the worker's session claim")
-    r = sub.add_parser("run", help="the A14B arm: 30 clips, then frames")
+    sub.add_parser(
+        "claim",
+        parents=[shared],
+        help=f"take the worker's session claim ({CLAIM_WHAT})",
+    )
+    sub.add_parser("release", parents=[shared], help="drop the worker's session claim")
+    r = sub.add_parser(
+        "run", parents=[shared], help="the A14B arm: 30 clips, then frames"
+    )
     r.add_argument("--server", default=DEFAULT_SERVER, help=f"default {DEFAULT_SERVER}")
     r.add_argument(
         "--dry-run",
         action="store_true",
         help="check the guards and list the 30 jobs; no request, no write",
     )
-    a = sub.add_parser("analyze", help="the prereg's numbers from the blind passes")
+    a = sub.add_parser(
+        "analyze",
+        parents=[shared],
+        help="the prereg's numbers from the blind passes",
+    )
     a.add_argument(
         "--scores",
         type=pathlib.Path,
