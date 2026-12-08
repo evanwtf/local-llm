@@ -424,41 +424,51 @@ def start(args: argparse.Namespace) -> int:
     # share its GPU memory: a refused start, or a tainted run.
     if held := worker_claim.refusal(WORKER_IP):
         raise SystemExit(f"vllm_two_node: {held}")
-    autotune = None
-    mode = "off"
-    if autotune_disabled(args.vllm_args):
-        mode = "autotune-disabled"
-        logger.info("the serve arguments turn autotune off: no autotune cache")
-    elif not args.no_autotune_cache:
-        check_same_image(args.image)
-        key = cache_key(
-            image_id=head_image_id(args.image),
-            model=model,
-            vllm_args=args.vllm_args,
-            extra_env=extra_env,
+    if err := worker_claim.acquire(
+        WORKER_IP,
+        worker_claim.launch_what("vllm", args.name),
+        launcher="vllm",
+    ):
+        raise SystemExit(f"vllm_two_node: {err}")
+    with worker_claim.keep_on_success(WORKER_IP, launcher="vllm") as guard:
+        autotune = None
+        mode = "off"
+        if autotune_disabled(args.vllm_args):
+            mode = "autotune-disabled"
+            logger.info("the serve arguments turn autotune off: no autotune cache")
+        elif not args.no_autotune_cache:
+            check_same_image(args.image)
+            key = cache_key(
+                image_id=head_image_id(args.image),
+                model=model,
+                vllm_args=args.vllm_args,
+                extra_env=extra_env,
+            )
+            states = (prepare_cache(0, key), prepare_cache(1, key))
+            autotune = AutotuneCache(key=key, states=states)
+            logger.info(
+                "autotune cache %s: head %s, worker %s", key, states[0], states[1]
+            )
+        common = {
+            "name": args.name,
+            "image": args.image,
+            "model": model,
+            "port": args.port,
+            "vllm_args": args.vllm_args,
+            "extra_env": extra_env,
+            "autotune": autotune,
+            "autotune_mode": mode,
+        }
+        worker = shell_line(docker_run(rank=1, **common))
+        head = shell_line(docker_run(rank=0, **common))
+        logger.info("worker: %s", worker)
+        subprocess.run(["ssh", "-o", "BatchMode=yes", WORKER_IP, worker], check=True)
+        logger.info("head: %s", head)
+        subprocess.run(["bash", "-c", head], check=True)
+        logger.info(
+            "started %s-rank0 (API :%d) and %s-rank1", args.name, args.port, args.name
         )
-        states = (prepare_cache(0, key), prepare_cache(1, key))
-        autotune = AutotuneCache(key=key, states=states)
-        logger.info("autotune cache %s: head %s, worker %s", key, states[0], states[1])
-    common = {
-        "name": args.name,
-        "image": args.image,
-        "model": model,
-        "port": args.port,
-        "vllm_args": args.vllm_args,
-        "extra_env": extra_env,
-        "autotune": autotune,
-        "autotune_mode": mode,
-    }
-    worker = shell_line(docker_run(rank=1, **common))
-    head = shell_line(docker_run(rank=0, **common))
-    logger.info("worker: %s", worker)
-    subprocess.run(["ssh", "-o", "BatchMode=yes", WORKER_IP, worker], check=True)
-    logger.info("head: %s", head)
-    subprocess.run(["bash", "-c", head], check=True)
-    logger.info(
-        "started %s-rank0 (API :%d) and %s-rank1", args.name, args.port, args.name
-    )
+        guard.keep()
     return 0
 
 
@@ -512,6 +522,7 @@ def stop(args: argparse.Namespace) -> int:
         give_back_cache(rank, container)
         node_shell(rank, f"docker rm -f {shlex.quote(container)}")
         logger.info("removed %s on rank %d", container, rank)
+    worker_claim.release(WORKER_IP, launcher="vllm")
     return 0
 
 

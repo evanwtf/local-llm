@@ -392,53 +392,62 @@ def start(args: argparse.Namespace) -> int:
     if held := worker_claim.refusal(WORKER):
         logger.error("rank 1 refuses: %s", held)
         return 1
-    facts: dict[int, dict[str, list[str]]] = {}
-    refused = False
-    for rank in (1, 0):
-        r = on_node(rank, facts_shell(args.name, rank))
-        facts[rank] = parse_facts(r.stdout)
-        why = refusals(facts[rank], args.name, rank)
-        if r.returncode and not facts[rank]:
-            why = [f"the probe failed: {r.stderr.strip()}"]
-        for reason in why:
-            logger.error("rank %d refuses: %s", rank, reason)
-        refused = refused or bool(why)
-    if refused:
+    if err := worker_claim.acquire(
+        WORKER,
+        worker_claim.launch_what("inkling2", args.name),
+        launcher="inkling2",
+    ):
+        logger.error("rank 1 refuses: %s", err)
         return 1
-    homes = {rank: _one(facts[rank], "home") for rank in (0, 1)}
-    for rank in (1, 0):
-        r = on_node(rank, f"RANK={rank}; {prepare_shell(args.name)}")
-        if r.returncode:
-            logger.error("rank %d prepare failed: %s", rank, r.stderr.strip())
+    with worker_claim.keep_on_success(WORKER, launcher="inkling2") as guard:
+        facts: dict[int, dict[str, list[str]]] = {}
+        refused = False
+        for rank in (1, 0):
+            r = on_node(rank, facts_shell(args.name, rank))
+            facts[rank] = parse_facts(r.stdout)
+            why = refusals(facts[rank], args.name, rank)
+            if r.returncode and not facts[rank]:
+                why = [f"the probe failed: {r.stderr.strip()}"]
+            for reason in why:
+                logger.error("rank %d refuses: %s", rank, reason)
+            refused = refused or bool(why)
+        if refused:
             return 1
-    write_low_template(homes[0])
-    for rank in (1, 0):  # the worker first; rank 0 holds the store it waits for
-        argv = systemd_unit(
-            rank=rank,
-            name=args.name,
-            home=homes[rank],
-            serve_args=args.serve_args,
-            nccl_debug=args.nccl_debug,
-        )
-        line = shlex.join(argv)
-        # Separate builds of the extension differ byte for byte; record each.
+        homes = {rank: _one(facts[rank], "home") for rank in (0, 1)}
+        for rank in (1, 0):
+            r = on_node(rank, f"RANK={rank}; {prepare_shell(args.name)}")
+            if r.returncode:
+                logger.error("rank %d prepare failed: %s", rank, r.stderr.strip())
+                return 1
+        write_low_template(homes[0])
+        for rank in (1, 0):  # the worker first; rank 0 holds the store it waits for
+            argv = systemd_unit(
+                rank=rank,
+                name=args.name,
+                home=homes[rank],
+                serve_args=args.serve_args,
+                nccl_debug=args.nccl_debug,
+            )
+            line = shlex.join(argv)
+            # Separate builds of the extension differ byte for byte; record each.
+            logger.info(
+                "rank %d (extension sha256 %s): %s",
+                rank,
+                _one(facts[rank], "extension"),
+                line,
+            )
+            r = on_node(rank, line)
+            if r.returncode:
+                logger.error("rank %d did not start: %s", rank, r.stderr.strip())
+                if rank == 0:  # do not leave the worker waiting for a store
+                    on_node(1, stop_shell(args.name, 1))
+                    logger.error("stopped rank 1 because rank 0 did not start")
+                return 1
+            logger.info("rank %d log: %s", rank, log_path(homes[rank], args.name, rank))
         logger.info(
-            "rank %d (extension sha256 %s): %s",
-            rank,
-            _one(facts[rank], "extension"),
-            line,
+            "started %s; rank 0 serves :%d; ready line %r", args.name, PORT, READY_LINE
         )
-        r = on_node(rank, line)
-        if r.returncode:
-            logger.error("rank %d did not start: %s", rank, r.stderr.strip())
-            if rank == 0:  # do not leave the worker waiting for a store
-                on_node(1, stop_shell(args.name, 1))
-                logger.error("stopped rank 1 because rank 0 did not start")
-            return 1
-        logger.info("rank %d log: %s", rank, log_path(homes[rank], args.name, rank))
-    logger.info(
-        "started %s; rank 0 serves :%d; ready line %r", args.name, PORT, READY_LINE
-    )
+        guard.keep()
     return 0
 
 
@@ -463,6 +472,7 @@ def stop(args: argparse.Namespace) -> int:
             status = 1
         else:
             logger.info("stopped %s rank %d", args.name, rank)
+    worker_claim.release(WORKER, launcher="inkling2")
     return status
 
 
