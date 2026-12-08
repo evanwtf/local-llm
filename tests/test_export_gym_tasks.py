@@ -804,6 +804,63 @@ def test_script_transform_reference_passes_run_py_checks(
     assert summary == "6/6 checks passed"
 
 
+def test_reproducible_exports_produce_same_starting_commit_and_dockerfile(
+    fake: dict[str, Any],
+    tmp_path: pathlib.Path,
+    pin: ex.OpenCodePin,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#1600: two exports of the same task give identical starting_commit
+    despite host git env/config noise, and changing harness_sha leaves the
+    Dockerfile byte-identical while still stamping meta.json and task.toml."""
+    cfg = fake["cfg"]
+    t = cfg["task"][0]
+
+    # Pollute git identity, dates, timezone, and a global excludesFile that
+    # would otherwise drop .py files from the exported tree.
+    bad_ignore = tmp_path / "global-ignore"
+    bad_ignore.write_text("*.py\n")
+    bad_gitconfig = tmp_path / "global-gitconfig"
+    bad_gitconfig.write_text(f"[core]\n\texcludesFile = {bad_ignore}\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(bad_gitconfig))
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "Someone Else")
+    monkeypatch.setenv("GIT_AUTHOR_DATE", "2026-11-30T12:00:00-05:00")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-11-30T12:00:00-05:00")
+
+    sha_a = "a" * 40
+    sha_b = "b" * 40
+    opts_a = ex.Options("linux/arm64", fake["sandbox"], sha_a, pin)
+    opts_b = ex.Options("linux/arm64", fake["sandbox"], sha_b, pin)
+
+    folder_a = ex.write_folder(cfg, t, tmp_path / "out-a", opts_a)
+    monkeypatch.setenv("GIT_AUTHOR_DATE", "2026-12-07T16:59:00+02:00")
+    monkeypatch.setenv("GIT_COMMITTER_NAME", "Another Name")
+    folder_b = ex.write_folder(cfg, t, tmp_path / "out-b", opts_b)
+
+    toml_a = tomllib.loads((folder_a / "task.toml").read_text())
+    toml_b = tomllib.loads((folder_b / "task.toml").read_text())
+    meta_a = json.loads((folder_a / "tests" / "meta.json").read_text())
+    meta_b = json.loads((folder_b / "tests" / "meta.json").read_text())
+
+    assert (
+        toml_a["metadata"]["starting_commit"] == toml_b["metadata"]["starting_commit"]
+    )
+    assert meta_a["base"] == meta_b["base"] == toml_a["metadata"]["starting_commit"]
+    # .py files must still be tracked despite the polluted global excludesFile.
+    assert (folder_a / "environment" / "repo" / "src" / "m.py").exists()
+
+    # Exporter SHA lives only in meta.json and task.toml [metadata], not Dockerfile.
+    df_a = (folder_a / "environment" / "Dockerfile").read_text()
+    df_b = (folder_b / "environment" / "Dockerfile").read_text()
+    assert df_a == df_b
+    assert sha_a[:12] not in df_a
+    assert sha_b[:12] not in df_b
+    assert toml_a["metadata"]["local_llm_commit"] == sha_a
+    assert toml_b["metadata"]["local_llm_commit"] == sha_b
+    assert meta_a["harness_commit"] == sha_a
+    assert meta_b["harness_commit"] == sha_b
+
+
 # --- a real task, from the harness's sandbox clone --------------------------------
 
 
