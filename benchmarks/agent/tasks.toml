@@ -4478,6 +4478,31 @@ recipe_dir = "~/git/inkling2-exl3"
 recipe_pin = "32419261"
 recipe_pin_reason = "operator approved 299eeaf3 (#1435, 2026-11-20); 32419261 is that tree minus its last commit (24 added lines in server/i2_server.py), which the fork author reports drops live requests under concurrent load (README at f77d161, 2026-11-21). A later revision needs a new approval"
 
+# #1687 (operator-approved 2026-12-08): Inkling 2 Small EXL3 2.55 bpw on MiaAI-Lab's TensorFold Zig recipe v1.2,
+# both revisions pinned. Local weights on each Spark (WORKER_WEIGHTS=check, no NFS server).
+[backend.inkling2sexl3255tfmiaaiv12dual2xrc]
+description = "#1687: Inkling 2 Small (594B MoE, 17B active) EXL3 2.55 bpw mcg routed experts + BF16 dense/attention/vision (Mia-AiLab/Inkling-2-Small-EXL3-2.55bpw @d67aa25095, 191.16 GiB local copy on each Spark, WORKER_WEIGHTS=check, no NFS) across TWO DGX Sparks on MiaAI-Lab/Inkling-2-Small-DGX-Sparks v1.2 @bea5f8f8e0 (ajensenwaud/TensorFold PR #4841 @29b5f9385c29 + 89 MiaAI patches, image tensorfold-inkling2-small:tp4-29b5f93 patches 9cca3ac84a84 built locally in nvcr.io/nvidia/pytorch:26.07-py3 with Zig 0.17.0 and xgrammar v0.2.8). Recipe defaults: TP=2 over ConnectX-7 (TF_ROCE=1 RoCE v2 all-gather + NCCL on 4 HCAs), 524,288-token window, 4 streams sharing a 1,048,576-token paged global int4 KV pool, bundled DSpark drafter (7 drafts, FP8 TP=2, 1M-token FP8 KV pool), 8-bit dense/head decode kernels (TF_INKLING2_DENSE_FP8=1, TF_INKLING2_HEAD_FP8=1), MiaAI tool-result prefix-fixed chat_template.jinja bind-mounted on rank 0, 6 GiB memory reserve, 3.4 GiB prompt cache, vision on, --thinking --reasoning-effort low on :8888. reasoning_effort low also sent per request by the client. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
+tier = "gb10-spark-x2"
+base_url = "http://127.0.0.1:8888"
+auth_token = "local"
+engine = "tensorfold"
+# engine_runtime (#324): ~/miaai-inkling2-small/scripts/prepare.sh:99: zig build of ajensenwaud/TensorFold + patches/*.patch into tensorfold-inkling2-small:tp4-29b5f93.
+engine_runtime = "source"
+model = "Inkling-2-Small"
+active_params_b = 17
+aider_model = "openai/Inkling-2-Small"
+opencode_model = "tfmia8888/Inkling-2-Small"
+client_effort = "low"
+context_tokens = 524288
+client_output_limit = 32768
+topology = "remote"
+smoke_protocol = "openai"
+speculative = "DSpark (checkpoint bundled mtp.safetensors, 7 draft tokens, FP8, TP=2)"
+draft_engine = "tensorfold"
+recipe_dir = "~/miaai-inkling2-small"
+recipe_pin = "bea5f8f"
+recipe_pin_reason = "operator-approved commit bea5f8f8e0 (#1687, 2026-12-08); later commits need a new approval"
+
 # #1438 (operator, 2026-11-21: test Inkling 2 Mini as well as Inkling 2 Small): the vendor checkpoint on
 # vLLM's own inkling-2-mini image, across both Sparks. Stage 1 control: glm53fexl3tfqmiaai20261010dual2xrc.
 # Launch (both nodes, worker first):
