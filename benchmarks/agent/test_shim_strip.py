@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 
+import ds4_route
 import shim_strip
 
 
@@ -100,10 +101,8 @@ def _row(monkeypatch, strips):
     monkeypatch.setattr(run, "probe_server", lambda b: {"served_model_id": "x"})
     monkeypatch.setattr(run, "probe_ollama", lambda b: {})
     monkeypatch.setattr(run, "probe_openai_models", lambda b: {})
-    monkeypatch.setattr(run.ds4_route, "route_for", lambda port, **kw: "unrecorded")
-    monkeypatch.setattr(
-        run.shim_strip, "strip_for", lambda port, **kw: strips.get(port)
-    )
+    monkeypatch.setattr(ds4_route, "route_for", lambda port, **kw: "unrecorded")
+    monkeypatch.setattr(shim_strip, "strip_for", lambda port, **kw: strips.get(port))
     backends = {"qwen38fnds4shim": {"base_url": "http://127.0.0.1:8101", "model": "x"}}
     return run.capture_versions({"base_commit": "abc"}, backends)
 

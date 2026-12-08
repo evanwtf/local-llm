@@ -10,10 +10,12 @@ losing a half-hour trial to a provenance bug is worse.
 from __future__ import annotations
 
 import functools
+import inspect
 import io
 import json
 import os
 import pathlib
+import resource
 import shutil
 import subprocess
 import sys
@@ -21,11 +23,17 @@ import time
 import tomllib
 import types
 import urllib.error
+import urllib.request
 from typing import Any
 
+import ds4_route
+import memcap
+import preflight
+import provenance
 import pytest
 import results
 import run
+import shim_strip
 import timeout_policy
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -82,7 +90,7 @@ class _closing:
 @pytest.fixture
 def serves(monkeypatch):
     stub = _Serves()
-    monkeypatch.setattr(run.urllib.request, "urlopen", stub.open)
+    monkeypatch.setattr(urllib.request, "urlopen", stub.open)
     return stub
 
 
@@ -854,8 +862,8 @@ def _no_identity(monkeypatch):
     monkeypatch.setattr(run, "probe_server", lambda b: {})
     monkeypatch.setattr(run, "probe_ollama", lambda b: {})
     monkeypatch.setattr(run, "probe_openai_models", lambda b: {})
-    monkeypatch.setattr(run.ds4_route, "route_for", lambda port, **kw: "unrecorded")
-    monkeypatch.setattr(run.shim_strip, "strip_for", lambda port, **kw: None)
+    monkeypatch.setattr(ds4_route, "route_for", lambda port, **kw: "unrecorded")
+    monkeypatch.setattr(shim_strip, "strip_for", lambda port, **kw: None)
 
 
 def test_a_backend_no_probe_answers_refuses_the_run(monkeypatch):
@@ -902,7 +910,7 @@ def test_a_hosted_backend_is_not_unstamped(monkeypatch):
 
 
 def test_the_tensor_gate_refuses_only_a_confirmed_off(monkeypatch):
-    monkeypatch.setattr(run.preflight, "metal_tensor_api", lambda *a, **k: False)
+    monkeypatch.setattr(preflight, "metal_tensor_api", lambda *a, **k: False)
     backends = {"llamacpp": {"base_url": "http://127.0.0.1:8020", "model": "x"}}
     why = run.tensor_gate(backends)
     assert why is not None
@@ -913,21 +921,21 @@ def test_an_unknown_tensor_state_never_refuses(monkeypatch):
     """None means no llama.cpp binary, no Metal, or a probe that failed. A
     gate that fires on a working configuration gets switched off under time
     pressure (#148's rule)."""
-    monkeypatch.setattr(run.preflight, "metal_tensor_api", lambda *a, **k: None)
+    monkeypatch.setattr(preflight, "metal_tensor_api", lambda *a, **k: None)
     backends = {"llamacpp": {"base_url": "http://127.0.0.1:8020", "model": "x"}}
     assert run.tensor_gate(backends) is None
 
 
 def test_the_tensor_gate_leaves_non_llamacpp_runs_alone(monkeypatch):
     """A ds4 or Ollama run has no stake in llama.cpp's kernels."""
-    monkeypatch.setattr(run.preflight, "metal_tensor_api", lambda *a, **k: False)
+    monkeypatch.setattr(preflight, "metal_tensor_api", lambda *a, **k: False)
     assert run.tensor_gate({"ds4": {"base_url": "http://127.0.0.1:8000"}}) is None
 
 
 def test_the_shims_port_counts_as_llamacpp(monkeypatch):
     """The gate must see through :11500 to the llama.cpp server it fronts,
     the way the llamacpp_head block in capture_versions does."""
-    monkeypatch.setattr(run.preflight, "metal_tensor_api", lambda *a, **k: False)
+    monkeypatch.setattr(preflight, "metal_tensor_api", lambda *a, **k: False)
     backends = {"llamacppshim": {"base_url": "http://127.0.0.1:11500", "model": "x"}}
     assert run.tensor_gate(backends) is not None
 
@@ -1150,15 +1158,15 @@ def test_peak_rss_uses_the_right_unit_per_platform(monkeypatch):
     class Fake:
         ru_maxrss = 2 * 1024**3  # 2 GiB expressed in bytes
 
-    monkeypatch.setattr(run.resource, "getrusage", lambda who: Fake())
-    monkeypatch.setattr(run.sys, "platform", "darwin")
+    monkeypatch.setattr(resource, "getrusage", lambda who: Fake())
+    monkeypatch.setattr(sys, "platform", "darwin")
     assert run.peak_child_rss_gib() == 2.0
 
     class FakeLinux:
         ru_maxrss = 2 * 1024**2  # 2 GiB expressed in kB
 
-    monkeypatch.setattr(run.resource, "getrusage", lambda who: FakeLinux())
-    monkeypatch.setattr(run.sys, "platform", "linux")
+    monkeypatch.setattr(resource, "getrusage", lambda who: FakeLinux())
+    monkeypatch.setattr(sys, "platform", "linux")
     assert run.peak_child_rss_gib() == 2.0
 
 
@@ -1335,7 +1343,7 @@ def test_prepare_env_reports_a_missing_pyproject_rather_than_pretending(tmp_path
 def test_prepare_env_records_success(tmp_path, monkeypatch):
     (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\nversion='0'\n")
     monkeypatch.setattr(
-        run.subprocess,
+        subprocess,
         "run",
         lambda *a, **k: types.SimpleNamespace(returncode=0, stdout="", stderr=""),
     )
@@ -1349,7 +1357,7 @@ def test_a_stale_lockfile_is_reported_not_silently_resolved(tmp_path, monkeypatc
     under the comparison."""
     (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\nversion='0'\n")
     monkeypatch.setattr(
-        run.subprocess,
+        subprocess,
         "run",
         lambda *a, **k: types.SimpleNamespace(
             returncode=2, stdout="", stderr="error: lockfile is out of date\n"
@@ -1367,7 +1375,7 @@ def test_prepare_env_never_raises(tmp_path, monkeypatch):
     def boom(*a, **k):
         raise OSError("uv is not installed")
 
-    monkeypatch.setattr(run.subprocess, "run", boom)
+    monkeypatch.setattr(subprocess, "run", boom)
     got = run.prepare_env(tmp_path)
     assert got["env_prepared"] is False
     assert "uv is not installed" in got["env_reason"]
@@ -1377,7 +1385,9 @@ def test_the_flag_exists_and_defaults_to_preparing():
     """Preparing is the new default; the old behavior needs asking for."""
     source = pathlib.Path(run.__file__).read_text()
     assert "--no-prepare-env" in source
-    assert "prepare_env_first=True" in source
+    assert (
+        inspect.signature(run.one_trial).parameters["prepare_env_first"].default is True
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1783,7 +1793,7 @@ def test_a_dirty_tree_names_the_paths(tmp_path):
     repo, head = _one_commit_repo(tmp_path)
     (repo / "a.py").write_text("x = 2\n")
     intact, why = run.source_repo_state(repo, head)
-    assert intact is False
+    assert intact is False and why is not None
     assert "dirty (1 path(s))" in why and "a.py" in why
 
 
@@ -1796,7 +1806,7 @@ def test_a_moved_head_is_distinguished_from_dirt(tmp_path):
         capture_output=True,
     )
     intact, why = run.source_repo_state(repo, head)
-    assert intact is False
+    assert intact is False and why is not None
     assert "HEAD is" in why and "dirty" not in why
 
 
@@ -1809,7 +1819,7 @@ def test_a_git_failure_is_not_reported_as_dirt(tmp_path):
     """
     _, head = _one_commit_repo(tmp_path)
     intact, why = run.source_repo_state(tmp_path / "not-a-repo", head)
-    assert intact is False
+    assert intact is False and why is not None
     assert "did not run" in why
     assert "dirty" not in why
 
@@ -1984,9 +1994,7 @@ def test_a_moved_harness_head_is_refused(tmp_path, monkeypatch, capsys):
     arms of the same sweep were not running the same code.
     """
     monkeypatch.setattr(run, "git", lambda args, cwd: "abc1234")
-    monkeypatch.setattr(
-        run.provenance, "code_is_dirty", lambda cwd, untracked=True: False
-    )
+    monkeypatch.setattr(provenance, "code_is_dirty", lambda cwd, untracked=True: False)
     monkeypatch.setattr(
         sys, "argv", ["run.py", "--dry-run", "--require-harness-head", "def5678"]
     )
@@ -1998,9 +2006,7 @@ def test_a_moved_harness_head_is_refused(tmp_path, monkeypatch, capsys):
 def test_a_dirty_harness_is_refused_when_pinned(tmp_path, monkeypatch):
     """Rows from an uncommitted tree name a state that exists nowhere."""
     monkeypatch.setattr(run, "git", lambda args, cwd: "abc1234")
-    monkeypatch.setattr(
-        run.provenance, "code_is_dirty", lambda cwd, untracked=True: True
-    )
+    monkeypatch.setattr(provenance, "code_is_dirty", lambda cwd, untracked=True: True)
     monkeypatch.setattr(
         sys, "argv", ["run.py", "--dry-run", "--require-harness-head", "abc1234"]
     )
@@ -2183,7 +2189,7 @@ def test_memory_gate_raises_when_memory_never_settles(monkeypatch):
         returncode = 1
         stdout = '{"result": "timeout"}'
 
-    monkeypatch.setattr(run.subprocess, "run", lambda *a, **k: _Fail())
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Fail())
     try:
         run._memory_gate(999.0, 1800)
     except SystemExit as e:
@@ -2205,9 +2211,7 @@ def test_serving_vllm_records_the_running_launch_argv(monkeypatch):
         "/home/evan/venvs/vllm/bin/python /home/evan/venvs/vllm/bin/vllm serve "
         "/models/X --port 8030 --gpu-memory-utilization 0.55 --no-enable-prefix-caching"
     )
-    monkeypatch.setattr(
-        run.subprocess, "run", lambda *a, **k: _Ps(f"sshd\n{line}\nbash\n")
-    )
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Ps(f"sshd\n{line}\nbash\n"))
     got = run.serving_vllm()
     assert got is not None
     assert got["server_argv"].startswith("/home/evan/venvs/vllm/bin/python")
@@ -2216,7 +2220,7 @@ def test_serving_vllm_records_the_running_launch_argv(monkeypatch):
 
 
 def test_serving_vllm_is_none_when_no_vllm_is_up(monkeypatch):
-    monkeypatch.setattr(run.subprocess, "run", lambda *a, **k: _Ps("sshd\nbash\n"))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Ps("sshd\nbash\n"))
     assert run.serving_vllm() is None
 
 
@@ -2352,7 +2356,7 @@ def _flare(port):
 
 def test_capture_versions_reads_the_hyperflare_argv(monkeypatch):
     _no_identity(monkeypatch)
-    monkeypatch.setattr(run.preflight, "_capture", lambda cmd: FLARE_PS)
+    monkeypatch.setattr(preflight, "_capture", lambda cmd: FLARE_PS)
     argv: dict[str, str] = {}
     env = run.capture_versions(
         {"base_commit": "abc"},
@@ -2606,7 +2610,8 @@ def test_the_sglang_container_is_found_by_its_served_model():
             ["python3", "-m", "sglang.launch_server", "--served-model-name", "m1"],
         ),
     ]
-    assert run._sglang_container({"m1"}, containers)[0] == "bbb"
+    matched = run._sglang_container({"m1"}, containers)
+    assert matched is not None and matched[0] == "bbb"
     assert run._sglang_container({"other"}, containers) is None
 
 
@@ -2619,7 +2624,7 @@ def test_serving_sglang_records_image_and_argv(monkeypatch):
         )
     ]
     monkeypatch.setattr(
-        run.subprocess,
+        subprocess,
         "run",
         lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout="0.5.19\n"),
     )
@@ -2648,7 +2653,8 @@ def test_the_vllm_container_is_found_by_its_served_model():
     """#904: a recipe's container may wrap `vllm serve` in `bash -c`, so the
     served name is matched inside the joined command, not as its own argv."""
     containers = _vllm_containers()
-    assert run._vllm_container({"m1"}, containers)[0] == "ccc"
+    found = run._vllm_container({"m1"}, containers)
+    assert found is not None and found[0] == "ccc"
     assert run._vllm_container({"other"}, containers) is None
 
 
@@ -2656,7 +2662,8 @@ def test_the_one_vllm_container_serves_when_no_name_matches_two_would_not():
     one = _vllm_containers()
     two = [*one, ("ddd", _VLLM_IMAGE, ["vllm", "serve", "/models/r"])]
     # One vLLM container is unambiguous even if its served name differs.
-    assert run._vllm_container({"other"}, one, fallback_single=True)[0] == "ccc"
+    found = run._vllm_container({"other"}, one, fallback_single=True)
+    assert found is not None and found[0] == "ccc"
     # Two are not: unknown, never a guess.
     assert run._vllm_container({"other"}, two, fallback_single=True) is None
 
@@ -2672,31 +2679,25 @@ def test_entrypoint_only_container_is_found_by_image_or_port():
     # Without image/port hints, the entrypoint container is invisible as before.
     assert run._vllm_container({"glm53"}, containers, fallback_single=True) is None
     # Matching by declared image finds k00 while ignoring the `bench` client.
-    assert (
-        run._vllm_container({"glm53"}, containers, images={"spark-glm53:v9"})[0]
-        == "k00"
-    )
+    by_img = run._vllm_container({"glm53"}, containers, images={"spark-glm53:v9"})
+    assert by_img is not None and by_img[0] == "k00"
     # Matching by published / host-exposed port finds k00 even without a declared image.
     cports = {"aaa": {9100}, "k00": {8002, 8082}, "b00": set()}
-    assert (
-        run._vllm_container(
-            {"glm53"}, containers, ports={8002}, container_ports=cports
-        )[0]
-        == "k00"
+    by_port = run._vllm_container(
+        {"glm53"}, containers, ports={8002}, container_ports=cports
     )
+    assert by_port is not None and by_port[0] == "k00"
     # Two matching containers without a tie-breaker return None (never guess).
     two = [*containers, ("k01", "spark-glm53:v9", ["/entrypoint.sh"])]
     assert run._vllm_container({"glm53"}, two, images={"spark-glm53:v9"}) is None
-    assert (
-        run._vllm_container(
-            {"glm53"},
-            two,
-            images={"spark-glm53:v9"},
-            ports={8002},
-            container_ports=cports,
-        )[0]
-        == "k00"
+    tied = run._vllm_container(
+        {"glm53"},
+        two,
+        images={"spark-glm53:v9"},
+        ports={8002},
+        container_ports=cports,
     )
+    assert tied is not None and tied[0] == "k00"
 
 
 def test_serving_vllm_container_identifies_entrypoint_host_and_bridge_ports(
@@ -2749,7 +2750,7 @@ def test_serving_vllm_container_identifies_entrypoint_host_and_bridge_ports(
         "NetworkSettings": {"Ports": {}},
     }
     monkeypatch.setattr(
-        run.subprocess,
+        subprocess,
         "run",
         lambda argv, **kw: subprocess.CompletedProcess(
             argv, 0, stdout="0.30.0|2.9.1|13.0\n"
@@ -2846,7 +2847,7 @@ def test_serving_vllm_container_reads_the_version_inside_the_image(monkeypatch):
         seen.append(argv)
         return subprocess.CompletedProcess(argv, 0, stdout="0.30.0|2.9.1|13.0\n")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     got = run.serving_vllm_container({"m1"}, inspect_all=_vllm_containers)
     assert got["vllm_image"] == _VLLM_IMAGE
     assert got["vllm"] == "0.30.0"
@@ -3028,7 +3029,7 @@ def test_remote_rows_take_the_autotune_cache_from_the_server_only():
 
 def test_serving_vllm_container_records_no_version_it_could_not_read(monkeypatch):
     monkeypatch.setattr(
-        run.subprocess,
+        subprocess,
         "run",
         lambda *a, **k: subprocess.CompletedProcess(a[0], 1, stdout=""),
     )
@@ -3071,7 +3072,7 @@ def test_serving_tensorfold_records_image_version_and_argv(monkeypatch):
         seen.append(argv)
         return subprocess.CompletedProcess(argv, 0, stdout="0.6.0\n")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     got = run.serving_tensorfold({"GLM-5.3-Flash-EXL3"}, inspect_all=lambda: containers)
     assert got["tensorfold_image"] == _TF_IMAGE
     assert got["tensorfold"] == "0.6.0"
@@ -3109,7 +3110,7 @@ def test_a_zig_tensorfold_build_is_read_from_its_image_label(monkeypatch):
             return subprocess.CompletedProcess(argv, 0, stdout=_TF_ZIG_LABELS)
         return subprocess.CompletedProcess(argv, 0, stdout="{}")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     got = run.serving_tensorfold(
         {"DeepSeek-V4.1-Flash-TF"}, inspect_all=lambda: containers
     )
@@ -3132,7 +3133,7 @@ def test_a_zig_build_is_read_from_the_tf_ref_label(monkeypatch):
             return subprocess.CompletedProcess(argv, 0, stdout=labels)
         return subprocess.CompletedProcess(argv, 0, stdout="{}")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     got = run.serving_tensorfold(
         {"DeepSeek-V4.1-Flash-TF"}, inspect_all=lambda: containers
     )
@@ -3155,7 +3156,7 @@ def test_a_zig_build_is_read_from_org_tensorfold_revision(monkeypatch):
             return subprocess.CompletedProcess(argv, 0, stdout=labels)
         return subprocess.CompletedProcess(argv, 0, stdout="{}")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     got = run.serving_tensorfold(
         {"DeepSeek-V4.1-Flash-TF"}, inspect_all=lambda: containers
     )
@@ -3172,7 +3173,7 @@ def test_a_zig_image_without_the_label_stays_unknown(monkeypatch):
             return subprocess.CompletedProcess(argv, 1, stdout="")
         return subprocess.CompletedProcess(argv, 0, stdout="{}\n")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     got = run.serving_tensorfold(
         {"DeepSeek-V4.1-Flash-TF"}, inspect_all=lambda: containers
     )
@@ -3229,7 +3230,7 @@ def test_prepare_env_does_not_inherit_the_shells_uv_project_environment(
         return types.SimpleNamespace(returncode=0, stdout="", stderr="")
 
     (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\nversion='0'\n")
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     run.prepare_env(tmp_path)
     assert "UV_PROJECT_ENVIRONMENT" not in seen["env"]
     assert "VIRTUAL_ENV" not in seen["env"]
@@ -4185,7 +4186,7 @@ VLLM_PS = (
 
 
 def test_serving_vllm_picks_the_process_serving_the_backends_model(monkeypatch):
-    monkeypatch.setattr(run.subprocess, "run", lambda *a, **k: _Ps(VLLM_PS))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Ps(VLLM_PS))
     got = run.serving_vllm({"model": "b", "base_url": "http://127.0.0.1:8030"})
     assert got is not None
     assert "--max-model-len 32768" in got["server_argv"]
@@ -4193,14 +4194,14 @@ def test_serving_vllm_picks_the_process_serving_the_backends_model(monkeypatch):
 
 def test_serving_vllm_tells_one_model_on_two_ports_apart(monkeypatch):
     ps = VLLM_PS.replace("--served-model-name b", "--served-model-name a")
-    monkeypatch.setattr(run.subprocess, "run", lambda *a, **k: _Ps(ps))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Ps(ps))
     got = run.serving_vllm({"model": "a", "base_url": "http://127.0.0.1:8030"})
     assert got is not None
     assert "--port 8030" in got["server_argv"]
 
 
 def test_serving_vllm_refuses_to_guess_between_two_servers(monkeypatch):
-    monkeypatch.setattr(run.subprocess, "run", lambda *a, **k: _Ps(VLLM_PS))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Ps(VLLM_PS))
     assert run.serving_vllm({"model": "c", "base_url": "http://h:9000"}) is None
 
 
@@ -4208,7 +4209,7 @@ def test_one_vllm_server_still_answers_for_its_backend(monkeypatch):
     """A container maps its own port: one server is unambiguous whatever the
     backend's base_url says, as every vLLM row so far was recorded."""
     line = "/usr/bin/python3 /usr/local/bin/vllm serve org/A --port 8000\n"
-    monkeypatch.setattr(run.subprocess, "run", lambda *a, **k: _Ps(line))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Ps(line))
     got = run.serving_vllm({"model": "x", "base_url": "http://127.0.0.1:8030"})
     assert got == {"server_argv": line.strip()}
 
@@ -4293,7 +4294,7 @@ def test_a_native_tensorfold_server_records_its_binary_version_and_argv(monkeypa
             return subprocess.CompletedProcess(argv, 0, stdout=_TF_NATIVE_PS)
         return subprocess.CompletedProcess(argv, 0, stdout="tensorfold-native 1.0.9\n")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     got = run.serving_tensorfold_native({"nemotron-3.5-lightning-30b-a3b"})
     assert got["tensorfold"] == "1.0.9"
     assert "--alias nemotron-3.5-lightning-30b-a3b" in got["server_argv"]
@@ -4321,8 +4322,8 @@ def test_a_tandemllm_server_records_its_version_commit_and_argv(monkeypatch, tmp
             return subprocess.CompletedProcess(argv, 0, stdout="792087c0\n")
         raise AssertionError(argv)
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
-    monkeypatch.setattr(run.os, "readlink", lambda p: str(tmp_path))
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(os, "readlink", lambda p: str(tmp_path))
     got = run.serving_tandemllm({"qwen3.8-27b-tandem"})
     assert got["tandemllm"] == "0.8.3@792087c0"
     assert "--served-model qwen3.8-27b-tandem" in got["server_argv"]
@@ -4430,8 +4431,8 @@ def _stop_at_configure(*args, **kwargs):
 def test_a_live_run_off_main_is_refused(monkeypatch):
     """#1281: PRs squash-merge, so a live run from a branch commit stamps a
     harness_head that main never receives -- #355's orphans, on every PR."""
-    monkeypatch.setattr(run.provenance, "on_main", lambda cwd: False)
-    monkeypatch.setattr(run.provenance, "configure", _stop_at_configure)
+    monkeypatch.setattr(provenance, "on_main", lambda cwd: False)
+    monkeypatch.setattr(provenance, "configure", _stop_at_configure)
     monkeypatch.setattr(sys, "argv", ["run.py"])
     with pytest.raises(SystemExit) as got:
         run.main()
@@ -4439,8 +4440,8 @@ def test_a_live_run_off_main_is_refused(monkeypatch):
 
 
 def test_a_live_run_on_main_is_not_refused(monkeypatch):
-    monkeypatch.setattr(run.provenance, "on_main", lambda cwd: True)
-    monkeypatch.setattr(run.provenance, "configure", _stop_at_configure)
+    monkeypatch.setattr(provenance, "on_main", lambda cwd: True)
+    monkeypatch.setattr(provenance, "configure", _stop_at_configure)
     monkeypatch.setattr(sys, "argv", ["run.py"])
     with pytest.raises(SystemExit) as got:
         run.main()
@@ -4450,8 +4451,8 @@ def test_a_live_run_on_main_is_not_refused(monkeypatch):
 def test_a_dry_run_off_main_is_not_refused(monkeypatch):
     """A dry run runs no agent and marks its rows dry_run, so a branch may
     try one before its PR merges."""
-    monkeypatch.setattr(run.provenance, "on_main", lambda cwd: False)
-    monkeypatch.setattr(run.provenance, "configure", _stop_at_configure)
+    monkeypatch.setattr(provenance, "on_main", lambda cwd: False)
+    monkeypatch.setattr(provenance, "configure", _stop_at_configure)
     monkeypatch.setattr(sys, "argv", ["run.py", "--dry-run"])
     with pytest.raises(SystemExit) as got:
         run.main()
@@ -4704,7 +4705,7 @@ def test_other_engines_have_no_llamacpp_port():
 
 def test_capture_versions_reads_the_kv8_arms_argv(monkeypatch):
     _no_identity(monkeypatch)
-    monkeypatch.setattr(run.preflight, "_capture", lambda cmd: LLAMA_PS)
+    monkeypatch.setattr(preflight, "_capture", lambda cmd: LLAMA_PS)
     argv: dict[str, str] = {}
     env = run.capture_versions(
         {"base_commit": "abc"},
@@ -4844,7 +4845,7 @@ def test_an_unread_rank1_records_why(monkeypatch, containers, cause):
 
 def test_serving_vllm_container_carries_the_serving_image(monkeypatch):
     monkeypatch.setattr(
-        run.subprocess,
+        subprocess,
         "run",
         lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout="0.30.0|2|13\n"),
     )
@@ -5068,7 +5069,7 @@ def test_tests_pass_scrubs_harness_env_and_keeps_uv_frozen(monkeypatch, tmp_path
             False,
         )
 
-    monkeypatch.setattr(run.memcap, "run_capped", fake_capped)
+    monkeypatch.setattr(memcap, "run_capped", fake_capped)
     passed, _summary, killed = run.tests_pass(tmp_path / "trial", [], 60)
     assert passed and not killed
     got = seen["env"]

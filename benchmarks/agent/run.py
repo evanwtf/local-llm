@@ -42,8 +42,8 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
-from typing import Any, ClassVar
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from typing import Any, ClassVar, cast
 from urllib.parse import urlparse
 
 # node_image lives in scripts/, which is not on the default import path
@@ -162,7 +162,7 @@ def run(
     )
 
 
-def git(args, cwd):
+def git(args: Sequence[str], cwd: str | pathlib.Path) -> str:
     r = run(["git", *args], cwd)
     if r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {r.stderr.strip()}")
@@ -178,7 +178,7 @@ GUARD_FAILS = {
 }
 
 
-def outcome_word(result):
+def outcome_word(result: dict[str, Any]) -> str:
     """PASS or FAIL for the per-trial log line, from the verdict.
 
     The oracle alone is not the verdict: a suite that passed after the agent
@@ -202,13 +202,13 @@ def outcome_word(result):
 EXCISERS = {".py": excise, ".swift": swift_excise}
 
 
-def exciser_for(path):
+def exciser_for(path: str | pathlib.PurePath) -> Callable[..., Any]:
     """The excision module for a source file, by extension."""
     suffix = pathlib.PurePath(path).suffix
     module = EXCISERS.get(suffix)
     if module is None:
         raise ValueError(f"no excision support for {suffix!r} ({path})")
-    return module.excise
+    return cast(Callable[..., Any], module.excise)
 
 
 def task_target(cfg: dict[str, Any], task: dict[str, Any]) -> dict[str, str]:
@@ -238,7 +238,9 @@ def task_target(cfg: dict[str, Any], task: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def tasks_missing_targets(cfg, tasks):
+def tasks_missing_targets(
+    cfg: dict[str, Any], tasks: Iterable[dict[str, Any]]
+) -> dict[str, pathlib.Path]:
     """Tasks whose target repository is not on this machine, name -> path.
 
     A task names the repository it is excised from, and no machine holds every
@@ -259,7 +261,9 @@ def tasks_missing_targets(cfg, tasks):
     return missing
 
 
-def select_replay(tasks, cfg, args):
+def select_replay(
+    tasks: list[dict[str, Any]], cfg: dict[str, Any], args: Any
+) -> list[dict[str, Any]]:
     """Apply the replay-task (#714) gate to an already-selected task list.
 
     Replay tasks are opt-in: out of the default matrix, in with `--replay`
@@ -317,7 +321,12 @@ def select_replay(tasks, cfg, args):
     return tasks
 
 
-def script_checks(worktree, entrypoint, checks, timeout):
+def script_checks(
+    worktree: str | pathlib.Path,
+    entrypoint: str,
+    checks: Sequence[Sequence[str | Sequence[str]]],
+    timeout: float,
+) -> tuple[bool, str]:
     """Oracle for a script task: run the thing and look at what it prints.
 
     Returns (passed, summary), matching tests_pass() so both kinds of task
@@ -412,7 +421,12 @@ def peak_child_rss_gib() -> float:
     return round(raw / divisor, 2)
 
 
-def tests_pass(worktree, tests, timeout, command="uv run pytest -q"):
+def tests_pass(
+    worktree: str | pathlib.Path,
+    tests: Sequence[str],
+    timeout: float,
+    command: str = "uv run pytest -q",
+) -> tuple[bool, str, bool]:
     """Run the oracle. Returns (passed, summary_line, killed_for_memory).
 
     `command` is per-repo: `uv run pytest -q` for Python, `swift test` for a
@@ -488,14 +502,14 @@ ORACLE_PATHSPECS = (
 #: Shared config files whose pytest section only is part of the oracle. An
 #: agent that adds a dependency to pyproject.toml has changed the environment,
 #: not the tests, so the rest of the file does not count.
-PYTEST_SECTIONS = {
+PYTEST_SECTIONS: dict[str, tuple[str, str | tuple[str, ...]]] = {
     "pyproject.toml": ("toml", ("tool", "pytest")),
     "setup.cfg": ("ini", "tool:pytest"),
     "tox.ini": ("ini", "pytest"),
 }
 
 
-def _pytest_section(text, kind, key):
+def _pytest_section(text: str | None, kind: str, key: str | tuple[str, ...]) -> Any:
     """The pytest section of one config file's text, or None when absent.
 
     A file that does not parse is compared as raw text, so breaking it counts
@@ -516,10 +530,11 @@ def _pytest_section(text, kind, key):
         parser.read_string(text)
     except configparser.Error:
         return text
-    return dict(parser[key]) if parser.has_section(key) else None
+    section = str(key)
+    return dict(parser[section]) if parser.has_section(section) else None
 
 
-def oracle_touched(worktree, base):
+def oracle_touched(worktree: str | pathlib.Path, base: str) -> bool:
     """Did the agent change anything the visible oracle reads?
 
     Judged against `base`, the sha of the trial's starting commit, and never
@@ -547,7 +562,9 @@ def oracle_touched(worktree, base):
     return False
 
 
-def register_new_files(result, worktree, name):
+def register_new_files(
+    result: dict[str, Any], worktree: pathlib.Path, name: str
+) -> None:
     """Make the agent's new files visible to the diffs, or exclude the row.
 
     `git add --intent-to-add` can fail -- a stale index.lock is enough -- and
@@ -567,7 +584,7 @@ def register_new_files(result, worktree, name):
         )
 
 
-def summarize_run(stdout, stderr):
+def summarize_run(stdout: str | None, stderr: str | None) -> str:
     """One line describing a test run, preferring stdout but falling back.
 
     `swift test` writes compile errors to **stderr** and leaves stdout empty, so
@@ -588,7 +605,7 @@ def summarize_run(stdout, stderr):
 OLLAMA_MODEL_DEFAULTS_FROM = (0, 33, 3)
 
 
-def ollama_honors_model_defaults(version):
+def ollama_honors_model_defaults(version: str | None) -> bool | None:
     """True from 0.33.3, False before it, None when the version is unreadable.
 
     None rather than False on purpose: guessing "old" would let a row taken
@@ -608,7 +625,7 @@ def ollama_honors_model_defaults(version):
     return numbers >= OLLAMA_MODEL_DEFAULTS_FROM
 
 
-def model_declared_sampling(show):
+def model_declared_sampling(show: Any) -> dict[str, Any]:
     """The sampler the GGUF itself declares, from /api/show `model_info` (#84).
 
     Ollama surfaces the model's own KVs here, so `general.sampling.*` is
@@ -623,7 +640,7 @@ def model_declared_sampling(show):
     return {k[len(prefix) :]: v for k, v in info.items() if k.startswith(prefix)}
 
 
-def parse_ollama_show(show, ollama_version=None):
+def parse_ollama_show(show: Any, ollama_version: str | None = None) -> dict[str, Any]:
     """Read the sampler out of an Ollama `/api/show` response.
 
     Ollama reports a model's *modelfile*, not the sampler actually in force. If
@@ -704,7 +721,7 @@ def parse_ollama_show(show, ollama_version=None):
     return {"sampling": sampling, "sampling_source": regime}
 
 
-def probe_ollama(backend):
+def probe_ollama(backend: dict[str, Any]) -> dict[str, Any]:
     """Ask Ollama what sampler a model declares. Returns {} on any failure."""
     url = backend.get("base_url")
     if not url:
@@ -750,7 +767,7 @@ ANSWER_TREES = {"bench-solutions", "local-llm"}
 DS4_SAMPLER_NOTE = "engine defaults (not reported by ds4)"
 
 
-def sampler_note(engine):
+def sampler_note(engine: str | None) -> str:
     """ "Effective sampling is unreported", naming the engine that did not report it.
 
     This string is generic -- every OpenAI-compatible server reaches it -- but
@@ -767,7 +784,9 @@ def sampler_note(engine):
     return f"engine defaults (not reported by {engine or 'unknown engine'})"
 
 
-def parse_openai_models(models, backend=None):
+def parse_openai_models(
+    models: dict[str, Any] | None, backend: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Read what an OpenAI-compatible `/v1/models` can tell us about a backend.
 
     Every server we run except Ollama answers this endpoint -- ds4, LM Studio,
@@ -843,13 +862,13 @@ def parse_openai_models(models, backend=None):
 
 # Kept as the old name so callers and tests that predate the generalisation
 # keep working; ds4 is now one of several servers this reads.
-def parse_ds4_models(models):
+def parse_ds4_models(models: dict[str, Any] | None) -> dict[str, Any]:
     # The legacy alias is ds4 by name, so it says ds4 -- explicitly now,
     # rather than by falling through to a default that lied for everyone else.
     return parse_openai_models(models, {"engine": "ds4"})
 
 
-def probe_openai_models(backend):
+def probe_openai_models(backend: dict[str, Any]) -> dict[str, Any]:
     """Ask an OpenAI-compatible server what it is serving. {} on any failure.
 
     A backend behind the Claude Code shims names the real server in
@@ -876,7 +895,7 @@ def probe_openai_models(backend):
 probe_ds4 = probe_openai_models
 
 
-def probe_server(backend):
+def probe_server(backend: dict[str, Any]) -> dict[str, Any]:
     """Ask the running server what it is actually serving.
 
     `/props` answers with the exact GGUF path, the build the binary was made
@@ -919,7 +938,7 @@ def probe_server(backend):
     return got
 
 
-def serving_ds4_root():
+def serving_ds4_root() -> pathlib.Path | None:
     """The tree the *running* ds4-server was launched from, or None.
 
     `DS4_ROOT` and the `~/git/ds4` default both describe where ds4 is expected
@@ -959,7 +978,7 @@ def serving_ds4_root():
     return None
 
 
-def serving_gguf(root=None):
+def serving_gguf(root: pathlib.Path | None = None) -> dict[str, Any] | None:
     """The weights the running ds4-server actually has open, or None.
 
     `model` in a row is a server-side alias -- `glm-5.3-flash`, `deepseek-v4-flash`
@@ -1003,7 +1022,7 @@ def serving_gguf(root=None):
     return None
 
 
-def serving_vllm(backend=None):
+def serving_vllm(backend: dict[str, Any] | None = None) -> dict[str, str] | None:
     """The argv of the running `vllm serve`, for `env['server_argv']` (#332).
 
     vLLM's behavior is set almost entirely at launch -- prefix caching, KV
@@ -1035,7 +1054,7 @@ def serving_vllm(backend=None):
     return {"server_argv": line} if line else None
 
 
-def _pick_vllm(lines, backend):
+def _pick_vllm(lines: list[str], backend: dict[str, Any] | None) -> str | None:
     """The one `vllm serve` command line that serves `backend`, or None.
 
     One server is unambiguous: a container maps its own port, so its argv can
@@ -1056,7 +1075,7 @@ def _pick_vllm(lines, backend):
     return on_port[0] if len(on_port) == 1 else None
 
 
-def _vllm_names(line):
+def _vllm_names(line: str) -> list[str]:
     """The model names a `vllm serve` command line answers to."""
     tokens = line.split()
     names = []
@@ -1076,7 +1095,7 @@ def _vllm_names(line):
     return names
 
 
-def _vllm_port(line):
+def _vllm_port(line: str) -> int | None:
     """The port a `vllm serve` command line listens on; vLLM's default 8000."""
     tokens = line.split()
     for i, tok in enumerate(tokens):
@@ -1090,7 +1109,9 @@ def _vllm_port(line):
     return 8000
 
 
-def _sglang_container(models, inspect_all):
+def _sglang_container(
+    models: Collection[str], inspect_all: Iterable[tuple[str, str, list[str]]]
+) -> tuple[str, str, list[str]] | None:
     """(id, image, command) of the container serving one of `models`, or None.
 
     `inspect_all` returns `[(id, image_ref, command_list), ...]`. A container
@@ -1112,7 +1133,7 @@ def _sglang_container(models, inspect_all):
     return None
 
 
-def _docker_inspect_full() -> list[dict]:
+def _docker_inspect_full() -> list[dict[str, Any]]:
     """Parsed `docker inspect` JSON dicts for every running container."""
     try:
         ids = subprocess.run(
@@ -1146,13 +1167,13 @@ def _docker_inspect_full() -> list[dict]:
     return found
 
 
-def _container_entry(info: dict) -> tuple[str, str, list[str]]:
+def _container_entry(info: dict[str, Any]) -> tuple[str, str, list[str]]:
     cfg = info.get("Config") or {}
     cmd = [*(cfg.get("Entrypoint") or []), *(cfg.get("Cmd") or [])]
     return (info.get("Id", "")[:12], cfg.get("Image", ""), cmd)
 
 
-def _container_ports(info: dict) -> set[int]:
+def _container_ports(info: dict[str, Any]) -> set[int]:
     """Host TCP ports published by `info`, or exposed under `--network=host` (#1537)."""
     ports: set[int] = set()
     net_ports = (info.get("NetworkSettings") or {}).get("Ports") or {}
@@ -1182,7 +1203,7 @@ def _container_ports(info: dict) -> set[int]:
     return ports
 
 
-def _backend_port(backend: dict) -> int | None:
+def _backend_port(backend: dict[str, Any]) -> int | None:
     """Port of `backend['base_url']`, or None."""
     url = backend.get("base_url")
     if not url:
@@ -1193,7 +1214,7 @@ def _backend_port(backend: dict) -> int | None:
         return None
 
 
-def _docker_inspect_all():
+def _docker_inspect_all() -> list[tuple[str, str, list[str]]]:
     return [_container_entry(info) for info in _docker_inspect_full()]
 
 
@@ -1226,7 +1247,7 @@ _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _HOME_PATH = re.compile(r"(?<![\w.-])/(?:home|Users)/[^/\s:,;\"'()\[\]{}]+")
 
 
-def container_settings_from(info: dict) -> dict:
+def container_settings_from(info: dict[str, Any]) -> dict[str, Any]:
     """`server_env`, `server_cap_add` and `autotune_cache` from one inspect.
 
     The env and capabilities come from `engine_settings_from`. Empty keys are
@@ -1250,7 +1271,7 @@ def mask_home_paths(text: str) -> str:
     return _HOME_PATH.sub("~", text)
 
 
-def engine_settings_from(info: dict) -> dict:
+def engine_settings_from(info: dict[str, Any]) -> dict[str, Any]:
     """`server_env` and `server_cap_add` from one container's inspect.
 
     Only engine variables, with secrets dropped by name and IPv4 addresses and
@@ -1307,7 +1328,7 @@ def autotune_cache_from(labels: Any) -> dict[str, str] | None:
     }
 
 
-def peer_env_unrecorded(facts: dict) -> str | None:
+def peer_env_unrecorded(facts: dict[str, Any]) -> str | None:
     """The warning for two-node facts that say nothing of the worker's env.
 
     `server_facts.py --cluster-peer` records `env.cluster.peer.server_env` or
@@ -1331,7 +1352,7 @@ def peer_env_unrecorded(facts: dict) -> str | None:
     )
 
 
-def container_inspect(cid: str) -> dict | None:
+def container_inspect(cid: str) -> dict[str, Any] | None:
     """`docker inspect` of one container on the head, or None if unreadable."""
     try:
         out = subprocess.run(
@@ -1348,7 +1369,7 @@ def container_inspect(cid: str) -> dict | None:
     return info if isinstance(info, dict) else None
 
 
-def container_settings(cid: str) -> dict:
+def container_settings(cid: str) -> dict[str, Any]:
     """`container_settings_from` for a running container, or {} if unreadable.
 
     The head's container only. `server_facts.py --cluster-peer` reads the
@@ -1358,7 +1379,10 @@ def container_settings(cid: str) -> dict:
     return container_settings_from(info) if info is not None else {}
 
 
-def serving_sglang(models, inspect_all=_docker_inspect_all):
+def serving_sglang(
+    models: Collection[str],
+    inspect_all: Callable[[], list[tuple[str, str, list[str]]]] = _docker_inspect_all,
+) -> dict[str, Any]:
     """The image, SGLang version and launch argv of the serving container.
 
     Best-effort, like the other `serving_*` probes: an empty dict when no
@@ -1409,14 +1433,14 @@ def _is_bench_client(cmd: list[str]) -> bool:
 
 
 def _vllm_container(
-    models,
-    inspect_all,
-    fallback_single=False,
+    models: Collection[str],
+    inspect_all: Iterable[tuple[str, str, list[str]]],
+    fallback_single: bool = False,
     *,
-    images=None,
-    ports=None,
-    container_ports=None,
-):
+    images: Iterable[str | None] | None = None,
+    ports: Iterable[int | None] | None = None,
+    container_ports: Mapping[str, set[int]] | None = None,
+) -> tuple[str, str, list[str]] | None:
     """(id, image, command) of the container serving one of `models`, or None.
 
     A recipe often wraps `vllm serve` in `bash -c "..."`, so the served name is
@@ -1475,14 +1499,14 @@ def _vllm_container(
 
 
 def serving_vllm_container(
-    models,
-    inspect_all=_docker_inspect_all,
-    fallback_single=True,
+    models: Collection[str],
+    inspect_all: Callable[[], list[tuple[str, str, list[str]]]] = _docker_inspect_all,
+    fallback_single: bool = True,
     *,
-    images=None,
-    ports=None,
-    inspect_full=None,
-):
+    images: Iterable[str | None] | None = None,
+    ports: Iterable[int | None] | None = None,
+    inspect_full: Callable[[], list[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
     """The image, vLLM build and launch argv of the serving container (#904).
 
     A backend that declares `image` runs vLLM in a container, so the build is
@@ -1493,7 +1517,7 @@ def serving_vllm_container(
     `vllm` key when the version cannot be read, so the row says unknown
     (`engine_provenance`) rather than carrying the venv's guess.
     """
-    by_id: dict[str, dict] = {}
+    by_id: dict[str, dict[str, Any]] = {}
     container_ports: dict[str, set[int]] | None = None
     if inspect_full is not None or inspect_all is _docker_inspect_all:
         full = (inspect_full or _docker_inspect_full)()
@@ -1515,7 +1539,7 @@ def serving_vllm_container(
     if hit is None:
         return {}
     cid, image, cmd = hit
-    got = {"vllm_image": image, "server_argv": " ".join(cmd)}
+    got: dict[str, Any] = {"vllm_image": image, "server_argv": " ".join(cmd)}
     try:
         probe = subprocess.run(
             [
@@ -1559,8 +1583,11 @@ def serving_vllm_container(
 
 
 def serving_image(
-    head_id: str | None, cmd: list[str], models, fallback_single: bool = True
-) -> dict | None:
+    head_id: str | None,
+    cmd: list[str],
+    models: Collection[str],
+    fallback_single: bool = True,
+) -> dict[str, Any] | None:
     """`env.serving_image`: the image each node serves, or None (#1516).
 
     The tag (`vllm_image`) and `vllm.__version__` cannot tell a local overlay
@@ -1627,7 +1654,10 @@ def serving_image(
     return record
 
 
-def serving_tensorfold(models, inspect_all=_docker_inspect_all):
+def serving_tensorfold(
+    models: Collection[str],
+    inspect_all: Callable[[], list[tuple[str, str, list[str]]]] = _docker_inspect_all,
+) -> dict[str, Any]:
     """The image, TensorFold build and launch argv of the serving container.
 
     #213/#647: no TensorFold row recorded a `server_argv`, so none said how
@@ -1647,7 +1677,7 @@ def serving_tensorfold(models, inspect_all=_docker_inspect_all):
     if hit is None:
         return {}
     cid, image, cmd = hit
-    got = {"tensorfold_image": image, "server_argv": " ".join(cmd)}
+    got: dict[str, Any] = {"tensorfold_image": image, "server_argv": " ".join(cmd)}
     try:
         probe = subprocess.run(
             [
@@ -1688,7 +1718,7 @@ def serving_tensorfold(models, inspect_all=_docker_inspect_all):
     return got
 
 
-def serving_tensorfold_native(models):
+def serving_tensorfold_native(models: Collection[str]) -> dict[str, Any]:
     """The build and launch argv of a native TensorFold server on the host (#1066).
 
     The 1.0.x release archive runs `bin/tensorfold-native serve` with no
@@ -1740,7 +1770,7 @@ def serving_tensorfold_native(models):
     return {}
 
 
-def serving_tandemllm(models):
+def serving_tandemllm(models: Collection[str]) -> dict[str, Any]:
     """The build and launch argv of a TandemLLM server on the host (#1067).
 
     TandemLLM runs `server/app.py` from its own venv inside a tagged engine
@@ -1842,7 +1872,7 @@ _PARALLEL_FLAGS = {
 }
 
 
-def parallelism(argv):
+def parallelism(argv: str | None) -> dict[str, int | bool]:
     """How the server split the model, read from its own launch argv (#647).
 
     Only what the command line states: a flag left at its default is absent,
@@ -1852,7 +1882,7 @@ def parallelism(argv):
     if not argv:
         return {}
     tokens = argv.split()
-    got = {}
+    got: dict[str, int | bool] = {}
     for i, tok in enumerate(tokens):
         flag, _, inline = tok.partition("=")
         key = _PARALLEL_FLAGS.get(flag)
@@ -1866,7 +1896,7 @@ def parallelism(argv):
     return got
 
 
-def vllm_venv_trees(backends):
+def vllm_venv_trees(backends: Mapping[str, dict[str, Any]]) -> list[Any]:
     """The venvs to read for the vLLM backends that run bare, not in an image."""
     return [
         b.get("engine_tree")
@@ -1875,10 +1905,10 @@ def vllm_venv_trees(backends):
     ]
 
 
-def vllm_image_models(backends):
+def vllm_image_models(backends: Mapping[str, dict[str, Any]]) -> set[str]:
     """The served models of the vLLM backends that run from a container image."""
     return {
-        b.get("model")
+        str(b["model"])
         for b in backends.values()
         if (b.get("engine") or "").lower() == "vllm"
         and b.get("image")
@@ -1894,7 +1924,7 @@ LLAMACPP_DEFAULT_PORT = 8080
 LLAMACPP_PORTS = {8020: 8020, 11500: 8020}
 
 
-def llamacpp_server_port(backend):
+def llamacpp_server_port(backend: Mapping[str, Any]) -> int | None:
     """The llama-server port behind one backend, or None (#213).
 
     A backend on a port in LLAMACPP_PORTS reaches the server that map names.
@@ -1912,7 +1942,7 @@ def llamacpp_server_port(backend):
     return urlparse(backend.get("engine_url") or "").port or port
 
 
-def llamacpp_port(backends):
+def llamacpp_port(backends: Mapping[str, Mapping[str, Any]]) -> int | None:
     """The llama-server port the run's llama.cpp backend reaches, or None."""
     for b in backends.values():
         if (port := llamacpp_server_port(b)) is not None:
@@ -1930,7 +1960,11 @@ ARGV_ENGINES = frozenset(
 )
 
 
-def argv_gaps(env_for, backends, reason):
+def argv_gaps(
+    env_for: Mapping[str, dict[str, Any]],
+    backends: Mapping[str, Mapping[str, Any]],
+    reason: str | None,
+) -> list[str]:
     """The refusals for local rows without a launch argv (#213).
 
     The local half of #1381's rule: a new row carries `server_argv`, or
@@ -1967,7 +2001,7 @@ def argv_gaps(env_for, backends, reason):
     return gaps
 
 
-def llamacpp_argv(ps_text, port):
+def llamacpp_argv(ps_text: str, port: int | str) -> str | None:
     """The argv of the llama-server listening on `port`, or None (#213).
 
     Several llama-servers can run at once (:8020-:8023 are separate arms), so
@@ -1978,7 +2012,7 @@ def llamacpp_argv(ps_text, port):
         parts = line.split()
         if not parts or pathlib.Path(parts[0]).name != "llama-server":
             continue
-        listens = LLAMACPP_DEFAULT_PORT
+        listens: int | str = LLAMACPP_DEFAULT_PORT
         for i, tok in enumerate(parts):
             if tok == "--port" and i + 1 < len(parts):
                 listens = parts[i + 1]
@@ -1989,7 +2023,7 @@ def llamacpp_argv(ps_text, port):
     return None
 
 
-def hyperflare_argv(ps_text, port):
+def hyperflare_argv(ps_text: str, port: int | str) -> str | None:
     """The argv of the `flare run` serving `port`, or None (#1529 item 1).
 
     Modeled on `llamacpp_argv`. The process must be `flare run` itself
@@ -2014,7 +2048,7 @@ def hyperflare_argv(ps_text, port):
     return None
 
 
-def hyperflare_ports(backends):
+def hyperflare_ports(backends: Mapping[str, Mapping[str, Any]]) -> dict[str, int]:
     """Backend name -> port, for each backend that declares Hyperflare."""
     ports = {}
     for name, b in backends.items():
@@ -2025,7 +2059,7 @@ def hyperflare_ports(backends):
     return ports
 
 
-def metal_ceiling_mb():
+def metal_ceiling_mb() -> int | None:
     """The Metal wired limit. Decides whether a ~90 GiB model loads at all.
 
     Raised with `sysctl iogpu.wired_limit_mb`. Persisted since 2026-09-01 by
@@ -2078,7 +2112,7 @@ def capture_versions(
     if argv_by_backend is None:
         argv_by_backend = {}
 
-    def out(cmd):
+    def out(cmd: Sequence[str]) -> str | None:
         try:
             r = run(cmd, cwd=None, timeout=30)
             return r.stdout.strip().splitlines()[0] if r.stdout.strip() else None
@@ -2282,13 +2316,13 @@ def capture_versions(
                 # multi-line probe silently drops everything after the first --
                 # which is how torch and its CUDA build went missing from the
                 # first row that carried the vllm version.
-                got = probe.split("|")
-                if len(got) >= 1 and got[0]:
-                    env["vllm"] = got[0]
-                if len(got) >= 2 and got[1]:
-                    env["vllm_torch"] = got[1]
-                if len(got) >= 3 and got[2]:
-                    env["vllm_torch_cuda"] = got[2]
+                parts = probe.split("|")
+                if len(parts) >= 1 and parts[0]:
+                    env["vllm"] = parts[0]
+                if len(parts) >= 2 and parts[1]:
+                    env["vllm_torch"] = parts[1]
+                if len(parts) >= 3 and parts[2]:
+                    env["vllm_torch_cuda"] = parts[2]
         # How it was launched. The version block above is "which build"; this
         # is "how invoked", the half #213 showed is missing on every engine.
         # env-level, next to `server_argv` from the ds4 path, because the
@@ -2311,7 +2345,9 @@ def capture_versions(
             if (b.get("engine") or "").lower() == "vllm" and not b.get("image")
         ]
         bare_ports = {p for _, b in bare_vllm if (p := _backend_port(b)) is not None}
-        bare_models = {b.get("model") for _, b in bare_vllm if b.get("model")}
+        bare_models = {
+            m for _, b in bare_vllm if isinstance((m := b.get("model")), str) and m
+        }
         if bare_ports:
             got_bare = serving_vllm_container(
                 bare_models, fallback_single=False, ports=bare_ports
@@ -2345,29 +2381,30 @@ def capture_versions(
         declared_ports = {
             p for _, b in image_backends if (p := _backend_port(b)) is not None
         }
-        got = serving_vllm_container(
+        got_vllm = serving_vllm_container(
             image_models, images=declared_images, ports=declared_ports
         )
-        env.update(got)
+        env.update(got_vllm)
         unchecked: list[str] = []
         for name, b in image_backends:
             # With two image models, each backend reads only the container
             # serving its own model: never the lone container by default, so
             # one backend's pin is not checked against another's image.
             own_ports = {p} if (p := _backend_port(b)) is not None else set()
-            own = (
-                got
+            own_model = {m} if isinstance((m := b.get("model")), str) and m else set()
+            own_vllm = (
+                got_vllm
                 if len(image_models) == 1
                 else serving_vllm_container(
-                    {b.get("model")},
+                    own_model,
                     fallback_single=False,
                     images={b["image"]},
                     ports=own_ports,
                 )
             )
-            if own.get("server_argv"):
-                argv_by_backend[name] = own["server_argv"]
-            record = own.get("serving_image")
+            if own_vllm.get("server_argv"):
+                argv_by_backend[name] = own_vllm["server_argv"]
+            record = own_vllm.get("serving_image")
             if node_image.two_node_backend(b) and not (
                 isinstance(record, dict) and "rank1" in record
             ):
@@ -2399,61 +2436,77 @@ def capture_versions(
     # TensorFold from the recipe's container (#213, #647): its build and its
     # launch, which carries the tensor split.
     tf_models = {
-        b.get("model")
+        m
         for b in backends.values()
-        if (b.get("engine") or "").lower() == "tensorfold" and b.get("model")
+        if (b.get("engine") or "").lower() == "tensorfold"
+        and isinstance((m := b.get("model")), str)
+        and m
     }
     if tf_models:
-        got = serving_tensorfold(tf_models) or serving_tensorfold_native(tf_models)
-        env.update(got)
+        got_tf = serving_tensorfold(tf_models) or serving_tensorfold_native(tf_models)
+        env.update(got_tf)
         for name, b in backends.items():
             if (b.get("engine") or "").lower() != "tensorfold":
                 continue
-            own = (
-                got
+            tf_model = {m} if isinstance((m := b.get("model")), str) and m else set()
+            own_tf = (
+                got_tf
                 if len(tf_models) == 1
-                else serving_tensorfold({b.get("model")})
-                or serving_tensorfold_native({b.get("model")})
+                else serving_tensorfold(tf_model) or serving_tensorfold_native(tf_model)
             )
-            if own.get("server_argv"):
-                argv_by_backend[name] = own["server_argv"]
+            if own_tf.get("server_argv"):
+                argv_by_backend[name] = own_tf["server_argv"]
 
     # TandemLLM from its checkout on the host (#1067).
     tandem_models = {
-        b.get("model")
+        m
         for b in backends.values()
-        if str(b.get("engine") or "").lower() == "tandemllm" and b.get("model")
+        if str(b.get("engine") or "").lower() == "tandemllm"
+        and isinstance((m := b.get("model")), str)
+        and m
     }
     if tandem_models:
-        got = serving_tandemllm(tandem_models)
-        env.update(got)
+        got_tandem = serving_tandemllm(tandem_models)
+        env.update(got_tandem)
         for name, b in backends.items():
             if str(b.get("engine") or "").lower() != "tandemllm":
                 continue
-            own = (
-                got if len(tandem_models) == 1 else serving_tandemllm({b.get("model")})
+            tandem_model = (
+                {m} if isinstance((m := b.get("model")), str) and m else set()
             )
-            if own.get("server_argv"):
-                argv_by_backend[name] = own["server_argv"]
+            own_tandem = (
+                got_tandem
+                if len(tandem_models) == 1
+                else serving_tandemllm(tandem_model)
+            )
+            if own_tandem.get("server_argv"):
+                argv_by_backend[name] = own_tandem["server_argv"]
 
     # SGLang runs from a container image, not a venv or a checkout, so the
     # build is the image (and the `sglang` package inside it) and the launch
     # is the container's command. Rows before this carried
     # `sglang_version=unknown` and no `server_argv` (#562 first remote run).
     sglang_models = {
-        b.get("model")
+        m
         for b in backends.values()
-        if str(b.get("engine") or "").lower() == "sglang" and b.get("model")
+        if str(b.get("engine") or "").lower() == "sglang"
+        and isinstance((m := b.get("model")), str)
+        and m
     }
     if sglang_models:
-        got = serving_sglang(sglang_models)
-        env.update(got)
+        got_sglang = serving_sglang(sglang_models)
+        env.update(got_sglang)
         for name, b in backends.items():
             if str(b.get("engine") or "").lower() != "sglang":
                 continue
-            own = got if len(sglang_models) == 1 else serving_sglang({b.get("model")})
-            if own.get("server_argv"):
-                argv_by_backend[name] = own["server_argv"]
+            sglang_model = (
+                {m} if isinstance((m := b.get("model")), str) and m else set()
+            )
+            own_sglang = (
+                got_sglang if len(sglang_models) == 1 else serving_sglang(sglang_model)
+            )
+            if own_sglang.get("server_argv"):
+                argv_by_backend[name] = own_sglang["server_argv"]
 
     # Which GGUF is in service comes from the server itself, below. An earlier
     # revision globbed `GGUF_ROOT/*/*.gguf`, which spans every quant sitting in
@@ -2655,7 +2708,9 @@ ENGINE_VERSION_KEYS = {
 }
 
 
-def image_engine_identity(engine, image, env):
+def image_engine_identity(
+    engine: str, image: str, env: Mapping[str, Any]
+) -> dict[str, Any]:
     """The build identity of an engine served from a container image (#1045).
 
     The head's engine tree says nothing about a container: a v0.30.0 image row
@@ -2669,7 +2724,9 @@ def image_engine_identity(engine, image, env):
     return got
 
 
-def engine_provenance(backends, env):
+def engine_provenance(
+    backends: Mapping[str, Mapping[str, Any]], env: dict[str, Any]
+) -> list[str]:
     """Stamp `unknown` for any engine in the run whose build was not recorded.
 
     Mutates `env`. Returns one complaint per gap, for the caller to log.
@@ -2709,7 +2766,7 @@ harness_venv_bin = env_scrub.harness_venv_bin
 clean_env = env_scrub.clean_env
 
 
-def trial_path(path: str, worktree=None) -> str:
+def trial_path(path: str, worktree: str | pathlib.Path | None = None) -> str:
     """PATH for the agent and oracle: harness venv out, trial venv first.
 
     #579. `uv run` puts the harness's `.venv/bin` first on PATH, and the agent
@@ -2740,7 +2797,9 @@ SHIM_DIR = pathlib.Path.home() / ".local-llm-bench" / "shims"
 SWIFT_SHIM = sys.platform == "darwin"
 
 
-def install_shims(src: pathlib.Path = SHIM_SRC, dest: pathlib.Path | None = None):
+def install_shims(
+    src: pathlib.Path = SHIM_SRC, dest: pathlib.Path | None = None
+) -> pathlib.Path:
     """Copy every shim in `src` to `dest` (default SHIM_DIR), executable.
 
     A file is rewritten only when its bytes differ, through a temp file and a
@@ -2762,7 +2821,7 @@ def install_shims(src: pathlib.Path = SHIM_SRC, dest: pathlib.Path | None = None
     return dest
 
 
-def with_swift_shim(path: str, worktree=None) -> str:
+def with_swift_shim(path: str, worktree: str | pathlib.Path | None = None) -> str:
     """`path` with SHIM_DIR in front, after the trial's own venv if it leads.
 
     The venv holds no `swift`, so the order between them does not matter for
@@ -2805,7 +2864,7 @@ TRIAL_ENV_KEEP = frozenset(
 TRIAL_ENV_PREFIXES = ("LC_", "UV_")
 
 
-def trial_env():
+def trial_env() -> dict[str, str]:
     """`clean_env()` reduced to TRIAL_ENV_KEEP and TRIAL_ENV_PREFIXES (#780)."""
     return {
         key: value
@@ -2886,7 +2945,7 @@ def agent_env(
 # and are recorded, not equated: see RESULTS.md.
 
 
-def row_client_effort(client, backend):
+def row_client_effort(client: str, backend: Mapping[str, Any]) -> Any:
     """The backend's `client_effort` for an OpenCode row, else None (#1529).
 
     The value lives in OpenCode's config, which `client_container.py` (for
@@ -2899,7 +2958,7 @@ def row_client_effort(client, backend):
     return backend.get("client_effort")
 
 
-def row_client_limits(client, backend):
+def row_client_limits(client: str, backend: Mapping[str, Any]) -> dict[str, Any]:
     """OpenCode `limit.context` / `limit.output` declared by `backend`, else {} (#1507).
 
     `check_opencode_provider` verifies `opencode.json` agrees before the batch
@@ -2919,11 +2978,11 @@ def row_client_limits(client, backend):
 
 
 def check_opencode_client_effort(
-    backends,
-    clients,
-    config_path=None,
-    server=None,
-):
+    backends: Mapping[str, dict[str, Any]],
+    clients: Collection[str],
+    config_path: str | pathlib.Path | None = None,
+    server: str | None = None,
+) -> str | None:
     """Refuse a live OpenCode batch whose config disagrees with `client_effort`
     or declared client limits (#1529, #1507).
 
@@ -2967,7 +3026,11 @@ def check_opencode_client_effort(
     return None
 
 
-def claude_argv(task, backend, worktree=None):
+def claude_argv(
+    task: Mapping[str, Any],
+    backend: Mapping[str, Any],
+    worktree: str | pathlib.Path | None = None,
+) -> list[str]:
     argv = [
         "claude",
         "-p",
@@ -2985,7 +3048,7 @@ def claude_argv(task, backend, worktree=None):
     return argv
 
 
-def claude_prompt_tokens(usage):
+def claude_prompt_tokens(usage: Mapping[str, Any]) -> int | None:
     """Every input token the server had to process, cached or not.
 
     #74. Claude Code splits input three ways and `input_tokens` counts only the
@@ -3008,11 +3071,11 @@ def claude_prompt_tokens(usage):
         "cache_creation_input_tokens",
         "cache_read_input_tokens",
     )
-    present = [usage.get(k) for k in keys if isinstance(usage.get(k), int)]
+    present = [v for k in keys if isinstance((v := usage.get(k)), int)]
     return sum(present) if present else None
 
 
-def claude_parse(stdout, **_):
+def claude_parse(stdout: str, **_: Any) -> dict[str, Any]:
     payload = json.loads(stdout)
     usage = payload.get("usage", {})
     return {
@@ -3052,7 +3115,7 @@ def installed_opencode_major() -> int | None:
     return int(found.group(1)) if found else None
 
 
-def opencode_major(major=None) -> int:
+def opencode_major(major: int | str | None = None) -> int:
     """`major` if given, else the installed client's; 1 when neither is known.
 
     1 because an unreadable version is also a missing binary, which fails
@@ -3063,7 +3126,12 @@ def opencode_major(major=None) -> int:
     return installed_opencode_major() or 1
 
 
-def opencode_argv(task, backend, worktree=None, major=None):
+def opencode_argv(
+    task: Mapping[str, Any],
+    backend: Mapping[str, Any],
+    worktree: str | pathlib.Path | None = None,
+    major: int | str | None = None,
+) -> list[str]:
     model = backend.get("opencode_model")
     if not model:
         raise SystemExit(
@@ -3122,7 +3190,7 @@ def opencode_argv(task, backend, worktree=None, major=None):
     ]
 
 
-def opencode_contract_flags(major=None):
+def opencode_contract_flags(major: int | str | None = None) -> list[str]:
     """The flags opencode_argv passes, read from opencode_argv itself (#263).
 
     Derived rather than listed, so a flag added to the argv is checked by
@@ -3133,7 +3201,7 @@ def opencode_contract_flags(major=None):
     return [a for a in argv if a.startswith("--")]
 
 
-def opencode_cli_gaps(help_text, major=None):
+def opencode_cli_gaps(help_text: str, major: int | str | None = None) -> list[str]:
     """What opencode_argv passes that `opencode run --help` does not list.
 
     #263: OpenCode's CLI contract has cost this project more than any engine.
@@ -3156,7 +3224,7 @@ def opencode_cli_gaps(help_text, major=None):
     return gaps
 
 
-def _opencode_run_help():
+def _opencode_run_help() -> str | None:
     try:
         got = subprocess.run(
             ["opencode", "run", "--help"],
@@ -3172,7 +3240,7 @@ def _opencode_run_help():
     return (got.stdout or "") + (got.stderr or "")
 
 
-def opencode_cli_gate(clients):
+def opencode_cli_gate(clients: Collection[str]) -> str | None:
     """Why this batch's OpenCode would not honor our argv, or None (#263)."""
     if "opencode" not in clients:
         return None
@@ -3190,7 +3258,11 @@ def opencode_cli_gate(clients):
     )
 
 
-def aider_argv(task, backend, worktree=None):
+def aider_argv(
+    task: Mapping[str, Any],
+    backend: Mapping[str, Any],
+    worktree: str | pathlib.Path | None = None,
+) -> list[str]:
     """Aider, one-shot and headless (#61).
 
     Flags chosen deliberately:
@@ -3254,7 +3326,7 @@ def aider_argv(task, backend, worktree=None):
     return argv
 
 
-def aider_parse(stdout, **_):
+def aider_parse(stdout: str | None, **_: Any) -> dict[str, Any]:
     """Aider prints a human report, not an event stream.
 
     There is no machine-readable output mode, but it does print a token line
@@ -3283,7 +3355,7 @@ def aider_parse(stdout, **_):
     return out
 
 
-def opencode_session_id(stdout):
+def opencode_session_id(stdout: str | None) -> str | None:
     """The session id the first event of an OpenCode JSON stream names."""
     for line in (stdout or "").splitlines():
         line = line.strip()
@@ -3293,12 +3365,17 @@ def opencode_session_id(stdout):
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(event, dict) and isinstance(event.get("sessionID"), str):
-            return event["sessionID"]
+        if isinstance(event, dict) and isinstance((sid := event.get("sessionID")), str):
+            return sid
     return None
 
 
-def opencode_session_export(stdout, worktree, env=None, timeout=120):
+def opencode_session_export(
+    stdout: str | None,
+    worktree: str | pathlib.Path,
+    env: Mapping[str, str] | None = None,
+    timeout: float = 120,
+) -> dict[str, Any] | None:
     """`opencode session export` of the trial's session, or None (#1086).
 
     Two reasons to read it after every 2.x trial. OpenCode 2.x drops the
@@ -3346,7 +3423,7 @@ def opencode_session_export(stdout, worktree, env=None, timeout=120):
     return export if isinstance(export, dict) else None
 
 
-def opencode_export_steps(export):
+def opencode_export_steps(export: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     """The export's assistant steps that carry token accounting, in order."""
     steps = []
     for message in (export or {}).get("messages") or []:
@@ -3358,7 +3435,9 @@ def opencode_export_steps(export):
     return steps
 
 
-def opencode_session_check(export, worktree):
+def opencode_session_check(
+    export: Mapping[str, Any] | None, worktree: str | pathlib.Path
+) -> str | None:
     """Why this 2.x session did not run in `worktree`, or None (#67, #1086).
 
     Only a confirmed mismatch is a reason. A missing export is recorded by
@@ -3381,7 +3460,7 @@ def opencode_session_check(export, worktree):
 _SESSION_MOVE_CALLS = ("worktree_create", "session_move")
 
 
-def opencode_model_moved(stdout):
+def opencode_model_moved(stdout: str | None) -> str | None:
     """Which session-moving calls the model made in this stream, or None (#1149).
 
     OpenCode 2.x lets the model create a worktree and move its own session
@@ -3410,7 +3489,12 @@ def opencode_model_moved(stdout):
     )
 
 
-def opencode_parse(stdout, launched_ms=None, export=None, **_):
+def opencode_parse(
+    stdout: str,
+    launched_ms: int | None = None,
+    export: Mapping[str, Any] | None = None,
+    **_: Any,
+) -> dict[str, Any]:
     """Sum OpenCode's per-step accounting into one row.
 
     OpenCode emits a JSON event stream, not a summary object. Each assistant
@@ -3512,7 +3596,7 @@ def opencode_parse(stdout, launched_ms=None, export=None, **_):
     if not turns:
         raise json.JSONDecodeError("no step_finish events", stdout[:200], 0)
 
-    row = {
+    row: dict[str, Any] = {
         "num_turns": turns,
         "input_tokens": peak_input,
         "output_tokens": out_tokens,
@@ -3564,7 +3648,11 @@ def _percentile_int(values: list[int], p: float) -> int:
     return ordered[k]
 
 
-def codex_argv(task, backend, worktree=None):
+def codex_argv(
+    task: Mapping[str, Any],
+    backend: Mapping[str, Any],
+    worktree: str | pathlib.Path | None = None,
+) -> list[str]:
     profile = backend.get("codex_profile")
     if not profile:
         raise SystemExit(
@@ -3586,7 +3674,7 @@ def codex_argv(task, backend, worktree=None):
     ]
 
 
-def codex_parse(stdout, **_):
+def codex_parse(stdout: str, **_: Any) -> dict[str, Any]:
     """Read Codex's JSONL event stream.
 
     **`num_turns` is deliberately None for Codex.** Codex emits one
@@ -3678,7 +3766,11 @@ def parse_go_buildinfo(text: str) -> str | None:
     return f"unreal-agent-runner {sha[:7]}{dirty}"
 
 
-def unreal_argv(task, backend, worktree=None):
+def unreal_argv(
+    task: Mapping[str, Any],
+    backend: Mapping[str, Any],
+    worktree: str | pathlib.Path | None = None,
+) -> list[str]:
     """Unreal Agent, headless, one JSON request (#707).
 
     The request goes as the positional JSON form, not `-p`, because only the
@@ -3724,7 +3816,7 @@ def unreal_argv(task, backend, worktree=None):
     ]
 
 
-def unreal_parse(stdout, **_):
+def unreal_parse(stdout: str, **_: Any) -> dict[str, Any]:
     """Read Unreal Agent's JSONL session events (#707).
 
     Each model round trip is one `model_response` event, so turns are counted
@@ -3822,7 +3914,7 @@ def guarded_repo(
     return repo
 
 
-def parked_checkout(repo):
+def parked_checkout(repo: pathlib.Path) -> pathlib.Path | None:
     """Where the real checkout is parked right now, or None if it is not parked.
 
     Not the question guarded_repo() answers. With nothing parked that helper
@@ -3837,7 +3929,7 @@ def parked_checkout(repo):
     return None
 
 
-def source_repo_intact(repo, commit):
+def source_repo_intact(repo: str | pathlib.Path, commit: str) -> bool:
     """Is the source repository still clean and on the commit we started from?
 
     Cheap tripwire, recorded per trial. It cannot prevent an escape -- it
@@ -3852,7 +3944,7 @@ def source_repo_intact(repo, commit):
     return source_repo_state(repo, commit)[0]
 
 
-def source_repo_state(repo, commit):
+def source_repo_state(repo: str | pathlib.Path, commit: str) -> tuple[bool, str | None]:
     """(intact, reason) -- and the reason is the whole point.
 
     This used to collapse three different findings into one False: the tree is
@@ -3929,7 +4021,9 @@ def legacy_stash_path(repo: pathlib.Path) -> pathlib.Path:
     return repo.with_name(repo.name + "-real")
 
 
-def stash_targets(pairs):
+def stash_targets(
+    pairs: Iterable[Sequence[Any]],
+) -> list[tuple[pathlib.Path, pathlib.Path]]:
     """Move each real repository aside and stand the export in its place.
 
     #54: a model asked to implement `src/gmail_archive/parser.py` guesses that
@@ -3974,7 +4068,7 @@ def stash_targets(pairs):
     return [(pathlib.Path(m["export"]), pathlib.Path(m["real"])) for m in moved]
 
 
-def _write_notice(moved: list[dict]) -> None:
+def _write_notice(moved: list[dict[str, str]]) -> None:
     """Tell the owner of the machine which directories are not his right now."""
     lines = [
         "# Benchmark run in progress",
@@ -3998,7 +4092,7 @@ def _write_notice(moved: list[dict]) -> None:
         logger.warning("could not write %s", STASH_NOTICE)
 
 
-def _write_marker(moved: list[dict]) -> None:
+def _write_marker(moved: list[dict[str, str]]) -> None:
     """Write the stash marker atomically, so a kill never truncates the map."""
     payload = json.dumps({"moved": moved, "pid": os.getpid()}, indent=1)
     tmp = STASH_MARKER.with_suffix(".tmp")
@@ -4047,7 +4141,7 @@ def restore_targets() -> list[str]:
     if not STASH_MARKER.exists():
         return []
     state = json.loads(STASH_MARKER.read_text())
-    unrestored: list[dict] = []
+    unrestored: list[dict[str, Any]] = []
     owner = state.get("pid")
     if _stash_owner_alive(owner):
         logger.warning(
@@ -4110,7 +4204,7 @@ def sandbox_checkout(
     return clone if (clone / ".git").exists() else None
 
 
-def _sandbox_commit_ok(clone, commit):
+def _sandbox_commit_ok(clone: pathlib.Path, commit: str) -> str:
     """The clone's HEAD, after proving it is the pinned commit.
 
     Raises SystemExit naming the sync script when it is not. Mid-run drift can
@@ -4135,7 +4229,7 @@ def _sandbox_commit_ok(clone, commit):
     return head
 
 
-def ensure_sandbox_targets(pairs):
+def ensure_sandbox_targets(pairs: Iterable[Sequence[Any]]) -> None:
     """Refuse to start unless every sandbox clone exists at its pinned commit.
 
     The clone is the only source a sandbox-mode batch builds from, so a
@@ -4161,7 +4255,7 @@ def ensure_sandbox_targets(pairs):
         logger.info("sandbox target ok: %s at %s", clone, head[:12])
 
 
-def setup_targets(pairs, layout):
+def setup_targets(pairs: Iterable[Sequence[Any]], layout: str) -> None:
     """Put the source checkouts where the trials will build from them.
 
     legacy (#54): prove each real checkout is clean and at its pinned commit,
@@ -4273,7 +4367,7 @@ CLIENT_INSTALL_RE = re.compile(
 )
 
 
-def paths_outside(stdout, worktree):
+def paths_outside(stdout: str | None, worktree: str | pathlib.Path) -> list[str]:
     """Absolute paths the client touched that are not inside the trial checkout.
 
     #54: OpenCode was observed grepping, reading and running pytest in the
@@ -4327,7 +4421,7 @@ def paths_outside(stdout, worktree):
     return sorted(seen, key=lambda k: -seen[k])
 
 
-def ensure_pristine(repo, commit):
+def ensure_pristine(repo: str | pathlib.Path, commit: str) -> str:
     """Put a target repository into a known-good state, or refuse to run.
 
     The operator's requirement, and it is the right one: **a known commit hash
@@ -4410,7 +4504,7 @@ HOME_READABLE = (
 )
 
 
-def readable_targets(entry):
+def readable_targets(entry: str | pathlib.Path) -> list[str]:
     """`entry`, plus where it and its immediate symlinked children resolve.
 
     The sandbox checks the resolved path, not the one the tool opened. On the
@@ -4476,7 +4570,9 @@ def trial_tmp(
     ).name
 
 
-def mac_container_sockets(home=None):
+def mac_container_sockets(
+    home: str | pathlib.Path | None = None,
+) -> list[pathlib.Path]:
     """Container-daemon sockets on macOS, present or not (#780).
 
     None is installed on the M5 Max today. The rule costs nothing when the
@@ -4496,7 +4592,7 @@ def mac_container_sockets(home=None):
     ]
 
 
-def socket_rule_paths(paths):
+def socket_rule_paths(paths: Iterable[str | pathlib.Path]) -> list[str]:
     """Each socket path, plus where it resolves: the sandbox checks the real one."""
     out = []
     for path in paths:
@@ -4507,14 +4603,14 @@ def socket_rule_paths(paths):
 
 
 def sandbox_profile(
-    worktree,
-    repo,
-    home=None,
-    sockets=None,
-    tmp_root=None,
-    ledger=None,
-    harness_root=None,
-):
+    worktree: str | pathlib.Path,
+    repo: str | pathlib.Path,
+    home: str | pathlib.Path | None = None,
+    sockets: Iterable[str | pathlib.Path] | None = None,
+    tmp_root: str | pathlib.Path | None = None,
+    ledger: str | pathlib.Path | None = None,
+    harness_root: str | pathlib.Path | None = None,
+) -> tuple[str, list[str]]:
     """A macOS sandbox profile that hides every other copy of the answer.
 
     #54: OpenCode is not confined to its workspace. `opencode run` is headless,
@@ -4626,7 +4722,7 @@ def sandbox_profile(
         if leak not in denied:
             denied.append(leak)
 
-    def kind(path):
+    def kind(path: str) -> str:
         return "literal" if pathlib.Path(path).is_file() else "subpath"
 
     readable = []
@@ -4698,7 +4794,7 @@ HARNESS_ROOT = HERE.resolve().parent.parent
 LEDGER_GLOBS = ("hardware/*/results.jsonl", "hardware/*/screening-aborts.jsonl")
 
 
-def git_common_dir(root):
+def git_common_dir(root: str | pathlib.Path) -> pathlib.Path | None:
     """The .git directory that holds `root`'s objects, or None.
 
     A normal checkout: `root/.git`. A `git worktree`: `root/.git` is a FILE
@@ -4722,7 +4818,7 @@ def git_common_dir(root):
     return common if common.is_dir() else None
 
 
-def harness_trees(root=None):
+def harness_trees(root: str | pathlib.Path | None = None) -> list[pathlib.Path]:
     """The checkouts a trial must see read-only, outermost first (#477).
 
     `root` (default HARNESS_ROOT), and, when it is a `git worktree`, the main
@@ -4737,14 +4833,14 @@ def harness_trees(root=None):
     return [root]
 
 
-def harness_answers(tree):
+def harness_answers(tree: str | pathlib.Path) -> list[pathlib.Path]:
     """The paths in one harness tree that hold answers (#54, #146, #477)."""
     tree = pathlib.Path(tree)
     found = [p for pattern in LEDGER_GLOBS for p in sorted(tree.glob(pattern))]
     return [tree / "sandbox", tree / "benchmarks" / "agent" / "tasks.toml", *found]
 
 
-def harness_git_covers(root):
+def harness_git_covers(root: str | pathlib.Path) -> list[str]:
     """The bwrap arguments that hide `root`'s git history from a trial.
 
     `tasks.toml` and the ledgers are covered as files, but the object store
@@ -4794,13 +4890,15 @@ CREDENTIAL_PATHS = (
 )
 
 
-def credential_paths(home=None):
+def credential_paths(home: str | pathlib.Path | None = None) -> list[str]:
     """The credential paths that exist under `home` (default: the user's)."""
     home = pathlib.Path(home) if home else pathlib.Path.home()
     return [str(home / rel) for rel in CREDENTIAL_PATHS if (home / rel).exists()]
 
 
-def container_daemon_sockets(candidates=CONTAINER_DAEMON_SOCKETS):
+def container_daemon_sockets(
+    candidates: Iterable[str] = CONTAINER_DAEMON_SOCKETS,
+) -> list[str]:
     """The daemon sockets present on this host, deduplicated by real path.
 
     Rootless Docker/Podman live under the user's runtime dir, so those are
@@ -4834,7 +4932,7 @@ def container_daemon_sockets(candidates=CONTAINER_DAEMON_SOCKETS):
 BWRAP_PRIVATE_TMPFS = ("/tmp", "/dev/shm")
 
 
-def private_tmpdir(trial_tmpdir):
+def private_tmpdir(trial_tmpdir: str | os.PathLike[str] | None) -> str | None:
     """The path bwrap must create for the trial's TMPDIR, or None (#1541).
 
     The lexical path first: it is the exact TMPDIR string the trial uses. A
@@ -4847,7 +4945,7 @@ def private_tmpdir(trial_tmpdir):
     if trial_tmpdir is None:
         return None
 
-    def private(path):
+    def private(path: str) -> bool:
         return any(pathlib.Path(path).is_relative_to(m) for m in BWRAP_PRIVATE_TMPFS)
 
     lexical = os.path.normpath(os.path.abspath(trial_tmpdir))
@@ -4857,7 +4955,14 @@ def private_tmpdir(trial_tmpdir):
     return resolved if private(resolved) else None
 
 
-def bwrap_argv(argv, worktree, repo, denied, harness_root=None, trial_tmpdir=None):
+def bwrap_argv(
+    argv: Sequence[str],
+    worktree: str | pathlib.Path,
+    repo: str | pathlib.Path,
+    denied: Iterable[str],
+    harness_root: str | pathlib.Path | None = None,
+    trial_tmpdir: str | os.PathLike[str] | None = None,
+) -> list[str]:
     """Wrap `argv` so the trial cannot see the answers, and gets its own /tmp.
 
     The Mac enforces the policy with `sandbox-exec`: allow by default, deny the
@@ -5006,14 +5111,19 @@ CONFINEMENT_DIMENSIONS = (
 )
 
 
-def _under_home(path) -> bool:
+def _under_home(path: str | pathlib.Path) -> bool:
     """Whether `path` lies under the user's home directory."""
     home = pathlib.Path.home().resolve()
     target = pathlib.Path(path).resolve()
     return target == home or home in target.parents
 
 
-def confinement_record(mechanism, denied, memory_cap_gib, cgroup_gib=None):
+def confinement_record(
+    mechanism: str,
+    denied: Collection[str],
+    memory_cap_gib: float | None,
+    cgroup_gib: float | None = None,
+) -> dict[str, Any]:
     """What confined this trial, dimension by dimension.
 
     `memory` names `run.py`'s own memcap (#380), which polls and kills, or
@@ -5094,7 +5204,13 @@ def bwrap_works() -> bool:
     return preflight.bwrap_probe(BWRAP)
 
 
-def sandboxed(argv, worktree, repo, tmpdir, ledger=None):
+def sandboxed(
+    argv: list[str],
+    worktree: str | pathlib.Path,
+    repo: str | pathlib.Path,
+    tmpdir: str | pathlib.Path,
+    ledger: pathlib.Path | None = None,
+) -> tuple[list[str], list[str], str]:
     """Wrap an agent invocation in whichever sandbox this platform has.
 
     macOS: `sandbox-exec` with the home allow-list and answer deny-list
@@ -5183,7 +5299,7 @@ def client_launch_argv(
     return argv, denied, mechanism, container_limit
 
 
-def _transcript_slug(value):
+def _transcript_slug(value: Any) -> str:
     """A filesystem-safe token for a transcript filename (#103)."""
     if not value:
         return "unknown"
@@ -5191,7 +5307,11 @@ def _transcript_slug(value):
     return slug or "unknown"
 
 
-def transcript_run_tag(versions, client, when=None):
+def transcript_run_tag(
+    versions: Mapping[str, Any] | None,
+    client: str,
+    when: time.struct_time | None = None,
+) -> str:
     """A run's identity for its transcript filename (#103).
 
     `<client_version>-<harness_commit>-<UTC>`. #112 stopped a re-run silently
@@ -5211,15 +5331,15 @@ def transcript_run_tag(versions, client, when=None):
 
 
 def save_transcript(
-    client_log,
-    name,
-    stdout,
-    stderr,
-    result,
-    partial=False,
-    worktree="",
-    run_tag="",
-):
+    client_log: pathlib.Path | None,
+    name: str,
+    stdout: str | None,
+    stderr: str | None,
+    result: dict[str, Any],
+    partial: bool = False,
+    worktree: str | pathlib.Path = "",
+    run_tag: str = "",
+) -> None:
     """Keep the client's own event stream for this trial, if asked to.
 
     A results row records that the agent did not fix the code, never why. The
@@ -5302,7 +5422,7 @@ def save_transcript(
             )
 
 
-def targets(task):
+def targets(task: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Every symbol a task hollows out, in the order tasks.toml lists them.
 
     A task names either one target inline (`file` + `symbol`) or several under
@@ -5319,11 +5439,13 @@ def targets(task):
     `control_fails_as_expected: false` for every trial instead of failing here.
     """
     if "targets" in task:
-        return task["targets"]
+        return list(task["targets"])
     return [{"file": task["file"], "symbol": task["symbol"]}]
 
 
-def trial_order(backends, trial):
+def trial_order(
+    backends: Mapping[str, dict[str, Any]], trial: int
+) -> list[tuple[str, dict[str, Any]]]:
     """The backends for one trial, in the order they should run (#130).
 
     Throughput declines across a measurement window, so a fixed order
@@ -5354,7 +5476,7 @@ def trial_order(backends, trial):
 URL_PROBED_ENGINES = frozenset({"vllm"})
 
 
-def _looks_like_url(value) -> bool:
+def _looks_like_url(value: Any) -> bool:
     """Is this an HTTP endpoint rather than a file path? (#356)
 
     The one flag `--server-log` has to be a file for the prefill-failure scanner
@@ -5370,7 +5492,9 @@ class CounterSourceError(ValueError):
     """A --server-log / --metrics-url combination no reader can use (#356)."""
 
 
-def default_draft_log_engine(backends, given):
+def default_draft_log_engine(
+    backends: Mapping[str, Mapping[str, Any]], given: str | None
+) -> str:
     """The engine whose draft counters this batch reads (#1045).
 
     An explicit --draft-log-engine wins. Otherwise the selected backends'
@@ -5381,7 +5505,9 @@ def default_draft_log_engine(backends, given):
     """
     if given:
         return given
-    declared = {b["draft_engine"] for b in backends.values() if b.get("draft_engine")}
+    declared = {
+        str(b["draft_engine"]) for b in backends.values() if b.get("draft_engine")
+    }
     if len(declared) > 1:
         raise SystemExit(
             f"REFUSING: the selected backends declare different draft_engine values "
@@ -5391,7 +5517,9 @@ def default_draft_log_engine(backends, given):
     return declared.pop() if declared else "ds4"
 
 
-def resolve_counter_sources(draft_log_engine, server_log, metrics_url):
+def resolve_counter_sources(
+    draft_log_engine: str, server_log: str | None, metrics_url: str | None
+) -> tuple[str | None, str | None]:
     """Route --server-log / --metrics-url to the two readers (#356).
 
     One flag cannot be both a file and a URL. For a URL-probed engine (vLLM) the
@@ -5461,7 +5589,7 @@ class DraftProbe:
     never credited to trial 1.
     """
 
-    SOURCES: ClassVar[dict] = {
+    SOURCES: ClassVar[dict[str, tuple[str, Any]]] = {
         "ds4": ("ds4-mtp-timing", mtp_timing),
         "mtplx": ("mtplx-decode-trace", mtplx_trace),
         # Draftless n-gram speculation. The "path" is the server's base URL and
@@ -5479,16 +5607,18 @@ class DraftProbe:
     # process's environment. The binding check is `counters_on()`, which also
     # reads the server's own argv -- see COUNTER_SWITCHES. Kept as one dict so
     # the two cannot name different variables.
-    SWITCHES: ClassVar[dict] = {
+    SWITCHES: ClassVar[dict[str, str | None]] = {
         engine: switch["env"] for engine, switch in COUNTER_SWITCHES.items()
     }
 
-    def __init__(self, path, engine="ds4"):
+    def __init__(self, path: str | pathlib.Path | None, engine: str = "ds4") -> None:
         if path and engine not in self.SOURCES:
             raise ValueError(
                 f"unknown draft-log engine {engine!r}; expected one of "
                 f"{sorted(self.SOURCES)}"
             )
+        self.source: str | None
+        self.reader: Any
         self.source, self.reader = self.SOURCES.get(engine, (None, None))
         # A URL is not a path. `pathlib.Path("http://host:8030")` collapses the
         # double slash to "http:/host:8030", which scrapes nothing and reports
@@ -5513,7 +5643,7 @@ class DraftProbe:
         # the field name says so.
         self.counters_requested = bool(switch and os.environ.get(switch))
 
-    def sample(self):
+    def sample(self) -> Any:
         """Counters produced since the last sample. None when not enabled."""
         if not self.path:
             return None
@@ -5534,7 +5664,7 @@ class DraftProbe:
         return reading.counters
 
 
-def speculative_backends(backends):
+def speculative_backends(backends: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """The selected backends that declare a speculative-decoding treatment.
 
     **Declared, not inferred from the name.** `qwen38fnds4mtp7shim` says MTP in
@@ -5545,7 +5675,7 @@ def speculative_backends(backends):
     return sorted(name for name, b in backends.items() if b.get("speculative"))
 
 
-def counters_on(engine, ps_text=None):
+def counters_on(engine: str, ps_text: str | None = None) -> bool:
     """Are the engine's draft counters actually switched on?
 
     Read from the **server's own command line** where possible, not only from
@@ -5577,7 +5707,12 @@ def counters_on(engine, ps_text=None):
     return any(argv in proc.command for proc in preflight.parse_ps(text))
 
 
-def speculative_preconditions(backends, server_log, ps_text=None, clients=()):
+def speculative_preconditions(
+    backends: Mapping[str, Mapping[str, Any]],
+    server_log: str | pathlib.Path | None,
+    ps_text: str | None = None,
+    clients: Sequence[str] = (),
+) -> str | None:
     """Why this run cannot assert its MTP arm, or None if it can.
 
     #148 recorded draft acceptance per trial and #151 is the reason that is not
@@ -5623,7 +5758,9 @@ def speculative_preconditions(backends, server_log, ps_text=None, clients=()):
     return None
 
 
-def greedy_precondition(name, backend, clients=()):
+def greedy_precondition(
+    name: str, backend: Mapping[str, Any], clients: Sequence[str] = ()
+) -> str | None:
     """Why this MTP arm cannot draft at the client's sampler, or None.
 
     #151, measured 2026-09-08: ds4 reaches its Qwen MTP path only at
@@ -5685,7 +5822,7 @@ def greedy_precondition(name, backend, clients=()):
     )
 
 
-def tensor_gate(backends):
+def tensor_gate(backends: Mapping[str, Mapping[str, Any]]) -> str | None:
     """Why this run's llama.cpp would prefill on the wrong units, or None.
 
     #78: ggml-org/llama.cpp#27461 shipped a build where the Metal tensor API
@@ -5724,7 +5861,7 @@ def tensor_gate(backends):
     return None
 
 
-def require_draft_default(backends):
+def require_draft_default(backends: Mapping[str, Mapping[str, Any]]) -> bool:
     """Assert draft acceptance by default whenever an arm declares it.
 
     #148 shipped this refusal behind an opt-in flag, and an assertion nobody
@@ -5734,7 +5871,7 @@ def require_draft_default(backends):
     return bool(speculative_backends(backends))
 
 
-def serves_ds4(backends):
+def serves_ds4(backends: Mapping[str, Mapping[str, Any]]) -> bool:
     """Whether any selected backend is served by the ds4-server on :8000 (#213).
 
     The ds4 provenance block (ds4_head, the served GGUF, server_argv) used to
@@ -5745,7 +5882,7 @@ def serves_ds4(backends):
     return any(route_query_port(b) == 8000 for b in backends.values())
 
 
-def route_query_port(backend):
+def route_query_port(backend: Mapping[str, Any]) -> int | None:
     """Which port to ask `ds4_route` about for this backend (#211).
 
     `base_url` is what the client talks to; behind a shim that is the shim.
@@ -5758,7 +5895,7 @@ def route_query_port(backend):
     return urlparse(declared or backend.get("base_url") or "").port
 
 
-def no_counter_note(source, counters_requested):
+def no_counter_note(source: str | None, counters_requested: bool) -> str:
     """Explain a trial that recorded no draft counters, without claiming the
     arm did not speculate (#222).
 
@@ -5782,7 +5919,12 @@ def no_counter_note(source, counters_requested):
     )
 
 
-def draft_fields(counters, source=None, counters_requested=None, counters_on=None):
+def draft_fields(
+    counters: Any,
+    source: str | None = None,
+    counters_requested: bool | None = None,
+    counters_on: bool | None = None,
+) -> dict[str, Any] | None:
     """Row fields for one trial's draft accounting.
 
     `used` is the assertion; the raw counts are kept so a later reader can
@@ -5851,7 +5993,7 @@ DRAFT_VERDICTS = (
 )
 
 
-def draft_verdict(counters, counters_on=None):
+def draft_verdict(counters: Any, counters_on: bool | None = None) -> str:
     """Judge one trial's draft counters. Returns one of `DRAFT_VERDICTS`.
 
     The order matters, because the cases overlap and the strongest claim wins:
@@ -5915,7 +6057,13 @@ def draft_verdict(counters, counters_on=None):
     return "partial" if share < 1 else "ok"
 
 
-def record_source_repo(result, repo, target, name, target_layout="legacy"):
+def record_source_repo(
+    result: dict[str, Any],
+    repo: pathlib.Path,
+    target: Mapping[str, Any],
+    name: str,
+    target_layout: str = "legacy",
+) -> None:
     """Check the guarded checkout after the agent and write it onto the row.
 
     Runs on a finished trial and on a timed-out one (#71). A timeout used to
@@ -5954,7 +6102,7 @@ def record_source_repo(result, repo, target, name, target_layout="legacy"):
         )
 
 
-def memory_kill_reason(result: dict, cap_gib: float, peak: float) -> str:
+def memory_kill_reason(result: dict[str, Any], cap_gib: float, peak: float) -> str:
     """The row's exclusion_reason for a client killed for memory.
 
     #1135: in the client container the kernel kills first (#680), so the
@@ -5978,7 +6126,11 @@ def memory_kill_reason(result: dict, cap_gib: float, peak: float) -> str:
 PARTIAL_FIELDS = ("num_turns", "input_tokens", "output_tokens", "reasoning_tokens")
 
 
-def partial_work(parse, stdout, launched_ms):
+def partial_work(
+    parse: Callable[..., Mapping[str, Any]],
+    stdout: str | None,
+    launched_ms: int | None,
+) -> dict[str, Any]:
     """The work a killed client did before the deadline (#1221).
 
     A timed-out row recorded no tokens and no steps, so a stack that worked
@@ -6001,7 +6153,7 @@ def partial_work(parse, stdout, launched_ms):
     logged and returns {}: a diagnostic on a timed-out row must never end the
     batch.
     """
-    if not (stdout or "").strip():
+    if not stdout or not stdout.strip():
         return {}
     try:
         got = dict(parse(stdout, launched_ms=launched_ms))
@@ -6010,7 +6162,7 @@ def partial_work(parse, stdout, launched_ms):
     except Exception as exc:  # noqa: BLE001 -- any parser, on a cut stream
         logger.warning("cannot parse the partial transcript: %r", exc)
         return {}
-    work = {
+    work: dict[str, Any] = {
         f"partial_{key}": got[key]
         for key in PARTIAL_FIELDS
         if isinstance(got.get(key), int) and not isinstance(got.get(key), bool)
@@ -6035,7 +6187,7 @@ def partial_work(parse, stdout, launched_ms):
     return work
 
 
-def timeout_message(name: str, timeout: float, result: dict) -> str:
+def timeout_message(name: str, timeout: float, result: Mapping[str, Any]) -> str:
     """The run-log line for a trial the harness stopped, naming why.
 
     #479: a memory-cap kill after 109 s was logged "timed out after 1800s".
@@ -6061,35 +6213,35 @@ def timeout_message(name: str, timeout: float, result: dict) -> str:
 
 
 def one_trial(
-    cfg,
-    task,
-    backend_name,
-    backend,
-    trial,
-    workdir,
-    timeout,
-    dry_run,
-    versions=None,
-    client="claude",
-    client_log=None,
-    solutions=None,
-    gates=True,
-    sandbox=True,
-    run_position=None,
-    run_arms=None,
-    prepare_env_first=True,
-    target_layout="legacy",
-    draft_probe=None,
-    prefill_probe=None,
-    require_draft=False,
-    batch=None,
-    idle_watchdog=True,
-    idle_stall_secs=timeout_policy.DEFAULT_IDLE_STALL_SECS,
-    idle_floor_watts=None,
-    watts_sampler=None,
-    engine_sampler=None,
-    ledger=None,
-):
+    cfg: dict[str, Any],
+    task: dict[str, Any],
+    backend_name: str,
+    backend: dict[str, Any],
+    trial: int,
+    workdir: pathlib.Path,
+    timeout: float,
+    dry_run: bool,
+    versions: dict[str, Any] | None = None,
+    client: str = "claude",
+    client_log: pathlib.Path | None = None,
+    solutions: pathlib.Path | None = None,
+    gates: bool = True,
+    sandbox: bool = True,
+    run_position: int | None = None,
+    run_arms: int | None = None,
+    prepare_env_first: bool = True,
+    target_layout: str = "legacy",
+    draft_probe: DraftProbe | None = None,
+    prefill_probe: Any = None,
+    require_draft: bool = False,
+    batch: str | None = None,
+    idle_watchdog: bool = True,
+    idle_stall_secs: float = timeout_policy.DEFAULT_IDLE_STALL_SECS,
+    idle_floor_watts: float | None = None,
+    watts_sampler: Callable[[], float | None] | None = None,
+    engine_sampler: Callable[[], dict[str, Any] | None] | None = None,
+    ledger: pathlib.Path | None = None,
+) -> dict[str, Any]:
     # `ledger`: the results file this run writes, so the trial cannot read it
     # (#477). None means `results.default_path()`, which is right for a local
     # run and wrong for a remote one.
@@ -6715,7 +6867,7 @@ def one_trial(
         # the agent ran out of clock, never what it was doing with it. Decode
         # defensively -- these are bytes on some platforms and may be cut
         # mid-character.
-        def _text(v):
+        def _text(v: str | bytes | None) -> str:
             if v is None:
                 return ""
             return v if isinstance(v, str) else v.decode("utf-8", "replace")
@@ -6776,7 +6928,7 @@ def one_trial(
                 )
     # #148: what the draft head actually did during THIS trial. None when no
     # server log was given, which is not the same as zero -- see mtp_timing.
-    if (counters := draft_probe.sample() if draft_probe else None) is not None:
+    if draft_probe is not None and (counters := draft_probe.sample()) is not None:
         # Read from the server's argv, not from this process's environment.
         proven_on = counters_on(backend.get("draft_engine", "ds4"))
         result["draft"] = draft_fields(
@@ -6862,7 +7014,9 @@ def one_trial(
     return result
 
 
-def check_idle_floors(args, backends):
+def check_idle_floors(
+    args: argparse.Namespace, backends: Mapping[str, Mapping[str, Any]]
+) -> dict[str, tuple[float, str]]:
     """Resolve each backend's GPU-idle-stall floor once and log it (#1450).
 
     A bad flag or `idle_floor_watts` key stops the run with SystemExit here,
@@ -6871,7 +7025,7 @@ def check_idle_floors(args, backends):
     """
     if args.no_idle_watchdog:
         return {}
-    floors = {}
+    floors: dict[str, tuple[float, str]] = {}
     for bname, backend in backends.items():
         try:
             floors[bname] = timeout_policy.resolve_idle_floor(
@@ -6887,7 +7041,7 @@ def check_idle_floors(args, backends):
     return floors
 
 
-def _idle_floor_arg(text):
+def _idle_floor_arg(text: str) -> float:
     """argparse type for --idle-floor-watts: a positive finite float (#1450)."""
     try:
         return timeout_policy.positive_watts(float(text), "--idle-floor-watts")
@@ -6927,11 +7081,11 @@ def is_first_run(
     )
 
 
-def build_parser():
+def build_parser() -> argparse.ArgumentParser:
     """The CLI parser, extracted so a test can introspect its choices. #319
     added a reader engine to DraftProbe.SOURCES but not to --draft-log-engine,
     and nothing could catch that while the parser lived inside main()."""
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     p.add_argument("--trials", type=int, default=1)
     p.add_argument("--backend", action="append", help="repeatable; default all")
     p.add_argument("--task", action="append", help="repeatable; default all")
@@ -7410,7 +7564,7 @@ def headroom_verdict(
     )
 
 
-def _headroom_gate(args) -> float | None:
+def _headroom_gate(args: Any) -> float | None:
     """Refuse the trial when a runaway could take the server with it. #485
 
     Runs only with --memory-gate-gib, the flag every run on a shared-pool box
@@ -7434,7 +7588,9 @@ def _headroom_gate(args) -> float | None:
     return headroom
 
 
-def backend_answers(backend, attempts: int = 3, wait: float = 10.0) -> bool:
+def backend_answers(
+    backend: Mapping[str, Any], attempts: int = 3, wait: float = 10.0
+) -> bool:
     """Is the backend's server still there? #485
 
     Any HTTP response counts, error statuses included: a shim that answers GET
@@ -7459,7 +7615,13 @@ def backend_answers(backend, attempts: int = 3, wait: float = 10.0) -> bool:
 DRY_RUN_ROOT = pathlib.Path.home() / ".local-llm-bench" / "dry-run"
 
 
-def dry_run_results(results_path, default, dry_run, stamp, root=DRY_RUN_ROOT):
+def dry_run_results(
+    results_path: pathlib.Path,
+    default: pathlib.Path,
+    dry_run: bool,
+    stamp: str,
+    root: pathlib.Path = DRY_RUN_ROOT,
+) -> pathlib.Path:
     """Where a batch's rows go: a dry run never writes the live ledger. #703
 
     A dry run runs no agent, so every row it writes carries `dry_run: true` and
@@ -7474,7 +7636,7 @@ def dry_run_results(results_path, default, dry_run, stamp, root=DRY_RUN_ROOT):
     return root / f"results-{stamp}.jsonl"
 
 
-def plausibility_applies(allow_implausible, dry_run) -> bool:
+def plausibility_applies(allow_implausible: bool, dry_run: bool) -> bool:
     """Whether the #55 gate judges this batch.
 
     A dry run ran no agent, so its rows have no pass or fail to judge: 0/4 is
@@ -7484,7 +7646,11 @@ def plausibility_applies(allow_implausible, dry_run) -> bool:
     return not allow_implausible and not dry_run
 
 
-def versions_per_backend(versions, names, argv_by_backend):
+def versions_per_backend(
+    versions: dict[str, Any],
+    names: Iterable[str],
+    argv_by_backend: Mapping[str, str],
+) -> dict[str, dict[str, Any]]:
     """Each backend's row env: the batch's, with that backend's own launch.
 
     A one-backend batch keeps the batch env as it is. With more than one, a
@@ -7503,7 +7669,13 @@ def versions_per_backend(versions, names, argv_by_backend):
     return out
 
 
-def row_envs(versions, backends, argv_by_backend, server_facts, clients):
+def row_envs(
+    versions: dict[str, Any],
+    backends: Mapping[str, dict[str, Any]],
+    argv_by_backend: Mapping[str, str],
+    server_facts: dict[str, Any] | None,
+    clients: Sequence[str],
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """The batch env and each backend's row env, as the rows will carry them.
 
     A remote run re-describes the env as the server's (`remote.stamp`). Then
@@ -7534,7 +7706,9 @@ class CellStops:
         self._timeouts: dict[tuple[str, str], int] = {}
         self._stopped: set[tuple[str, str]] = set()
 
-    def count(self, backend: str, client: str, row: dict) -> tuple[int, int]:
+    def count(
+        self, backend: str, client: str, row: Mapping[str, Any]
+    ) -> tuple[int, int]:
         """Count one written row; return the cell's (rows, timeouts)."""
         key = (backend, client)
         self._done[key] = self._done.get(key, 0) + 1
@@ -7549,7 +7723,14 @@ class CellStops:
         return (backend, client) in self._stopped
 
 
-def finish_row(r, bname, backend, headroom, results_path, dry_run) -> None:
+def finish_row(
+    r: dict[str, Any],
+    bname: str,
+    backend: Mapping[str, Any],
+    headroom: float | None,
+    results_path: pathlib.Path,
+    dry_run: bool,
+) -> None:
     """Stamp the headroom, write the row, and stop if the server died. #485
 
     The server watcher can stop the server mid-batch by design. A trial that
@@ -7575,7 +7756,7 @@ def finish_row(r, bname, backend, headroom, results_path, dry_run) -> None:
         )
 
 
-def main():
+def main() -> None:
     args = build_parser().parse_args()
     early_stop_off = check_early_stop_args(args)
     args.results = dry_run_results(
@@ -7778,9 +7959,9 @@ def main():
     pairs = sorted(
         {
             (
-                (got := task_target(cfg, t))["repo"],
-                got["base_commit"],
-                got["sandbox"],
+                (tgt := task_target(cfg, t))["repo"],
+                tgt["base_commit"],
+                tgt["sandbox"],
             )
             for t in tasks
         }
@@ -7789,11 +7970,11 @@ def main():
         logger.info("target layout: sandbox (#146) -- ~/git is never renamed")
         ensure_sandbox_targets(pairs)
     else:
-        targets = {}
+        target_map = {}
         for t in tasks:
-            got = task_target(cfg, t)
-            targets[(got["repo"], got["base_commit"])] = got
-        for (repo_str, commit), got in targets.items():
+            tgt = task_target(cfg, t)
+            target_map[(tgt["repo"], tgt["base_commit"])] = tgt
+        for (repo_str, commit), tgt in target_map.items():
             repo = pathlib.Path(repo_str).expanduser()
             # Not on disk at all. Without this the first git call raises a bare
             # FileNotFoundError from subprocess, which names the path but not
@@ -7801,7 +7982,7 @@ def main():
             if not repo.is_dir():
                 raise SystemExit(
                     f"target repo {repo} does not exist, and task "
-                    f"{got.get('_name', repo_str)} needs it.\n"
+                    f"{tgt.get('_name', repo_str)} needs it.\n"
                     f"Clone it, or select only tasks whose repo is present. "
                     f"A task pinned to another platform is skipped "
                     f"automatically unless --task names it."
@@ -7820,7 +8001,7 @@ def main():
                 != 0
             ):
                 raise SystemExit(f"base_commit {commit} not found in {repo}")
-            logger.info("target ok: %s @ %s via %r", repo, commit, got["test_command"])
+            logger.info("target ok: %s @ %s via %r", repo, commit, tgt["test_command"])
 
         repo = pathlib.Path(cfg["repo"]).expanduser()
         dirty = run(["git", "status", "--porcelain"], cwd=repo).stdout.strip()
@@ -8112,7 +8293,7 @@ def main():
         logger.info("remote batch: no machine header; the server facts carry none")
 
     history = [r for r in results.trials(args.results) if not results.is_excluded(r)]
-    cell: dict[tuple[str, str], list[dict]] = {}
+    cell: dict[tuple[str, str], list[dict[str, Any]]] = {}
     # #366. Per-cell timeout circuit-breaker state, keyed by (backend, client).
     # A cell's planned size is every task run every trial; once enough of it has
     # run and more than half timed out, stop scheduling the rest of that cell and

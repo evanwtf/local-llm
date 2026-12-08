@@ -133,9 +133,9 @@ check_untyped_defs = true
 module = ["torch", "torch.*"]
 ignore_missing_imports = true
 
-# #947 steps 1–2h: lock scripts/lib/, the top-level shims, scripts/videogen/,
-# 152 scripts/*.py modules, and 33 benchmarks/agent/*.py modules at --strict so
-# they cannot regress. Further steps widen this list.
+# #947 steps 1–2: lock every non-test module (scripts/lib/, the top-level shims,
+# scripts/videogen/, all scripts/*.py, and all benchmarks/agent/*.py including
+# run.py) at --strict so none can regress. Step 3 (tests) is an operator decision.
 # Note: mypy expands `strict = true` globally even inside [[tool.mypy.overrides]],
 # so list the per-module strict flags explicitly here (check_untyped_defs,
 # warn_unused_ignores, warn_redundant_casts and strict_equality are already on
@@ -313,6 +313,7 @@ module = [
     "results",
     "route_ab_report",
     "route_agent_ab",
+    "run",
     "run_envelope",
     "runtimes",
     "screen_stacks",

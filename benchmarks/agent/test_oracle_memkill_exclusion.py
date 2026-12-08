@@ -10,6 +10,7 @@ fact; the harness itself must do that.
 
 from __future__ import annotations
 
+import memcap
 import results
 import run
 
@@ -29,7 +30,7 @@ def test_tests_pass_flags_a_killed_oracle(monkeypatch, tmp_path) -> None:
     the caller then wrote passed=False and nothing said the kill happened.
     """
     monkeypatch.setattr(
-        run.memcap,
+        memcap,
         "run_capped",
         lambda cmd, cwd, timeout, cap_gib, env=None: (
             FakeCompleted(-9, "", "Killed"),
@@ -48,7 +49,7 @@ def test_tests_pass_flags_a_killed_oracle(monkeypatch, tmp_path) -> None:
 def test_tests_pass_flags_an_ordinary_pass(monkeypatch, tmp_path) -> None:
     """The killed bool must be False on a normal pass, not merely absent."""
     monkeypatch.setattr(
-        run.memcap,
+        memcap,
         "run_capped",
         lambda cmd, cwd, timeout, cap_gib, env=None: (
             FakeCompleted(0, "3 passed in 0.1s", ""),
@@ -64,7 +65,7 @@ def test_tests_pass_flags_an_ordinary_pass(monkeypatch, tmp_path) -> None:
 
 def test_tests_pass_flags_an_ordinary_failure(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(
-        run.memcap,
+        memcap,
         "run_capped",
         lambda cmd, cwd, timeout, cap_gib, env=None: (
             FakeCompleted(1, "1 failed, 2 passed", ""),

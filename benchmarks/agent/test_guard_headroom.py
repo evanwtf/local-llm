@@ -16,6 +16,7 @@ import os
 import pathlib
 import sys
 import urllib.error
+import urllib.request
 
 import pytest
 import run
@@ -109,7 +110,7 @@ def test_an_http_error_is_still_a_live_server(monkeypatch):
     def boom(*a, **k):
         raise urllib.error.HTTPError("u", 405, "no", email.message.Message(), None)
 
-    monkeypatch.setattr(run.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
     assert run.backend_answers({"base_url": "http://127.0.0.1:1"}, wait=0)
 
 
@@ -120,7 +121,7 @@ def test_a_refused_connection_is_asked_again_then_called_dead(monkeypatch):
         calls.append(1)
         raise urllib.error.URLError(ConnectionRefusedError())
 
-    monkeypatch.setattr(run.urllib.request, "urlopen", refused)
+    monkeypatch.setattr(urllib.request, "urlopen", refused)
     assert not run.backend_answers({"base_url": "http://127.0.0.1:1"}, wait=0)
     assert len(calls) == 3
 
@@ -134,7 +135,7 @@ def test_one_slow_reply_is_not_a_death(monkeypatch):
             raise r
         return r
 
-    monkeypatch.setattr(run.urllib.request, "urlopen", flaky)
+    monkeypatch.setattr(urllib.request, "urlopen", flaky)
     assert run.backend_answers({"base_url": "http://127.0.0.1:1"}, wait=0)
 
 
