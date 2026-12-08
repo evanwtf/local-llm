@@ -22,6 +22,7 @@ import logging
 import pathlib
 import re
 import sys
+from typing import Any
 from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
@@ -108,14 +109,14 @@ def read_windows(
 
 def load_rows(
     ledger: pathlib.Path, backend: str, cut: dt.datetime
-) -> tuple[list[dict], int]:
+) -> tuple[list[dict[str, Any]], int]:
     """This run's usable rows for one backend, and how many were dropped.
 
     Excluded and dry rows are holes in n, not passes or fails; they are
     counted and dropped before attribution so the hole shows up as a short
     window instead.
     """
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     dropped = 0
     for line in ledger.read_text().splitlines():
         if not line.strip():
@@ -140,11 +141,11 @@ def load_rows(
 
 
 def assign(
-    rows: list[dict], wins: list[Window]
-) -> tuple[dict[str, list[dict]], list[dict]]:
+    rows: list[dict[str, Any]], wins: list[Window]
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
     """Rows per window tag, plus rows that fit no completed window."""
-    per: dict[str, list[dict]] = {tag: [] for tag, _, _, _ in wins}
-    leftover: list[dict] = []
+    per: dict[str, list[dict[str, Any]]] = {tag: [] for tag, _, _, _ in wins}
+    leftover: list[dict[str, Any]] = []
     for row in rows:
         started = row_started(row["started"])
         for tag, _, start, end in wins:
@@ -172,7 +173,7 @@ def route_evidence(run_dir: pathlib.Path, tag: str, arm: str) -> bool | None:
     return withheld and not enabled
 
 
-def _passed(row: dict) -> bool:
+def _passed(row: dict[str, Any]) -> bool:
     return row.get("passed") is True
 
 
@@ -181,9 +182,9 @@ def _index(tag: str, prefix: str) -> int:
 
 
 def evaluate(
-    per: dict[str, list[dict]],
+    per: dict[str, list[dict[str, Any]]],
     wins: list[Window],
-    leftover: list[dict],
+    leftover: list[dict[str, Any]],
     dropped: int,
     run_dir: pathlib.Path,
     t_prefix: str = "t-sweep",

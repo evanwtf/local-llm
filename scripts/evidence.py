@@ -79,6 +79,7 @@ import platform
 import re
 import subprocess
 import sys
+from typing import Any
 
 # preflight owns the machine lock (#160: one lock, one owner -- machine_claim
 # extends it, evidence reads it, nothing adds a second one).
@@ -200,7 +201,7 @@ class Refused(Exception):
     """The finding asked for something the verifier will never do."""
 
 
-def load_finding(path: pathlib.Path) -> dict:
+def load_finding(path: pathlib.Path) -> dict[str, Any]:
     """Parse and structurally validate a finding. Raises Refused on bad shape."""
     try:
         finding = json.loads(path.read_text())
@@ -425,7 +426,7 @@ def _lint_claim(claim: object, ids: set[str], path: pathlib.Path) -> None:
                 )
 
 
-def _lint_refs(claims: list[dict], path: pathlib.Path) -> None:
+def _lint_refs(claims: list[dict[str, Any]], path: pathlib.Path) -> None:
     by_id = {claim["id"]: claim for claim in claims}
     for claim in claims:
         for pair in (claim.get("compose", {}) or {}).get("lt", []):
@@ -443,7 +444,7 @@ def _lint_refs(claims: list[dict], path: pathlib.Path) -> None:
                     )
 
 
-def gate_argv(claim: dict) -> None:
+def gate_argv(claim: dict[str, Any]) -> None:
     """Refuse what the verifier will never run. Raises Refused with the why."""
     argv = claim["argv"]
     name = os.path.basename(argv[0])
@@ -490,7 +491,7 @@ def machine_gate(repo: pathlib.Path) -> tuple[bool, str]:
     return False, why
 
 
-def _claim_cwd(claim: dict, repo: pathlib.Path) -> str:
+def _claim_cwd(claim: dict[str, Any], repo: pathlib.Path) -> str:
     """The working directory a claim runs in.
 
     `cwd_repo_rel` is resolved against the verifier's own checkout when present
@@ -506,10 +507,10 @@ def _claim_cwd(claim: dict, repo: pathlib.Path) -> str:
                 f"directory in {repo}"
             )
         return str(resolved)
-    return claim["cwd"]
+    return str(claim["cwd"])
 
 
-def run_claim(claim: dict, repo: pathlib.Path) -> dict:
+def run_claim(claim: dict[str, Any], repo: pathlib.Path) -> dict[str, Any]:
     """Re-run one command claim. Returns {exit, stdout, stderr}. Refuses unsafe argv."""
     gate_argv(claim)
     timeout = CHEAP_TIMEOUT if claim["cost"] == "cheap" else EXPENSIVE_TIMEOUT
@@ -537,7 +538,7 @@ def run_claim(claim: dict, repo: pathlib.Path) -> dict:
     }
 
 
-def check_expect(fresh: dict, expect: dict) -> list[str]:
+def check_expect(fresh: dict[str, Any], expect: dict[str, Any]) -> list[str]:
     """Fresh output vs the claim's pre-stated expectation. [] means it holds."""
     failures = []
     if "exit" in expect and fresh["exit"] != expect["exit"]:
@@ -558,7 +559,7 @@ def check_expect(fresh: dict, expect: dict) -> list[str]:
     return failures
 
 
-def check_drift(fresh: dict, observed: dict) -> str | None:
+def check_drift(fresh: dict[str, Any], observed: dict[str, Any]) -> str | None:
     """Fresh output vs the finding's recorded observation. None means it reproduced."""
     if fresh["exit"] != observed.get("exit"):
         return f"recorded exit {observed.get('exit')}, now {fresh['exit']}"
@@ -585,7 +586,7 @@ def _as_value(text: str) -> datetime.datetime | str:
 
 
 def run_compose(
-    claim: dict, by_id: dict[str, dict], repo: pathlib.Path
+    claim: dict[str, Any], by_id: dict[str, dict[str, Any]], repo: pathlib.Path
 ) -> tuple[list[str], str]:
     """Evaluate one compose claim against freshly re-run operands."""
     values: dict[str, str] = {}
@@ -623,7 +624,7 @@ def run_compose(
     return failures, "; ".join(detail)
 
 
-def _show_expect_ref(claim: dict, repo: pathlib.Path) -> str:
+def _show_expect_ref(claim: dict[str, Any], repo: pathlib.Path) -> str:
     """Surface a pre-registered expectation's git provenance, or refuse the tag.
 
     Pre-registration that cannot show its registration is conventional, not
@@ -665,7 +666,7 @@ def _show_expect_ref(claim: dict, repo: pathlib.Path) -> str:
     return f"expect pre-registered in {ref['path']} ({when})"
 
 
-def verify(finding: dict, path: pathlib.Path, include_expensive: bool) -> int:
+def verify(finding: dict[str, Any], path: pathlib.Path, include_expensive: bool) -> int:
     """Re-run every admissible claim. Returns a process exit code."""
     # The verifier's OWN checkout, never the finding's `repo` field. That field
     # records where the claim was authored and is provenance; treating it as an
@@ -797,15 +798,17 @@ def verify(finding: dict, path: pathlib.Path, include_expensive: bool) -> int:
     return status
 
 
-def _machine_bound_off_host(claim: dict) -> bool:
+def _machine_bound_off_host(claim: dict[str, Any]) -> bool:
     """Whether a claim is bound to a machine other than this one."""
     machine = claim.get("machine")
     if machine is None:
         return False
-    return machine != _current_machine()
+    return bool(machine != _current_machine())
 
 
-def _compose_operands_off_host(claim: dict, by_id: dict[str, dict]) -> bool:
+def _compose_operands_off_host(
+    claim: dict[str, Any], by_id: dict[str, dict[str, Any]]
+) -> bool:
     """Whether a compose claim's operands are machine-bound off-host.
 
     A compose claim has no `machine` of its own -- it compares other claims'
@@ -820,13 +823,13 @@ def _compose_operands_off_host(claim: dict, by_id: dict[str, dict]) -> bool:
     return False
 
 
-def _compose_machine(claim: dict, by_id: dict[str, dict]) -> str:
+def _compose_machine(claim: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> str:
     """The machine a compose claim's operands are bound to, for the skip line."""
     for pair in claim["compose"]["lt"]:
         for ref in pair:
             machine = by_id[ref].get("machine")
             if machine is not None:
-                return machine
+                return str(machine)
     return "unknown"
 
 

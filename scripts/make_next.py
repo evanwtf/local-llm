@@ -31,6 +31,7 @@ import pathlib
 import re
 import subprocess
 import sys
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
@@ -86,7 +87,7 @@ def default_platform() -> str:
     return "macos" if sys.platform == "darwin" else "nvidia"
 
 
-def fetch(platform: str, limit: int = 300) -> list[dict]:
+def fetch(platform: str, limit: int = 300) -> list[dict[str, Any]]:
     """Every open issue for one platform, with its body."""
     out = subprocess.run(
         [
@@ -107,16 +108,17 @@ def fetch(platform: str, limit: int = 300) -> list[dict]:
         check=True,
         cwd=REPO_ROOT,
     )
-    return json.loads(out.stdout)
+    data: list[dict[str, Any]] = json.loads(out.stdout)
+    return data
 
 
-def priority(issue: dict, among: tuple[str, ...] = PRIORITIES) -> str | None:
+def priority(issue: dict[str, Any], among: tuple[str, ...] = PRIORITIES) -> str | None:
     """The one priority label, or None. Two is a defect, not a tie to break."""
     found = sorted({lab["name"] for lab in issue["labels"]} & set(among))
     return found[0] if len(found) == 1 else None
 
 
-def counts(issues: list[dict]) -> dict[str, int]:
+def counts(issues: list[dict[str, Any]]) -> dict[str, int]:
     """How many open issues sit at each priority, including the unqueued.
 
     `unlabelled` is here because it is the failure this repo keeps having:
@@ -131,8 +133,8 @@ def counts(issues: list[dict]) -> dict[str, int]:
     return out
 
 
-def by_priority(issues: list[dict]) -> dict[str, list[dict]]:
-    out: dict[str, list[dict]] = {p: [] for p in PRIORITIES}
+def by_priority(issues: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {p: [] for p in PRIORITIES}
     for issue in issues:
         if (p := priority(issue)) is not None:
             out[p].append(issue)
@@ -205,7 +207,9 @@ def summarize(body: str | None, words: int = SUMMARY_WORDS) -> str:
     return " ".join(parts[:words]).rstrip(",;:") + " …"
 
 
-def render(issues: list[dict], platform: str = "macos") -> tuple[str, list[str]]:
+def render(
+    issues: list[dict[str, Any]], platform: str = "macos"
+) -> tuple[str, list[str]]:
     """The queue as markdown, and any warnings. Warnings appear in both."""
     buckets = by_priority(issues)
     warnings = []

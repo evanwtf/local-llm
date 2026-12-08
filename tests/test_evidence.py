@@ -17,10 +17,12 @@ import sys
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parents[1] / "benchmarks" / "agent")
 )
 
+import agent_identity
 import preflight
 
 import evidence
@@ -77,9 +79,9 @@ def test_load_rejects_wrong_schema(tmp_path):
 def test_new_refuses_when_identity_unidentified(tmp_path, monkeypatch):
     """The write path must refuse, not write a blank (#160 amendment 1)."""
     for var in (
-        evidence.agent_identity.AGENT_VAR,
-        evidence.agent_identity.MODEL_VAR,
-        evidence.agent_identity.EFFORT_VAR,
+        agent_identity.AGENT_VAR,
+        agent_identity.MODEL_VAR,
+        agent_identity.EFFORT_VAR,
     ):
         monkeypatch.delenv(var, raising=False)
     out = tmp_path / "finding.json"
@@ -89,9 +91,9 @@ def test_new_refuses_when_identity_unidentified(tmp_path, monkeypatch):
 
 def test_new_writes_skeleton_with_identity(tmp_path, monkeypatch):
     """The identity lands in the artifact, taken from the environment."""
-    monkeypatch.setenv(evidence.agent_identity.AGENT_VAR, "opus-llama")
-    monkeypatch.setenv(evidence.agent_identity.MODEL_VAR, "claude-opus-5")
-    monkeypatch.setenv(evidence.agent_identity.EFFORT_VAR, "high")
+    monkeypatch.setenv(agent_identity.AGENT_VAR, "opus-llama")
+    monkeypatch.setenv(agent_identity.MODEL_VAR, "claude-opus-5")
+    monkeypatch.setenv(agent_identity.EFFORT_VAR, "high")
     out = tmp_path / "finding.json"
     assert evidence.new_finding(158, "A", out) == 0
     got = json.loads(out.read_text())

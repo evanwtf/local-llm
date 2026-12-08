@@ -10,6 +10,7 @@ platform is asked for, and what the summary does to an issue body.
 from __future__ import annotations
 
 import pathlib
+import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
@@ -186,16 +187,16 @@ def test_fetch_asks_gh_for_the_chosen_platform_only(monkeypatch):
 
         return Out()
 
-    monkeypatch.setattr(mn.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     assert mn.fetch("nvidia") == []
     assert "platform:Nvidia" in seen["cmd"]
     assert "platform:macOS" not in seen["cmd"]
 
 
 def test_the_default_platform_follows_the_host(monkeypatch):
-    monkeypatch.setattr(mn.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     assert mn.default_platform() == "macos"
-    monkeypatch.setattr(mn.sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "linux")
     assert mn.default_platform() == "nvidia"
 
 

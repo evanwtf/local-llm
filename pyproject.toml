@@ -133,8 +133,8 @@ check_untyped_defs = true
 module = ["torch", "torch.*"]
 ignore_missing_imports = true
 
-# #947 steps 1–2d: lock scripts/lib/, the top-level shims, scripts/videogen/,
-# and 139 clean scripts/*.py modules at --strict so they cannot regress. Further
+# #947 steps 1–2e: lock scripts/lib/, the top-level shims, scripts/videogen/,
+# and 145 clean scripts/*.py modules at --strict so they cannot regress. Further
 # steps widen this list.
 # Note: mypy expands `strict = true` globally even inside [[tool.mypy.overrides]],
 # so list the per-module strict flags explicitly here (check_untyped_defs,
@@ -155,6 +155,7 @@ module = [
     "backfill_iso8601",
     "backfill_prompt_meta",
     "batch",
+    "bitexact_ab",
     "bonsai_quant_report",
     "build_client_image",
     "calibrate_settle",
@@ -196,6 +197,7 @@ module = [
     "equiv",
     "equiv_five_report",
     "eval_trace",
+    "evidence",
     "exclude_rows",
     "export_gym_tasks",
     "fan_ab",
@@ -203,6 +205,7 @@ module = [
     "fan_ab_report",
     "gen_equiv_fixtures",
     "gguf_meta",
+    "gpu_utilization",
     "greedy_mtp_ab",
     "hardware_id",
     "heartbeat",
@@ -222,6 +225,7 @@ module = [
     "machine_state",
     "machines",
     "macos_settled_rerun",
+    "make_next",
     "make_scripts_readme",
     "memory_gate",
     "metal_knob",
@@ -265,6 +269,7 @@ module = [
     "release_notes",
     "relevance_score",
     "restart_between_trials",
+    "route_ab_report",
     "route_agent_ab",
     "run_envelope",
     "screen_stacks",
@@ -295,6 +300,7 @@ module = [
     "ttft_probe",
     "unitctl",
     "upstream_sweep",
+    "validate_ledgers",
     "verify_hf_weights",
     "verify_posts",
     "verify_push",
