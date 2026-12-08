@@ -260,6 +260,41 @@ def peer_container_settings(
     return got
 
 
+def enrich_autotune_cache_digests(
+    env: dict[str, Any], cluster_peer: str | None
+) -> None:
+    """Record per-node kernel digests on `env['autotune_cache']` after warmup (#1522).
+
+    A `found` label says only that a cache file existed before launch; partial or
+    per-rank caches still re-tune. Hashing the files (less `_generation`) gives
+    the actual kernel set produced on each node.
+    """
+    cache = env.get("autotune_cache")
+    if not isinstance(cache, dict):
+        return
+    key = cache.get("key")
+    if not isinstance(key, str) or not key:
+        return
+    import vllm_two_node
+
+    rank0 = vllm_two_node.autotune_cache_digest(
+        pathlib.Path.home() / vllm_two_node.AUTOTUNE_SUBDIR / key
+    )
+    if rank0:
+        cache["rank0_digest"] = rank0
+    if cluster_peer:
+        try:
+            out = cluster_id.ssh(
+                cluster_peer, vllm_two_node.autotune_cache_digest_command(key)
+            )
+        except cluster_id.ClusterVerificationError as exc:
+            logger.warning("cannot read the peer's autotune cache digest: %s", exc)
+            return
+        rank1 = out.strip()
+        if rank1:
+            cache["rank1_digest"] = rank1
+
+
 def collect(
     backend: str,
     tasks_file: pathlib.Path,
@@ -336,6 +371,7 @@ def collect(
         # #948: copied onto every row by remote.stamp, so a row never lacks
         # the restart check silently.
         env["instance_unchecked"] = instance["reason"]
+    enrich_autotune_cache_digests(env, cluster_peer)
     if cluster_peer:
         # #680 finding 3: `facts` (memory_gib, cpu_count) describe the head
         # alone and stay per node, so a cluster row compares with the rows

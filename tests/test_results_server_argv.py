@@ -170,3 +170,30 @@ def test_unknown_argv_true_when_none_record():
 def test_unknown_argv_false_when_any_record():
     assert results.unknown_argv([row(None), row("./ds4-server -m /a.gguf")]) is False
     assert results.unknown_argv([row("./ds4-server -m /a.gguf")]) is False
+
+
+def test_autotune_cache_mismatch_detects_keys_digests_and_partial_records():
+    def with_cache(ac):
+        r = row("vllm serve /m --port 8888")
+        if ac is not None:
+            r["env"]["autotune_cache"] = ac
+        return r
+
+    # Uniform or absent: no warning.
+    assert results.autotune_cache_mismatch([with_cache(None), with_cache(None)]) is None
+    same = {"key": "k1", "rank0_digest": "aaaa", "rank1_digest": "bbbb"}
+    assert results.autotune_cache_mismatch([with_cache(same), with_cache(same)]) is None
+
+    # Mixed cache keys.
+    k2 = {"key": "k2", "rank0_digest": "aaaa", "rank1_digest": "bbbb"}
+    why = results.autotune_cache_mismatch([with_cache(same), with_cache(k2)])
+    assert why is not None and "cache keys" in why and "k1" in why and "k2" in why
+
+    # Same cache key, different kernel digests.
+    re_tuned = {"key": "k1", "rank0_digest": "cccc", "rank1_digest": "bbbb"}
+    why = results.autotune_cache_mismatch([with_cache(same), with_cache(re_tuned)])
+    assert why is not None and "kernel digests" in why and "cccc" in why
+
+    # Mixed recorded vs unrecorded autotune_cache.
+    why = results.autotune_cache_mismatch([with_cache(same), with_cache(None)])
+    assert why is not None and "env.autotune_cache" in why

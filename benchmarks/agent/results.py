@@ -981,6 +981,45 @@ def unknown_argv(rows: list[dict[str, Any]]) -> bool:
     return all(not (r.get("env") or {}).get("server_argv") for r in rows)
 
 
+def autotune_cache_mismatch(rows: list[dict[str, Any]]) -> str | None:
+    """Reason string if `rows` mix autotune cache keys or kernel digests, else None (#1522)."""
+    keys: set[str] = set()
+    digests: set[tuple[str | None, str | None]] = set()
+    has_cache: list[bool] = []
+    for r in rows:
+        ac = (r.get("env") or {}).get("autotune_cache")
+        if isinstance(ac, dict):
+            has_cache.append(True)
+            k = ac.get("key") or ac.get("mode")
+            if isinstance(k, str) and k:
+                keys.add(k)
+            d0 = ac.get("rank0_digest")
+            d1 = ac.get("rank1_digest")
+            if isinstance(d0, str) or isinstance(d1, str):
+                digests.add(
+                    (
+                        d0 if isinstance(d0, str) else None,
+                        d1 if isinstance(d1, str) else None,
+                    )
+                )
+        else:
+            has_cache.append(False)
+    if len(keys) > 1:
+        return (
+            f"mixes autotune cache keys ({', '.join(sorted(keys))}); kernels may differ"
+        )
+    if len(digests) > 1:
+        formatted = sorted(f"rank0={d0 or '-'}/rank1={d1 or '-'}" for d0, d1 in digests)
+        return f"mixes autotune kernel digests ({', '.join(formatted)})"
+    if any(has_cache) and not all(has_cache):
+        recorded = sum(has_cache)
+        return (
+            f"mixes rows with ({recorded}) and without ({len(has_cache) - recorded}) "
+            "env.autotune_cache"
+        )
+    return None
+
+
 # --- one file, one machine (#20) ------------------------------------------
 
 HARDWARE_KEYS = ("arch", "cpu")
