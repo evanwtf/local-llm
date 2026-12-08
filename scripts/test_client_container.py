@@ -13,8 +13,12 @@ import os
 import pathlib
 import pwd
 import re
+import sys
 import tomllib
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
+
+import child
 import client_container as mod
 import pytest
 
@@ -264,7 +268,7 @@ def _batch(tmp_path, monkeypatch, smoke_failures):
         return 0
 
     monkeypatch.setattr(client_tool_smoke, "run_in_image", smoke)
-    monkeypatch.setattr(mod.child, "run", launch)
+    monkeypatch.setattr(child, "run", launch)
     monkeypatch.setattr(mod, "audit_batch", lambda *a, **kw: 0)
     argv = ["--server", "s", "--facts", str(facts), "--home", str(tmp_path)]
     argv += ["--image", "img", "--log", str(tmp_path / "client.log")]
@@ -760,13 +764,13 @@ def _two_node(tmp_path, monkeypatch, fail=None):
 def test_a_two_node_batch_holds_both_claims_around_the_trials(tmp_path, monkeypatch):
     argv, launched, calls = _two_node(tmp_path, monkeypatch)
     at_launch = []
-    launch_impl = mod.child.run
+    launch_impl = child.run
 
     def launch(full, **kw):
         at_launch.append(list(calls))
         return launch_impl(full, **kw)
 
-    monkeypatch.setattr(mod.child, "run", launch)
+    monkeypatch.setattr(child, "run", launch)
     assert mod.main([*argv, "--", "--backend", "b"]) == 0
     assert len(launched) == 1
     assert at_launch == [
@@ -806,7 +810,7 @@ def test_sigterm_mid_batch_releases_both_claims(tmp_path, monkeypatch):
         os.kill(os.getpid(), signal.SIGTERM)
         return 0
 
-    monkeypatch.setattr(mod.child, "run", launch)
+    monkeypatch.setattr(child, "run", launch)
     before = signal.getsignal(signal.SIGTERM)
     with pytest.raises(SystemExit) as stopped:
         mod.main([*argv, "--", "--backend", "b"])

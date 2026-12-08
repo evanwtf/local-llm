@@ -681,7 +681,7 @@ def test_an_ssh_failure_records_a_fixed_phrase(monkeypatch, caplog, result, expe
             raise result
         return result
 
-    monkeypatch.setattr(server_facts.cluster_id.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     with caplog.at_level("WARNING", logger="server_facts"):
         got = server_facts.peer_container_settings(
             "node2.example.invalid", _HEAD, _SPEC

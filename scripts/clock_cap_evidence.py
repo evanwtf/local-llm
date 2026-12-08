@@ -977,7 +977,9 @@ def charts(
     ax.set_title("Head node fans (RPM); the worker reports no fan speed")
     ax.legend(loc="lower right", ncol=2)
     shade(ax)
-    axes[-1].xaxis.set_major_formatter(mdates.DateFormatter("%H:%M", tz=NY))
+    axes[-1].xaxis.set_major_formatter(
+        mdates.DateFormatter("%H:%M", tz=NY)  # type: ignore[no-untyped-call]
+    )
     days = sorted({f"{t:%Y-%m-%d}" for t in (times[0], times[-1])})
     axes[-1].set_xlabel(
         f"New York time, {' to '.join(days)}; shaded bands are runs, darker = higher clock"

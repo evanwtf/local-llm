@@ -19,6 +19,7 @@ import collections
 import logging
 import pathlib
 import sys
+from typing import Any
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "benchmarks" / "agent"))
@@ -35,21 +36,24 @@ logger = logging.getLogger(__name__)
 TAIL_TURNS = 20
 
 
-def tail_events(rows: list[dict]) -> list[dict]:
+Row = dict[str, Any]
+
+
+def tail_events(rows: list[Row]) -> list[Row]:
     """Rows whose num_turns exceeds TAIL_TURNS. None or 0 is not a tail."""
     return [r for r in rows if (r.get("num_turns") or 0) > TAIL_TURNS]
 
 
 def _table(
-    rows: list[dict], key: str | tuple[str, ...]
+    rows: list[Row], key: str | tuple[str, ...]
 ) -> list[tuple[str, int, int, float]]:
     """Group rows by `key`; return (group, tail, total, rate) sorted by tail desc.
 
     `key` may be a tuple of fields, joined with " / " for the group label, so a
     task x backend cross-tab is the same code as a single-field grouping.
     """
-    total: collections.Counter = collections.Counter()
-    tail: collections.Counter = collections.Counter()
+    total: collections.Counter[str] = collections.Counter()
+    tail: collections.Counter[str] = collections.Counter()
     for r in rows:
         g = _group(r, key)
         total[g] += 1
@@ -62,10 +66,10 @@ def _table(
     return out
 
 
-def _group(row: dict, key: str | tuple[str, ...]) -> str:
+def _group(row: Row, key: str | tuple[str, ...]) -> str:
     if isinstance(key, str):
-        return row.get(key) or "(none)"
-    return " / ".join(row.get(k) or "(none)" for k in key)
+        return str(row.get(key) or "(none)")
+    return " / ".join(str(row.get(k) or "(none)") for k in key)
 
 
 def _wilson(k: int, n: int) -> tuple[float, float]:
@@ -86,11 +90,11 @@ def _wilson(k: int, n: int) -> tuple[float, float]:
 
 
 def select(
-    rows: list[dict],
+    rows: list[Row],
     backends: list[str] | None = None,
     since: str | None = None,
     until: str | None = None,
-) -> list[dict]:
+) -> list[Row]:
     """Rows for `backends` (all when empty) inside report.window's bounds (#224).
 
     The window is report.window itself, so a tail readout and a report readout
@@ -101,7 +105,7 @@ def select(
     return report.window(rows, since, until)
 
 
-def wall_totals(rows: list[dict]) -> dict[str, tuple[int, float]]:
+def wall_totals(rows: list[Row]) -> dict[str, tuple[int, float]]:
     """{backend: (rows, summed wall_seconds)}. A missing wall counts as 0."""
     out: dict[str, tuple[int, float]] = {}
     for r in rows:
@@ -113,7 +117,7 @@ def wall_totals(rows: list[dict]) -> dict[str, tuple[int, float]]:
     return out
 
 
-def _report(rows: list[dict], key: str | tuple[str, ...], label: str) -> None:
+def _report(rows: list[Row], key: str | tuple[str, ...], label: str) -> None:
     logger.info("=== by %s ===", label)
     logger.info("%-40s %6s %6s %8s  %s", label, "tail", "total", "rate", "95% CI")
     for g, t, n, rate in _table(rows, key):
@@ -155,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("no ledger found under hardware/")
         return 1
 
-    rows: list[dict] = []
+    rows: list[Row] = []
     for path in paths:
         rows.extend(results.load(path))
     if not rows:

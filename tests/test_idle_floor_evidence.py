@@ -15,10 +15,10 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 
+import dgx_hosts
 import idle_floor_evidence as ev
-
-dgx_hosts = ev.dgx_hosts
 
 
 def _matrix(*series: tuple[dict[str, str], list[tuple[int, str]]]) -> str:
