@@ -42,7 +42,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar
 from urllib.parse import urlparse
 
@@ -137,7 +137,12 @@ SERVER_FLOOR_GIB = 14.0
 HEADROOM_MARGIN_GIB = 4.0
 
 
-def run(cmd, cwd, env=None, timeout=None):
+def run(
+    cmd: Sequence[str],
+    cwd: str | pathlib.Path | None,
+    env: Mapping[str, str] | None = None,
+    timeout: float | None = None,
+) -> subprocess.CompletedProcess[str]:
     # stdin must be closed, not inherited. `codex exec` prints "Reading
     # additional input from stdin..." and blocks forever on an inherited stdin
     # that never reaches EOF -- it hung a trial for 11 minutes before this was
@@ -206,7 +211,7 @@ def exciser_for(path):
     return module.excise
 
 
-def task_target(cfg, task):
+def task_target(cfg: dict[str, Any], task: dict[str, Any]) -> dict[str, str]:
     """Where this task's repo, commit and test command come from.
 
     A task may name its own; otherwise it inherits the file-level defaults.
@@ -2043,12 +2048,12 @@ def metal_ceiling_mb():
 
 
 def capture_versions(
-    cfg,
-    backends,
-    allow_unstamped=False,
-    argv_by_backend=None,
-    no_image_check_reason=None,
-):
+    cfg: dict[str, Any],
+    backends: dict[str, dict[str, Any]],
+    allow_unstamped: bool = False,
+    argv_by_backend: dict[str, str] | None = None,
+    no_image_check_reason: str | None = None,
+) -> dict[str, Any]:
     """Record the software stack, once, into every row of this run.
 
     Without this, results.jsonl is undated evidence: six months on there is no
@@ -2387,7 +2392,7 @@ def capture_versions(
                 unchecked.append(f"backend {name!r}: {why}")
         if unchecked:
             env["serving_image_unchecked"] = {
-                "reason": no_image_check_reason.strip(),
+                "reason": (no_image_check_reason or "").strip(),
                 "refusals": unchecked,
             }
 
@@ -2809,7 +2814,9 @@ def trial_env():
     }
 
 
-def agent_env(backend, worktree=None):
+def agent_env(
+    backend: Mapping[str, Any], worktree: str | pathlib.Path | None = None
+) -> dict[str, str]:
     # A hosted reference arm keeps the whole environment: its login lives
     # there. A local backend gets only what the trial needs (#780).
     env = trial_env() if backend.get("base_url") else clean_env()
@@ -3788,7 +3795,11 @@ CLIENTS = {
 }
 
 
-def guarded_repo(repo, target_layout="legacy", sandbox_name=None):
+def guarded_repo(
+    repo: pathlib.Path,
+    target_layout: str = "legacy",
+    sandbox_name: str | None = None,
+) -> pathlib.Path:
     """The checkout the tripwire watches.
 
     #54: while stashed, the real checkout is parked at `stash_path(repo)` --
@@ -4083,7 +4094,9 @@ def restore_targets() -> list[str]:
 SANDBOX_ROOT = HERE.parent.parent / "sandbox"
 
 
-def sandbox_checkout(repo, name=None):
+def sandbox_checkout(
+    repo: str | pathlib.Path, name: str | None = None
+) -> pathlib.Path | None:
     """The harness's own clone of this repo, or None when it is not synced.
 
     Keyed by basename like stash_path(), mirroring a configured ~/git/<name>
@@ -4177,7 +4190,7 @@ def setup_targets(pairs, layout):
     atexit.register(restore_targets)
 
 
-def build_checkout(repo, commit, dest):
+def build_checkout(repo: str | pathlib.Path, commit: str, dest: pathlib.Path) -> None:
     """Materialise `commit` as a standalone directory with no link to `repo`.
 
     This used to be `git worktree add`. A linked worktree shares the parent's
@@ -4205,7 +4218,7 @@ def build_checkout(repo, commit, dest):
     subprocess.run(["tar", "-x", "-C", str(dest)], input=archive.stdout, check=True)
 
 
-def prepare_env(dest, timeout=600):
+def prepare_env(dest: pathlib.Path, timeout: float = 600) -> dict[str, Any]:
     """Create the checkout's virtualenv before the agent sees it (#4).
 
     METHODOLOGY section 9: a fresh export has no `.venv`, so part of every
@@ -4454,7 +4467,9 @@ TRIAL_TMP_ROOT = (
 )
 
 
-def trial_tmp(worktree, root=None):
+def trial_tmp(
+    worktree: str | pathlib.Path, root: str | pathlib.Path | None = None
+) -> pathlib.Path:
     """The trial's private TMPDIR: one per worktree name, outside $HOME (#780)."""
     return (pathlib.Path(root) if root else TRIAL_TMP_ROOT) / pathlib.Path(
         worktree
@@ -5131,8 +5146,14 @@ def sandboxed(argv, worktree, repo, tmpdir, ledger=None):
 
 
 def client_launch_argv(
-    build_argv, task, backend, worktree, repo, sandbox=True, ledger=None
-):
+    build_argv: Callable[[dict[str, Any], dict[str, Any], pathlib.Path], list[str]],
+    task: dict[str, Any],
+    backend: dict[str, Any],
+    worktree: str | pathlib.Path,
+    repo: str | pathlib.Path,
+    sandbox: bool = True,
+    ledger: pathlib.Path | None = None,
+) -> tuple[list[str], list[str], str, float | None]:
     """The client's argv exactly as a trial launches it.
 
     Returns `(argv, denied, mechanism, container_limit_gib)`. The argv is the
@@ -6156,6 +6177,7 @@ def one_trial(
         result["removed_lines"] = 0
         result["removed_symbols"] = []
     else:
+        assert source is not None
         # The export is materialised FROM the source checkout, INTO the
         # worktree: the parked real checkout at the guessed path (legacy), or
         # the sandbox clone into the workdir (#146).
@@ -6376,6 +6398,7 @@ def one_trial(
         with client_ttft.trial_proxy(
             client, backend, base_client_env, worktree, enabled=not dry_run
         ) as (ttft_proxy, client_env):
+            proc: timeout_policy.ClientResult | subprocess.CompletedProcess[str]
             if idle_watchdog:
                 # #1450: None means "not given on the command line", so the
                 # backend key, then the tier default, then the global floor apply.
@@ -6597,6 +6620,7 @@ def one_trial(
         # files and never the hidden ones. Skipped when the visible oracle was
         # memory-killed: the row is excluded anyway.
         if "hidden" in result and not result.get("oracle_killed"):
+            assert source is not None
             with replay.hidden_restored(
                 worktree,
                 source,
@@ -6641,6 +6665,7 @@ def one_trial(
         # whether every reverted file came back byte-for-byte as the commit
         # had it, with a per-file line count beside it. Recall, not a verdict.
         if is_replay:
+            assert source is not None
             recalled = replay.recall(
                 worktree,
                 source,

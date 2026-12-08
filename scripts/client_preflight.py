@@ -40,6 +40,7 @@ import sys
 import tempfile
 import tomllib
 import urllib.request
+from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "benchmarks" / "agent"))
@@ -74,7 +75,8 @@ def _version(argv: list[str]) -> str | None:
 def _get(url: str, timeout: float = 10.0) -> str | None:
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", "replace")
+            raw: bytes = resp.read()
+            return raw.decode("utf-8", "replace")
     except OSError:
         return None
 
@@ -95,7 +97,9 @@ def serves_model(body: str | None, model: str) -> bool:
     return any(isinstance(m, dict) and m.get("id") == model for m in data)
 
 
-def trial_environment(cfg: dict, task: dict, backend: dict, rep: Report) -> None:
+def trial_environment(
+    cfg: dict[str, Any], task: dict[str, Any], backend: dict[str, Any], rep: Report
+) -> None:
     """Build one trial workspace the harness's way and run the agent's command."""
     target = run.task_target(cfg, task)
     clone = run.sandbox_checkout(

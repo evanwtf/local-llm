@@ -45,6 +45,7 @@ import sys
 import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
+from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 AGENT = ROOT / "benchmarks" / "agent"
@@ -187,12 +188,12 @@ def _under(node: str, visible: list[str]) -> bool:
 
 
 def measure(
-    cfg: dict,
-    task: dict,
+    cfg: dict[str, Any],
+    task: dict[str, Any],
     source: pathlib.Path,
     work: pathlib.Path,
     later: str | None,
-) -> dict:
+) -> dict[str, Any]:
     target = harness.task_target(cfg, task)
     commit, command = target["base_commit"], target["test_command"]
     files = sorted({t.split("::")[0] for t in task["tests"]})
@@ -223,7 +224,7 @@ def measure(
     return {"ids": ids, "at": at, "after": after, "ref": ref, "older": older}
 
 
-def propose(got: dict, later: bool, fraction: float) -> list[str]:
+def propose(got: dict[str, Any], later: bool, fraction: float) -> list[str]:
     """The ids to hold out: pass at the reference, fail after the revert.
 
     A test the file already had before the work started is never one: it

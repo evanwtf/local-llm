@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 
 def check_current(
-    backend: str, spec: dict, run: currency.Runner = currency._run
+    backend: str, spec: dict[str, Any], run: currency.Runner = currency._run
 ) -> str | None:
     """None if the backend's recipe and image are the latest, else the refusal.
 
@@ -67,7 +67,9 @@ ARGV_ENGINES = frozenset(
 )
 
 
-def argv_gap(backend: str, engine: str, env: dict, reason: str | None) -> str | None:
+def argv_gap(
+    backend: str, engine: str, env: dict[str, Any], reason: str | None
+) -> str | None:
     """The refusal for facts without a launch argv, or None (#213).
 
     A row records what the engine did, never what it was told, unless it
@@ -301,7 +303,7 @@ def collect(
     cluster_peer: str | None = None,
     no_argv_reason: str | None = None,
     no_image_check_reason: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """The server's hardware facts and the engine provenance for `backend`.
 
     The engine half is `run.capture_versions` itself, run here on the server:

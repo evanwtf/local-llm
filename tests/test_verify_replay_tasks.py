@@ -8,8 +8,11 @@ import sys
 
 import pytest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 
+import run as harness
 import verify_replay_tasks as verify
 
 
@@ -89,7 +92,7 @@ def test_flaky():
 @pytest.fixture
 def repo(tmp_path):
     """P: `x = 1`. C: `x = 2`, `y = 3`, `_secret()`, and tests for each."""
-    git = verify.harness.git
+    git = harness.git
     root = tmp_path / "target"
     (root / "src").mkdir(parents=True)
     (root / "src/a.py").write_text("x = 1\n")

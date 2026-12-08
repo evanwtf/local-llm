@@ -378,7 +378,7 @@ def test_a_container_that_reports_nothing_is_a_failure(monkeypatch, tmp_path):
     def fake(argv, **_):
         return subprocess.CompletedProcess(argv, 125, "", "docker: no such image")
 
-    monkeypatch.setattr(mod.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     failures = mod.run_in_image("img", home=tmp_path)
     assert len(failures) == 1
     assert "exited 125 without a result" in failures[0]
@@ -393,7 +393,7 @@ def test_the_containers_failures_are_returned(monkeypatch, tmp_path):
             argv, 1, mod.RESULT_PREFIX + json.dumps(result) + "\n", ""
         )
 
-    monkeypatch.setattr(mod.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     assert mod.run_in_image("img", home=tmp_path) == ["grep: error: tar"]
 
 
