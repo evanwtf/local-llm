@@ -699,3 +699,48 @@ def test_decide_needs_the_interval_as_well_as_the_sign_test() -> None:
     assert d.sign_p < 0.05 and d.wins > d.losses
     assert d.low < 0
     assert d.verdict.startswith("LEVEL")
+
+
+def test_cli_accepts_root_and_source_root_before_or_after_subcommand() -> None:
+    """#1590: `--root` and `--source-root` work after the subcommand as well
+    as before it."""
+    p = a14b_ab.build_parser()
+    before = p.parse_args(
+        ["--root", "/tmp/a", "--source-root", "/tmp/s", "run", "--dry-run"]
+    )
+    after = p.parse_args(
+        ["run", "--dry-run", "--root", "/tmp/a", "--source-root", "/tmp/s"]
+    )
+    assert (before.root, before.source_root) == (
+        pathlib.Path("/tmp/a"),
+        pathlib.Path("/tmp/s"),
+    )
+    assert (after.root, after.source_root) == (before.root, before.source_root)
+    defaulted = p.parse_args(["run", "--dry-run"])
+    assert (defaulted.root, defaulted.source_root) == (
+        a14b_ab.ROOT,
+        a14b_ab.SOURCE_ROOT,
+    )
+
+
+def test_a14b_run_stamps_prereg_prompts_sha256_at_top_level(
+    env: dict[str, Any],
+) -> None:
+    """#1590: top-level `prompts_sha256` on run.json matches the prereg's
+    meme-v2 prompts file, not generate.py's default v1.json."""
+    plans: list[generate.Plan] = []
+
+    def capture_gen(plan: generate.Plan, server: str, out: pathlib.Path) -> int:
+        plans.append(plan)
+        return FakeGen()(plan, server, out)
+
+    deps = good_deps(capture_gen)
+    assert run(env, deps=deps) == 0
+    want_prompts_path = env["prereg"].parent / str(
+        json.loads(env["prereg"].read_text())["prompts"]
+    )
+    assert plans and all(pl.prompts_file == want_prompts_path for pl in plans)
+    one = env["root"] / "out" / a14b_ab.A14B / "goat-scooter-s1" / "run.json"
+    record = json.loads(one.read_text())
+    assert record["prompts_sha256"] == record[a14b_ab.BLOCK]["prompts_sha256"]
+    assert record["prompts_sha256"] == sha256(want_prompts_path)

@@ -135,6 +135,12 @@ STRIP = "strip.jpg"
 #: The size of a blind image copy, by arm mode: every candidate of a prompt
 #: looks the same size to the judge, whatever size the model drew.
 BLIND_SIZE = {"t2i": (1024, 1024), "edit": (1024, 576)}
+#: Fixed size of blind video stills (`sNN.jpg`) and 4x2 strip (`strip.jpg`) so
+#: arms with different frame heights (e.g. A14B 1280x738 vs FastWan 1280x704)
+#: present one uniform geometry to the blind judge (#1590).
+BLIND_VIDEO_SIZE = {"still": (1280, 720), "strip": (2560, 720)}
+#: Fixed JPEG quality for normalized video stills and strips (#1590).
+BLIND_JPEG_QUALITY = 92
 #: zlib level of a blind image copy: one level for every candidate.
 BLIND_COMPRESS = 6
 #: The background an image with alpha is flattened on.
@@ -548,6 +554,28 @@ def normalize_png(
     return sha256(dest)
 
 
+def normalize_jpeg(
+    source: pathlib.Path, dest: pathlib.Path, size: tuple[int, int]
+) -> str:
+    """Write `source` to `dest` as a normalized JPEG and return its sha256 (#1590).
+
+    RGB; resized with LANCZOS to `size` if it is not that size; fixed
+    BLIND_JPEG_QUALITY and subsampling; no EXIF, ICC or comment segments
+    because pixels are written from a fresh RGB buffer.
+    """
+    try:
+        with Image.open(source) as im:
+            im.load()
+            rgb = im.convert("RGB")
+    except (OSError, ValueError) as err:
+        raise Refused(f"{source} is not an image Pillow can read: {err}") from err
+    if rgb.size != size:
+        rgb = rgb.resize(size, Image.Resampling.LANCZOS)
+    clean = Image.frombytes("RGB", rgb.size, rgb.tobytes())
+    clean.save(dest, format="JPEG", quality=BLIND_JPEG_QUALITY, subsampling=2)
+    return sha256(dest)
+
+
 def copy_inputs(
     specs: Sequence[Mapping[str, Any]], inputs_root: pathlib.Path, folder: pathlib.Path
 ) -> list[pathlib.Path]:
@@ -777,13 +805,17 @@ def blind(
                 )
                 entry["blind_size"] = list(size)
             else:
+                blind_files: dict[str, str] = {}
                 for name in run.files:
-                    # copyfile, not copy2: no mode or mtime from the source.
-                    shutil.copyfile(run.frames / name, folder / name)
-                    if sha256(folder / name) != run.hashes[name]:
-                        raise Refused(
-                            f"{run.frames / name}: the copy does not match meta.json"
-                        )
+                    src = run.frames / name
+                    if sha256(src) != run.hashes[name]:
+                        raise Refused(f"{src}: the source does not match meta.json")
+                    size = BLIND_VIDEO_SIZE["strip" if name == STRIP else "still"]
+                    blind_files[name] = normalize_jpeg(src, folder / name, size)
+                entry["blind_files_sha256"] = blind_files
+                entry["blind_video_size"] = {
+                    k: list(v) for k, v in BLIND_VIDEO_SIZE.items()
+                }
             key["runs"][run_id] = entry
         order: dict[str, list[str]] = {}
         inputs: dict[str, list[str]] = {}
@@ -1206,6 +1238,14 @@ def ingest(
                 errors.append(f"{run_id}: the blind copy {shown} is gone")
             elif sha256(shown) != run["blind_sha256"]:
                 errors.append(f"{run_id}: {shown} changed since the blind run")
+        if isinstance(run.get("blind_files_sha256"), Mapping):
+            # Video stills/strip: the judge saw the normalized JPEG copies (#1590).
+            for name, expected_sha in run["blind_files_sha256"].items():
+                shown = blind_dir / clip / run_id / str(name)
+                if not shown.is_file():
+                    errors.append(f"{run_id}: the blind copy {shown} is gone")
+                elif sha256(shown) != expected_sha:
+                    errors.append(f"{run_id}: {shown} changed since the blind run")
         path = scores_root / arm / f"{clip}-s{seed}.json"
         if path.exists() and not overwrite:
             errors.append(f"{path} exists; pass --overwrite to replace it")

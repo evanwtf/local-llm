@@ -456,6 +456,8 @@ class Plan:
     fallback: bool
     server: Mapping[str, Any]
     arms_file: pathlib.Path = ARMS_FILE
+    #: The prompts JSON whose sha256 `base_record` stamps onto `run.json` (#1590).
+    prompts_file: pathlib.Path = PROMPTS_FILE
 
     @property
     def output_name(self) -> str:
@@ -1220,7 +1222,7 @@ def run_one(
         plan,
         prepared,
         probe=probe,
-        prompts_file=PROMPTS_FILE,
+        prompts_file=plan.prompts_file,
         endpoint=ENDPOINT,
         deps=deps,
     )
