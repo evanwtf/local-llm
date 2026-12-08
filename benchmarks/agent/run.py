@@ -2892,25 +2892,50 @@ def row_client_effort(client, backend):
     return backend.get("client_effort")
 
 
+def row_client_limits(client, backend):
+    """OpenCode `limit.context` / `limit.output` declared by `backend`, else {} (#1507).
+
+    `check_opencode_provider` verifies `opencode.json` agrees before the batch
+    starts, so rows only stamp verified limits.
+    """
+    if client != "opencode":
+        return {}
+    limits = {}
+    ctx = backend.get("client_context_limit")
+    if ctx is None and "client_output_limit" in backend:
+        ctx = backend.get("context_tokens")
+    if ctx is not None:
+        limits["client_context_limit"] = ctx
+    if (out := backend.get("client_output_limit")) is not None:
+        limits["client_output_limit"] = out
+    return limits
+
+
 def check_opencode_client_effort(
     backends,
     clients,
     config_path=None,
     server=None,
 ):
-    """Refuse a live OpenCode batch whose config disagrees with `client_effort` (#1529).
+    """Refuse a live OpenCode batch whose config disagrees with `client_effort`
+    or declared client limits (#1529, #1507).
 
     `client_container.py` runs `check_opencode_provider` before a containerized
     batch, but a bare-metal `run.py` invocation bypassed it and still stamped
-    `client_effort` from `tasks.toml` onto every row. Checking here covers both
-    paths so a row never records an effort the client did not send.
+    `client_effort` and limits from `tasks.toml` onto every row. Checking here
+    covers both paths so a row never records settings the client did not send.
     """
     if "opencode" not in clients:
         return None
     checked = {
         name: spec
         for name, spec in backends.items()
-        if "client_effort" in spec and spec.get("opencode_model")
+        if spec.get("opencode_model")
+        and (
+            "client_effort" in spec
+            or "client_output_limit" in spec
+            or "client_context_limit" in spec
+        )
     }
     if not checked:
         return None
@@ -6111,6 +6136,7 @@ def one_trial(
 
     if (effort := row_client_effort(client, backend)) is not None:
         result["client_effort"] = effort
+    result.update(row_client_limits(client, backend))
 
     # A previous run killed mid-flight leaves its directory behind. Clear it so
     # one aborted run cannot block every later attempt at the same cell.

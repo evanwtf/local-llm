@@ -1080,3 +1080,120 @@ def test_ling32air_refuses_a_client_that_switches_thinking_off():
         {"provider": {provider_id: {"options": options, "models": {model_id: plain}}}}
     )
     assert mod.check_opencode_provider(name, backend, config, _PATH) is None
+
+
+# --- #1507: check output cap, context limit, and effort on OpenCode entries ---
+
+
+def test_output_limit_refuses_mismatched_missing_and_accepts_declared_entry():
+    backend = {
+        "model": "glm-5.3-flash-hyperflare",
+        "opencode_model": "vllm8888/hy4",
+        "base_url": "http://127.0.0.1:8888/v1",
+        "context_tokens": 262144,
+        "client_output_limit": 32768,
+        "client_effort": "low",
+    }
+    ok_cfg = _effort_config(
+        {
+            "limit": {"context": 262144, "output": 32768},
+            "options": {"reasoningEffort": "low"},
+        }
+    )
+    assert mod.check_opencode_provider("b", backend, ok_cfg, _PATH) is None
+
+    # Mismatched output cap (e.g., 16384 or 65536 when backend expects 32768).
+    bad_out = _effort_config(
+        {
+            "limit": {"context": 262144, "output": 16384},
+            "options": {"reasoningEffort": "low"},
+        }
+    )
+    why = mod.check_opencode_provider("b", backend, bad_out, _PATH)
+    assert why is not None and "16384" in why and "32768" in why and "#1507" in why
+
+    # Missing limit block is refused when client_output_limit is declared.
+    no_limit = _effort_config({"options": {"reasoningEffort": "low"}})
+    why = mod.check_opencode_provider("b", backend, no_limit, _PATH)
+    assert why is not None and "no limit block" in why and "#1507" in why
+
+    # Context larger than declared is also refused when client limits are declared.
+    wide_ctx = _effort_config(
+        {
+            "limit": {"context": 524288, "output": 32768},
+            "options": {"reasoningEffort": "low"},
+        }
+    )
+    why = mod.check_opencode_provider("b", backend, wide_ctx, _PATH)
+    assert why is not None and "524288" in why and "262144" in why and "#1507" in why
+
+    # Non-positive / bool declaration fails closed.
+    bad_decl = dict(backend, client_output_limit=True)
+    why = mod.check_opencode_provider("b", bad_decl, ok_cfg, _PATH)
+    assert why is not None and "#1507" in why
+
+
+def test_glm53_e192_refuses_medium_effort_and_wrong_output_cap():
+    """#1507's motivating case: GLM-5.3-Flash E192 (#1011) maps any effort other
+    than low/high to max, so an entry copied with 'medium' or the wrong cap
+    must refuse before any trial."""
+    backend = tomllib.loads(mod.TASKS_FILE.read_text())["backend"][
+        "glm53fe192nvfp4vllmdual2xrc"
+    ]
+    assert backend["client_effort"] == "unset"
+    assert backend["client_output_limit"] == 32768
+    provider_id, _, model_id = backend["opencode_model"].partition("/")
+
+    def make_cfg(entry: dict[str, object]) -> str:
+        return json.dumps(
+            {
+                "provider": {
+                    provider_id: {
+                        "options": {"baseURL": "http://head.example:8888/v1"},
+                        "models": {model_id: entry},
+                    }
+                }
+            }
+        )
+
+    medium = make_cfg(
+        {
+            "limit": {"context": 262144, "output": 32768},
+            "options": {"reasoningEffort": "medium"},
+        }
+    )
+    assert mod.check_opencode_provider("e192", backend, medium, _PATH) is not None
+
+    wrong_out = make_cfg({"limit": {"context": 262144, "output": 16384}})
+    assert mod.check_opencode_provider("e192", backend, wrong_out, _PATH) is not None
+
+    good = make_cfg({"limit": {"context": 262144, "output": 32768}})
+    assert mod.check_opencode_provider("e192", backend, good, _PATH) is None
+
+
+def test_every_declared_client_output_limit_is_valid_and_less_than_context():
+    backends = tomllib.loads(mod.TASKS_FILE.read_text())["backend"]
+    declared = {
+        n: b["client_output_limit"]
+        for n, b in backends.items()
+        if "client_output_limit" in b
+    }
+    assert declared, "remote backends with OpenCode caps declare client_output_limit"
+    for name, cap in declared.items():
+        assert type(cap) is int and 0 < cap < backends[name]["context_tokens"], name
+
+    # Every non-retired remote arm whose description explicitly specifies an
+    # OpenCode output cap declares `client_output_limit`.
+    pattern = re.compile(
+        r"OpenCode[^.;]*(?:output(?:\s+cap)?)\D{0,15}([\d,]+)",
+        re.IGNORECASE,
+    )
+    missing = sorted(
+        n
+        for n, b in backends.items()
+        if b.get("topology") == "remote"
+        and not b.get("retired")
+        and pattern.search(b.get("description", ""))
+        and "client_output_limit" not in b
+    )
+    assert not missing, missing

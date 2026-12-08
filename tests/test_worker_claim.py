@@ -463,6 +463,23 @@ def test_status_command_queries_machine_state_as_well() -> None:
     assert "scripts/machine_state.py --json" in cmd
 
 
+def test_status_command_can_omit_machine_state_for_claim_only_callers() -> None:
+    """#1669: heartbeat probes read only the claim record without a second
+    machine_state.py survey."""
+    cmd = worker_claim.status_command(timeout_s=15, kill_after_s=2, include_state=False)
+    assert "scripts/machine_claim.py status --json" in cmd
+    assert "timeout -k 2 15 " in cmd
+    assert worker_claim.STATE_MARKER not in cmd
+    assert "scripts/machine_state.py" not in cmd
+
+
+def test_launcher_agent_matches_node_claims() -> None:
+    """#1669: worker_claim and node_claims share one launcher identity constant."""
+    import node_claims
+
+    assert worker_claim.LAUNCHER_AGENT == node_claims.LAUNCHER_AGENT
+
+
 def test_refusal_catches_unrecorded_gpu_server_when_lock_is_free() -> None:
     state = {
         "verdict": "BUSY",
