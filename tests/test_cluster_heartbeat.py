@@ -1222,6 +1222,11 @@ def test_each_probe_reads_its_claim_with_a_timeout():
         # The claim read runs in a subshell: FIND_UV's `exit 127` must not end
         # the probe before it prints anything after it.
         assert "( " in p and ") 2>/dev/null" in p
+        # #1669: the heartbeat probe reads only the claim record, not a second
+        # machine_state.py survey (whose STATE_MARKER + multiline JSON would be
+        # discarded by worker_claim.parse).
+        assert "machine_state.py" not in p
+        assert hb.worker_claim.STATE_MARKER not in p
     assert "machine_claim" not in hb.probe(hb.units_on("head"))
 
 

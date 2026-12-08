@@ -61,8 +61,9 @@ logger = logging.getLogger(__name__)
 
 #: Shared agent identity for two-node launchers claiming the worker (#1572).
 #: Using one launcher agent rather than the invoking session's identity ensures
-#: `stop` in another session (or a manual operator shell) can release it.
-LAUNCHER_AGENT = "two-node-launcher"
+#: `stop` in another session (or a manual operator shell) can release it, and
+#: `node_claims.held()` can upgrade/restore it across client batches (#1669).
+LAUNCHER_AGENT = node_claims.LAUNCHER_AGENT
 #: Delimiter separating `machine_claim.py status --json` from `machine_state.py --json`.
 STATE_MARKER = "---STATE---"
 
@@ -127,18 +128,30 @@ def _run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
 runner: Runner = _run
 
 
-def status_command(timeout_s: int | None = None, kill_after_s: int = 2) -> str:
+def status_command(
+    timeout_s: int | None = None,
+    kill_after_s: int = 2,
+    *,
+    include_state: bool = True,
+) -> str:
     """The remote shell line. `FIND_UV` finds uv where ssh's PATH does not.
 
-    Runs both `machine_claim.py status --json` (lock claim) and
-    `machine_state.py --json` (unrecorded GPU servers/benchmarks, #1572) in one
-    ssh call, keeping `machine_claim`'s exit code. `timeout_s` bounds each
-    `uv run` (`timeout -k K N`), for callers that cannot wait the whole ssh call.
+    With `include_state=True` (default), runs both `machine_claim.py status
+    --json` (lock claim) and `machine_state.py --json` (unrecorded GPU
+    servers/benchmarks, #1572) in one ssh call, keeping `machine_claim`'s exit
+    code. Pass `include_state=False` for callers that read the claim alone
+    (such as `cluster_heartbeat.py`, #1669). `timeout_s` bounds each `uv run`
+    (`timeout -k K N`), for callers that cannot wait the whole ssh call.
     """
     bound = "" if timeout_s is None else f"timeout -k {kill_after_s} {timeout_s} "
-    return (
+    claim_cmd = (
         f"{node_claims.FIND_UV}cd {node_claims.REMOTE_REPO} && {bound}"
-        '"$UV" run --frozen --no-sync python scripts/machine_claim.py status --json; '
+        '"$UV" run --frozen --no-sync python scripts/machine_claim.py status --json'
+    )
+    if not include_state:
+        return claim_cmd
+    return (
+        f"{claim_cmd}; "
         f'rc=$?; echo "{STATE_MARKER}"; '
         f'{bound}"$UV" run --frozen --no-sync python scripts/machine_state.py --json '
         "|| true; exit $rc"
