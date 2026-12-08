@@ -145,6 +145,7 @@ Every live backend in `tasks.toml`, by machine. A `retired` note in
 | `mimov26flashrlexl3tfdflashdual2x` | #1032: MiMo-V2.6-Flash-RL EXL3 3.0 bpw + DFlash, TensorFold python-0.6, both Sparks (TP=2), remote client | TensorFold | 114 GB |
 | `glm53fexl3tfnative113dual2x` | #1095: GLM-5.3-Flash EXL3 4bpw TF quant on stock TensorFold native 1.1.3, both Sparks, remote client | TensorFold | 164 GB |
 | `glm53fexl3tfnative134dual2x` | #1469: the #1095 arm on stock TensorFold native 1.3.4 (two-GB10 GLM prefill changes #4499, index split off), both Sparks, remote client | TensorFold | 164 GB |
+| `glm53fnvfp4tfnative140dual2x` | #1684: GLM-5.3-Flash NVFP4 (nvidia `@1d00738646`) + DFlash2 (`incoai/GLM-5.3-Flash-DFlash2 @bf582e4e`, 4-bit) on stock TensorFold native 1.4.0 (`--tp 2`, RoCE all-gather, 262K window, 4 streams, BF16 KV, reasoning effort low), both Sparks, remote client | TensorFold | 190.4 GiB + 2.2 GiB drafter on each node |
 | `glm53fexl3tfmiaai1104dual2x` | #1358: GLM-5.3-Flash EXL3 4bpw TF quant on MiaAI's 1104 recipe (TensorFold native Zig f350cd3e + 105 patches), both Sparks, remote client | TensorFold | 164 GB |
 | `glm53fexl3tfmiaai1104p4dual2x` | #1358 arm B: the 1104 recipe at 4 streams and a 262K window (the control's shape), both Sparks, remote client | TensorFold | 164 GB |
 | `glm53fexl3tfmiaai1104p4ct0dual2x` | #1358 arm C: arm B with CLEAR_THINKING=0 (earlier reasoning kept), both Sparks, remote client | TensorFold | 164 GB |
