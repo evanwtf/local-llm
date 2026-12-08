@@ -45,7 +45,7 @@ import signal
 import sys
 import tomllib
 import urllib.parse
-from typing import Any
+from typing import Any, TypeGuard
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(
@@ -311,6 +311,79 @@ def _client_effort_refusal(
     return None
 
 
+def _is_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _client_limits_refusal(
+    name: str,
+    backend: dict[str, Any],
+    entry: object,
+    model: str,
+    config_path: pathlib.Path,
+) -> str | None:
+    """None unless the OpenCode entry's context or output cap disagrees (#680, #1066, #1507)."""
+    limit = entry.get("limit") if isinstance(entry, dict) else None
+    has_declared_limit = (
+        "client_output_limit" in backend or "client_context_limit" in backend
+    )
+    want_out = backend.get("client_output_limit")
+    if "client_output_limit" in backend and (not _is_int(want_out) or want_out <= 0):
+        return (
+            f"preflight: backend {name!r} declares client_output_limit "
+            f"{want_out!r}; expected a positive integer (#1507)"
+        )
+    want_ctx = backend.get("client_context_limit", backend.get("context_tokens"))
+    if "client_context_limit" in backend and (not _is_int(want_ctx) or want_ctx <= 0):
+        return (
+            f"preflight: backend {name!r} declares client_context_limit "
+            f"{want_ctx!r}; expected a positive integer (#1507)"
+        )
+    if isinstance(limit, dict):
+        ctx, out = limit.get("context"), limit.get("output")
+        # #1066: an output limit as large as the window leaves no room for the
+        # prompt, and the server refuses the request mid-session.
+        if _is_int(ctx) and _is_int(out) and out >= ctx:
+            return (
+                f"preflight: OpenCode model {model!r} in {config_path} has output "
+                f"limit {out} against context {ctx}; a long session asks for more "
+                "than the window holds and the server refuses it. Set the output "
+                "limit below the context, e.g. 32768 (#1066)"
+            )
+        # #680 finding 4: a row records the backend's `context_tokens`. An
+        # OpenCode window below it compacts or truncates earlier, so the row
+        # would claim a window the client never used.
+        if _is_int(ctx) and _is_int(want_ctx) and ctx < want_ctx:
+            return (
+                f"preflight: OpenCode model {model!r} in {config_path} has context "
+                f"limit {ctx}, but backend {name!r} declares context_tokens "
+                f"{want_ctx}, which every row records. Raise the limit to "
+                f"{want_ctx}, or lower context_tokens to what the client uses (#680)"
+            )
+        if has_declared_limit:
+            if _is_int(want_ctx) and (not _is_int(ctx) or ctx != want_ctx):
+                return (
+                    f"preflight: OpenCode model {model!r} in {config_path} has "
+                    f"context limit {ctx!r}, but backend {name!r} declares "
+                    f"{want_ctx} (#1507)"
+                )
+            if "client_output_limit" in backend and (
+                not _is_int(out) or out != want_out
+            ):
+                return (
+                    f"preflight: OpenCode model {model!r} in {config_path} has "
+                    f"output limit {out!r}, but backend {name!r} declares "
+                    f"client_output_limit {want_out} (#1507)"
+                )
+    elif has_declared_limit:
+        return (
+            f"preflight: backend {name!r} declares client limits "
+            f"(context={want_ctx}, output={want_out}), but OpenCode model "
+            f"{model!r} in {config_path} defines no limit block (#1507)"
+        )
+    return None
+
+
 def check_opencode_provider(
     name: str,
     backend: dict[str, Any] | None,
@@ -356,31 +429,10 @@ def check_opencode_provider(
     refusal = _client_effort_refusal(name, backend, provider, models[model_id], model)
     if refusal is not None:
         return refusal
-    # #1066: an output limit as large as the window leaves no room for the
-    # prompt, and the server refuses the request mid-session.
-    limit = (
-        models[model_id].get("limit") if isinstance(models[model_id], dict) else None
-    )
-    if isinstance(limit, dict):
-        ctx, out = limit.get("context"), limit.get("output")
-        if isinstance(ctx, int) and isinstance(out, int) and out >= ctx:
-            return (
-                f"preflight: OpenCode model {model!r} in {config_path} has output "
-                f"limit {out} against context {ctx}; a long session asks for more "
-                "than the window holds and the server refuses it. Set the output "
-                "limit below the context, e.g. 32768 (#1066)"
-            )
-        # #680 finding 4: a row records the backend's `context_tokens`. An
-        # OpenCode window below it compacts or truncates earlier, so the row
-        # would claim a window the client never used.
-        want_ctx = backend.get("context_tokens")
-        if isinstance(ctx, int) and isinstance(want_ctx, int) and ctx < want_ctx:
-            return (
-                f"preflight: OpenCode model {model!r} in {config_path} has context "
-                f"limit {ctx}, but backend {name!r} declares context_tokens "
-                f"{want_ctx}, which every row records. Raise the limit to "
-                f"{want_ctx}, or lower context_tokens to what the client uses (#680)"
-            )
+    if limit_refusal := _client_limits_refusal(
+        name, backend, models[model_id], model, config_path
+    ):
+        return limit_refusal
     options = provider.get("options")
     base = options.get("baseURL") if isinstance(options, dict) else None
     want = _port(str(backend.get("base_url", "")))

@@ -3832,6 +3832,109 @@ def test_check_opencode_client_effort_refuses_unverified_bare_metal_config(tmp_p
     )
 
 
+def test_row_client_limits_and_bare_metal_output_limit_gate(tmp_path, monkeypatch):
+    """#1507: row_client_limits records client_context_limit and client_output_limit
+    for OpenCode only, and bare-metal run.py refuses a mismatched output cap."""
+    backend = {
+        "model": "glm-5.3-flash-hyperflare",
+        "opencode_model": "vllm8888/glm-5.3-flash-hyperflare",
+        "base_url": "http://127.0.0.1:8888/v1",
+        "context_tokens": 262144,
+        "client_output_limit": 32768,
+    }
+    assert run.row_client_limits("opencode", backend) == {
+        "client_context_limit": 262144,
+        "client_output_limit": 32768,
+    }
+    assert run.row_client_limits("claude", backend) == {}
+    assert run.row_client_limits("opencode", {"context_tokens": 262144}) == {}
+
+    cfg = tmp_path / "opencode.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "provider": {
+                    "vllm8888": {
+                        "options": {"baseURL": "http://127.0.0.1:8888/v1"},
+                        "models": {
+                            "glm-5.3-flash-hyperflare": {
+                                "limit": {"context": 262144, "output": 16384},
+                            }
+                        },
+                    }
+                }
+            }
+        )
+    )
+    why = run.check_opencode_client_effort(
+        {"arm": backend}, ["opencode"], config_path=cfg
+    )
+    assert why is not None and "client_output_limit 32768" in why
+
+    cfg.write_text(
+        json.dumps(
+            {
+                "provider": {
+                    "vllm8888": {
+                        "options": {"baseURL": "http://127.0.0.1:8888/v1"},
+                        "models": {
+                            "glm-5.3-flash-hyperflare": {
+                                "limit": {"context": 262144, "output": 32768},
+                            }
+                        },
+                    }
+                }
+            }
+        )
+    )
+    assert (
+        run.check_opencode_client_effort(
+            {"arm": backend}, ["opencode"], config_path=cfg
+        )
+        is None
+    )
+
+    repo, commit = _oracle_repo(tmp_path)
+    monkeypatch.setitem(
+        run.CLIENTS,
+        "opencode",
+        (
+            lambda task, backend, worktree=None: ["sh", "-c", SOLVE],
+            lambda _out, **_: {},
+        ),
+    )
+    monkeypatch.setattr(run, "opencode_major", lambda major=None: 1)
+    row = run.one_trial(
+        {"repo": str(repo), "base_commit": commit},
+        {
+            "name": "seam",
+            "file": "mod.py",
+            "symbol": "target_fn",
+            "tests": [],
+            "test_command": "python3 tests/check.py",
+        },
+        "seam",
+        {
+            "model": "stub",
+            "context_tokens": 262144,
+            "client_effort": "low",
+            "client_output_limit": 32768,
+        },
+        trial=1,
+        workdir=tmp_path / "work",
+        timeout=60,
+        dry_run=False,
+        client="opencode",
+        solutions=tmp_path / "solutions",
+        gates=False,
+        sandbox=False,
+        prepare_env_first=False,
+    )
+    assert row["client_effort"] == "low"
+    assert row["client_context_limit"] == 262144
+    assert row["client_output_limit"] == 32768
+
+
 # --- #1453: a backend with an engine signal stamps the engine-rule floor -----
 
 
