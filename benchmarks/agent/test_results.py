@@ -1110,3 +1110,16 @@ def test_client_effort_is_an_optional_string():
     assert validate(good_row()) == []
     assert validate(good_row(client_effort="low")) == []
     assert any("client_effort" in v for v in validate(good_row(client_effort=1)))
+
+
+def test_client_limits_are_optional_ints():
+    assert (
+        validate(good_row(client_context_limit=262144, client_output_limit=32768)) == []
+    )
+    assert any(
+        "client_context_limit" in v
+        for v in validate(good_row(client_context_limit="262144"))
+    )
+    assert any(
+        "client_output_limit" in v for v in validate(good_row(client_output_limit=True))
+    )
