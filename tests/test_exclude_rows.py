@@ -278,7 +278,7 @@ def test_a_process_check_that_cannot_run_refuses(monkeypatch, failure):
     def boom(*args, **kwargs):
         raise failure
 
-    monkeypatch.setattr(exclude_rows.subprocess, "run", boom)
+    monkeypatch.setattr(subprocess, "run", boom)
     assert exclude_rows._harness_running() is True
 
 
@@ -290,7 +290,7 @@ def test_pgrep_exit_status_is_read(monkeypatch, code, running):
     def fake(*args, **kwargs):
         return subprocess.CompletedProcess(args[0], code, stdout=out, stderr="")
 
-    monkeypatch.setattr(exclude_rows.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     assert exclude_rows._harness_running() is running
 
 

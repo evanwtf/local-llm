@@ -9,6 +9,7 @@ exactly once per reboot and never invents one.
 from __future__ import annotations
 
 import pathlib
+import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts"))
@@ -133,11 +134,11 @@ def _git(monkeypatch, returncode=0, stdout="", exc=None):
     def run(*a, **k):
         if exc:
             raise exc
-        return machine_health.subprocess.CompletedProcess(
+        return subprocess.CompletedProcess(
             a[0] if a else [], returncode, stdout, "fatal: x"
         )
 
-    monkeypatch.setattr(machine_health.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
 
 
 def test_tree_dirty_distinguishes_clean_dirty_and_unknown(monkeypatch):
@@ -148,7 +149,7 @@ def test_tree_dirty_distinguishes_clean_dirty_and_unknown(monkeypatch):
     # git refusing (dubious ownership is exit 128 with empty stdout) is not clean.
     _git(monkeypatch, returncode=128)
     assert machine_health.tree_dirty() is None
-    _git(monkeypatch, exc=machine_health.subprocess.TimeoutExpired("git", 30))
+    _git(monkeypatch, exc=subprocess.TimeoutExpired("git", 30))
     assert machine_health.tree_dirty() is None
 
 

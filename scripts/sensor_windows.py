@@ -29,6 +29,7 @@ import logging
 import pathlib
 import statistics
 import sys
+from typing import Any
 
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parents[1] / "benchmarks" / "agent")
@@ -68,7 +69,9 @@ def read_sensors(path: pathlib.Path) -> list[dict[str, float]]:
     return out
 
 
-def read_windows(path: pathlib.Path, day: dt.date, tz: dt.tzinfo | None = None):
+def read_windows(
+    path: pathlib.Path, day: dt.date, tz: dt.tzinfo | None = None
+) -> list[tuple[str, float, float]]:
     """Parse `tag HH:MM:SS HH:MM:SS` lines into epoch-ms windows.
 
     The file carries local wall clock and no date, so the date comes from the
@@ -98,14 +101,17 @@ def read_windows(path: pathlib.Path, day: dt.date, tz: dt.tzinfo | None = None):
     return windows
 
 
-def summarize(samples, windows):
+def summarize(
+    samples: list[dict[str, float]],
+    windows: list[tuple[str, float, float]],
+) -> list[dict[str, Any]]:
     """Per-window medians and maxima. A window with no samples is reported as
     such rather than omitted -- an empty window is a join failure, and hiding
     it is how a bad join looks like a clean one."""
     report = []
     for tag, start, finish in windows:
         inside = [s for s in samples if start <= s["epoch_ms"] <= finish]
-        entry: dict[str, object] = {
+        entry: dict[str, Any] = {
             "tag": tag,
             "samples": len(inside),
             "minutes": (finish - start) / 60000.0,

@@ -315,7 +315,7 @@ def test_a_spawn_that_cannot_be_recorded_is_stopped_not_leaked(state_dir, monkey
     all-or-nothing.
     """
     spawned: list[int] = []
-    real_popen = unitctl.subprocess.Popen
+    real_popen = subprocess.Popen
 
     def watch(*args, **kwargs):
         proc = real_popen(*args, **kwargs)
@@ -329,7 +329,7 @@ def test_a_spawn_that_cannot_be_recorded_is_stopped_not_leaked(state_dir, monkey
             raise OSError("record write failed")
         return real_write(self, *args, **kwargs)
 
-    monkeypatch.setattr(unitctl.subprocess, "Popen", watch)
+    monkeypatch.setattr(subprocess, "Popen", watch)
     monkeypatch.setattr(pathlib.Path, "write_text", fail_on_record)
     with pytest.raises(OSError, match="record write failed"):
         unitctl.start("probe", ["sleep", "60"], state_dir=state_dir)
@@ -347,14 +347,14 @@ def test_an_interrupt_between_spawn_and_record_does_not_leak(state_dir, monkeypa
     """Ctrl-C is the likeliest way to end a long batch, and it lands here as a
     KeyboardInterrupt -- which is a BaseException, not an Exception."""
     spawned: list[int] = []
-    real_popen = unitctl.subprocess.Popen
+    real_popen = subprocess.Popen
 
     def watch(*args, **kwargs):
         proc = real_popen(*args, **kwargs)
         spawned.append(proc.pid)
         return proc
 
-    monkeypatch.setattr(unitctl.subprocess, "Popen", watch)
+    monkeypatch.setattr(subprocess, "Popen", watch)
     monkeypatch.setattr(
         unitctl, "start_key", lambda pid: (_ for _ in ()).throw(KeyboardInterrupt())
     )
@@ -462,8 +462,8 @@ def test_a_signal_that_cannot_be_sent_keeps_the_record(state_dir, monkeypatch):
         return fake
 
     try:
-        monkeypatch.setattr(unitctl.os, "killpg", refuse(real_killpg))
-        monkeypatch.setattr(unitctl.os, "kill", refuse(real_kill))
+        monkeypatch.setattr(os, "killpg", refuse(real_killpg))
+        monkeypatch.setattr(os, "kill", refuse(real_kill))
         with pytest.raises(OSError):
             unitctl.stop("probe", timeout=0.2, state_dir=state_dir)
         monkeypatch.undo()

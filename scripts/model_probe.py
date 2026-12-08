@@ -27,6 +27,7 @@ import logging
 import pathlib
 import sys
 import urllib.request
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 import logs
@@ -63,7 +64,9 @@ def probes() -> list[tuple[str, str]]:
     return out
 
 
-def ask(base_url: str, model: str, prompt: str, thinking: bool | None) -> dict:
+def ask(
+    base_url: str, model: str, prompt: str, thinking: bool | None
+) -> dict[str, Any]:
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -78,7 +81,8 @@ def ask(base_url: str, model: str, prompt: str, thinking: bool | None) -> dict:
         headers={"Content-Type": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=600) as response:
-        return json.loads(response.read())
+        data: dict[str, Any] = json.loads(response.read())
+        return data
 
 
 def graded(text: str, expected: str) -> bool:

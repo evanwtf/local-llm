@@ -30,6 +30,7 @@ import datetime
 import logging
 import pathlib
 import sys
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
@@ -80,7 +81,7 @@ def _occupant_line() -> str:
     )
 
 
-def _server_lines(servers: list) -> list[str]:
+def _server_lines(servers: list[Any]) -> list[str]:
     if not servers:
         return ["none resident"]
     return [

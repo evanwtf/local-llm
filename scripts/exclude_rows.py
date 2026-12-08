@@ -59,6 +59,7 @@ import logging
 import pathlib
 import subprocess
 import sys
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 sys.path.insert(
@@ -124,7 +125,7 @@ def instant(value: str, what: str) -> datetime.datetime:
 
 
 def selects(
-    row: dict, backend: str | None, since: str | None, until: str | None
+    row: dict[str, Any], backend: str | None, since: str | None, until: str | None
 ) -> bool:
     """Whether this row is in the window being excluded.
 

@@ -12,10 +12,15 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 
+import client_container
 import currency
+import node_image
 import preflight_daily as pd
+
+import logs
 
 DOCKER = "/usr/bin/docker"
 
@@ -59,8 +64,8 @@ def test_a_client_machine_whose_docker_fails_refuses(
     tasks = tmp_path / "tasks.toml"
     tasks.write_text("")
     monkeypatch.setattr(pd, "client_images", lambda: None)
-    monkeypatch.setattr(pd.client_container, "image_pins", lambda *a, **k: None)
-    monkeypatch.setattr(pd.logs, "configure", lambda *a, **k: None)
+    monkeypatch.setattr(client_container, "image_pins", lambda *a, **k: None)
+    monkeypatch.setattr(logs, "configure", lambda *a, **k: None)
     caplog.set_level(logging.INFO, logger=pd.__name__)
     assert pd.main(["--tasks-file", str(tasks)]) == 1
     assert "cannot list the client images" in caplog.text
@@ -158,7 +163,6 @@ def test_the_daily_gate_warns_when_a_pin_lacks_an_upstream_release(tmp_path, cap
 # #1515: a locally built image has no registry. The daily gate used to ask one
 # anyway and refused every `image_source = "local"` backend, every day.
 
-import node_image
 
 _PR_SHA = "6ca1feee4ca275b3c6ddcb3b9fc323b5ffeda1f1"
 _LOCAL = "local/vllm-openai:nightly-5aea30579-pr68387-6ca1feee4"
@@ -323,14 +327,14 @@ def test_the_daily_gate_never_asks_a_registry_about_a_local_image(
         registry.append(ref)
         return currency.Item(ref, "d", "d", "current", "")
 
-    monkeypatch.setattr(pd.currency, "image_item", image_item)
-    monkeypatch.setattr(pd.currency, "engine_release_item", lambda *a: None)
+    monkeypatch.setattr(currency, "image_item", image_item)
+    monkeypatch.setattr(currency, "engine_release_item", lambda *a: None)
     monkeypatch.setattr(pd, "recipe_refusal", lambda *a, **k: None)
     monkeypatch.setattr(pd, "client_images", lambda: set())
-    monkeypatch.setattr(pd.client_container, "image_pins", lambda *a, **k: None)
-    monkeypatch.setattr(pd.logs, "configure", lambda *a, **k: None)
+    monkeypatch.setattr(client_container, "image_pins", lambda *a, **k: None)
+    monkeypatch.setattr(logs, "configure", lambda *a, **k: None)
     monkeypatch.setattr(
-        pd.node_image, "inspect_image", lambda rank, ref: None if rank else _facts()
+        node_image, "inspect_image", lambda rank, ref: None if rank else _facts()
     )
     caplog.set_level(logging.INFO, logger=pd.__name__)
     assert pd.main(["--tasks-file", str(tasks)]) == 1

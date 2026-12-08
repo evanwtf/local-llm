@@ -23,18 +23,19 @@ sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parents[1] / "benchmarks" / "agent")
 )
 
+import stack_agent_report as rep
 import stack_agent_report_191 as sib
 
 
 @pytest.fixture(autouse=True)
 def _restore_stack_agent_report_globals():
     """Restore stack_agent_report's module globals after every _191 test (#1396)."""
-    saved = {name: getattr(sib.rep, name) for name in sib._REP_GLOBALS}
+    saved = {name: getattr(rep, name) for name in sib._REP_GLOBALS}
     try:
         yield
     finally:
         for name, value in saved.items():
-            setattr(sib.rep, name, value)
+            setattr(rep, name, value)
 
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "vault" / "stack_agent_ab.sh"
@@ -174,31 +175,31 @@ def run_report(
 def test_importing_the_sibling_leaves_138_untouched():
     """configure() runs in main(), not at import, so importing this module
     must not move stack_agent_report's own defaults."""
-    assert sib.rep.NEW_BACKEND == "qwen38fnds4kimat"  # #138's default, unset env
-    assert sib.rep.OLD_BACKEND == "qwen38fnds4shim"
+    assert rep.NEW_BACKEND == "qwen38fnds4kimat"  # #138's default, unset env
+    assert rep.OLD_BACKEND == "qwen38fnds4shim"
 
 
 def test_main_restores_138_defaults_on_success_and_void(tmp_path, caplog):
     """#1396: main() must restore stack_agent_report's globals on every exit."""
-    before = {name: getattr(sib.rep, name) for name in sib._REP_GLOBALS}
+    before = {name: getattr(rep, name) for name in sib._REP_GLOBALS}
     code, _ = run_report(tmp_path, full_rows(), caplog)
     assert code == 0
-    assert {name: getattr(sib.rep, name) for name in sib._REP_GLOBALS} == before
+    assert {name: getattr(rep, name) for name in sib._REP_GLOBALS} == before
 
     # Early VOID exit restores globals too.
     rc = sib.main(
         ["--ledger", str(tmp_path / "missing.jsonl"), "--run-dir", str(tmp_path)]
     )
     assert rc == 2
-    assert {name: getattr(sib.rep, name) for name in sib._REP_GLOBALS} == before
+    assert {name: getattr(rep, name) for name in sib._REP_GLOBALS} == before
 
 
 def test_an_unset_environment_is_191():
     sib.configure()
-    assert sib.rep.NEW_BACKEND == NEW_BACKEND
-    assert sib.rep.OLD_BACKEND == OLD_BACKEND
-    assert sib.rep.BACKENDS == {NEW_BACKEND: "new", OLD_BACKEND: "old"}
-    assert sib.rep.check_arms() is None
+    assert rep.NEW_BACKEND == NEW_BACKEND
+    assert rep.OLD_BACKEND == OLD_BACKEND
+    assert rep.BACKENDS == {NEW_BACKEND: "new", OLD_BACKEND: "old"}
+    assert rep.check_arms() is None
 
 
 def test_the_environment_names_the_arms(monkeypatch):
@@ -206,7 +207,7 @@ def test_the_environment_names_the_arms(monkeypatch):
     monkeypatch.setenv("NEW_BACKEND", "qwen38fnmlxserve2")
     monkeypatch.setenv("OLD_BACKEND", "qwen38fnds4kimat2")
     sib.configure()
-    assert sib.rep.BACKENDS == {
+    assert rep.BACKENDS == {
         "qwen38fnmlxserve2": "new",
         "qwen38fnds4kimat2": "old",
     }
@@ -254,9 +255,9 @@ def test_a_task_that_failed_on_one_arm_does_not_pair(tmp_path):
         if r["backend"] == OLD_BACKEND and r["task"] == "task-00":
             r.update(passed=False, solution_empty=False, wall_seconds=400)
     run_dir = write_run_dir(tmp_path)
-    sweeps = sib.rep.sweep_windows(run_dir)
+    sweeps = rep.sweep_windows(run_dir)
     assert sweeps is not None
-    sib.rep.assign(rows, sweeps)
+    rep.assign(rows, sweeps)
     paired = sib.pairs_by_task(sweeps)
     assert "task-00" not in [t for t, _, _ in paired]
     assert len(paired) == 14

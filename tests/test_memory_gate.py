@@ -12,6 +12,7 @@ import io
 import json
 import pathlib
 import sys
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -37,8 +38,8 @@ def _run(monkeypatch, avails, floor=10.0, settle=3, timeout=100.0):
         }
 
     monkeypatch.setattr(memory_gate, "_meminfo", fake_meminfo)
-    monkeypatch.setattr(memory_gate.time, "sleep", lambda *_: None)
-    monkeypatch.setattr(memory_gate.time, "monotonic", lambda: 0.0)  # never times out
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+    monkeypatch.setattr(time, "monotonic", lambda: 0.0)  # never times out
     out = io.StringIO()
     ok = memory_gate.gate(floor, timeout, 0.0, settle, out=out)
     lines = [json.loads(x) for x in out.getvalue().splitlines()]
@@ -64,8 +65,8 @@ def test_a_reading_below_the_floor_resets_the_count(monkeypatch):
 
 def test_timeout_when_the_floor_is_never_reached(monkeypatch):
     times = iter([0.0, 1.0, 2.0, 3.0, 99.0])
-    monkeypatch.setattr(memory_gate.time, "monotonic", lambda: next(times))
-    monkeypatch.setattr(memory_gate.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(time, "monotonic", lambda: next(times))
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
     monkeypatch.setattr(
         memory_gate,
         "_meminfo",
@@ -150,7 +151,7 @@ def test_vm_stat_missing_optional_counters_count_as_zero():
 
 
 def test_meminfo_uses_vm_stat_on_darwin(monkeypatch):
-    monkeypatch.setattr(memory_gate.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(
         memory_gate, "_darwin_sources", lambda: (VM_STAT_M5, MEMSIZE_M5)
     )

@@ -205,10 +205,11 @@ def _fan(action: str) -> dict[str, object] | None:
         )
         return None
     try:
-        return json.loads(got.stdout)
+        parsed = json.loads(got.stdout)
     except json.JSONDecodeError:
         logger.error("fancontrol %s printed non-JSON: %s", action, got.stdout[:200])
         return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def fan_status() -> dict[str, object] | None:

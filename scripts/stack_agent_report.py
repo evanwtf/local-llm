@@ -621,7 +621,7 @@ def void_checks(
             failures.append(f"sweep {tag} has {n} rows, expected {EXPECTED_PER_SWEEP}")
     if leftover:
         failures.append(f"{len(leftover)} rows fit no sweep window or backend")
-    by_arm: dict[str, set] = {}
+    by_arm: dict[str, set[str | None]] = {}
     for s in sweeps:
         by_arm.setdefault(s.arm, set()).update(r.get("task") for r in s.rows)
     if len(by_arm) == 2 and by_arm["new"] != by_arm["old"]:

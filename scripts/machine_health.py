@@ -34,6 +34,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 import service_claim
@@ -170,7 +171,7 @@ def tree_dirty() -> str | None:
     return proc.stdout.strip()
 
 
-def lock_state() -> dict | None:
+def lock_state() -> dict[str, Any] | None:
     if not LOCK.exists():
         return None
     try:
@@ -209,7 +210,7 @@ def boot_id() -> str | None:
         return None
 
 
-def boot_state() -> dict:
+def boot_state() -> dict[str, Any]:
     """Whether the machine rebooted since this was last called.
 
     A reboot between turns wipes every server, the run lock's pid, and the
@@ -315,7 +316,9 @@ def check(intent: str = "server") -> list[str]:
     return problems
 
 
-def confirm(pid: int, log: pathlib.Path | None, timeout: float, quiet: float) -> dict:
+def confirm(
+    pid: int, log: pathlib.Path | None, timeout: float, quiet: float
+) -> dict[str, Any]:
     """Did it actually start? Alive AND making progress, or say why not.
 
     A spawned process is not a working one. This waits for evidence of both

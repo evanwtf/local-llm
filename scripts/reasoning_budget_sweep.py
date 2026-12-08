@@ -37,6 +37,7 @@ import pathlib
 import sys
 import time
 import urllib.request
+from typing import Any
 
 DEFAULT_MAX_TOKENS = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192]
 # A prompt that needs a little reasoning but has a short correct answer, so a
@@ -47,7 +48,7 @@ DEFAULT_PROMPT = (
 )
 
 
-def classify_response(data: dict) -> dict:
+def classify_response(data: dict[str, Any]) -> dict[str, Any]:
     """Reduce one chat/completions response to the fields the sweep compares.
 
     ``content_empty`` is the finding: the model produced no answer. Reasoning is
@@ -79,7 +80,7 @@ def classify_response(data: dict) -> dict:
 
 def _post(
     base_url: str, model: str, prompt: str, max_tokens: int, thinking: bool
-) -> dict:
+) -> dict[str, Any]:
     body = json.dumps(
         {
             "model": model,
@@ -95,7 +96,8 @@ def _post(
         headers={"Content-Type": "application/json", "Authorization": "Bearer local"},
     )
     with urllib.request.urlopen(req, timeout=600) as r:
-        return json.loads(r.read())
+        data: dict[str, Any] = json.loads(r.read())
+        return data
 
 
 def main(argv: list[str] | None = None) -> int:

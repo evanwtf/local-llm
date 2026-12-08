@@ -33,6 +33,7 @@ import shutil
 import sys
 import tomllib
 from collections.abc import Callable
+from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
@@ -50,7 +51,7 @@ logger = logging.getLogger(__name__)
 
 
 def targets(
-    cfg: dict, run: currency.Runner = currency._run
+    cfg: dict[str, Any], run: currency.Runner = currency._run
 ) -> tuple[set[pathlib.Path], set[str]]:
     """The recipe checkouts present here and the registry images to check.
 
@@ -93,7 +94,7 @@ class LocalImage:
     pins: set[str] = dataclasses.field(default_factory=set)
 
 
-def local_images(cfg: dict) -> dict[str, LocalImage]:
+def local_images(cfg: dict[str, Any]) -> dict[str, LocalImage]:
     """Each `image_source = "local"` image whose checkout is here (#1515).
 
     Such an image has no registry, so asking one for its digest refused every
@@ -142,7 +143,7 @@ def local_image_refusals(
     return refusals
 
 
-def recipe_pins(cfg: dict) -> dict[pathlib.Path, set[str]]:
+def recipe_pins(cfg: dict[str, Any]) -> dict[pathlib.Path, set[str]]:
     """Each recipe checkout's pins, from the live backends that declare one.
 
     One checkout can serve a pinned backend and an unpinned one, as

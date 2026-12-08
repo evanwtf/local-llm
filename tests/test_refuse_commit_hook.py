@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import platform
 import re
 import subprocess
 import sys
@@ -144,7 +145,7 @@ def _a_pid_that_is_gone() -> int:
 def test_main_refuses_during_a_live_run(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("LOCAL_LLM_ALLOW_COMMIT_DURING_RUN", raising=False)
     monkeypatch.setattr(refuse, "LOCK_PATH", lock_file(tmp_path, held_by(os.getpid())))
-    monkeypatch.setattr(refuse.platform, "node", lambda: HOSTNAME)
+    monkeypatch.setattr(platform, "node", lambda: HOSTNAME)
     assert refuse.main() == 1
 
 
@@ -154,7 +155,7 @@ def test_main_allows_a_commit_on_an_idle_machine(monkeypatch, tmp_path) -> None:
     # Also control the legacy census (#242), or this test reads the real repo's
     # checkout and would flip if a stray .run-lock.json ever sat there.
     monkeypatch.setattr(refuse, "_legacy_lock_paths", lambda: [tmp_path / "nope.json"])
-    monkeypatch.setattr(refuse.platform, "node", lambda: HOSTNAME)
+    monkeypatch.setattr(platform, "node", lambda: HOSTNAME)
     assert refuse.main() == 0
 
 
@@ -166,7 +167,7 @@ def test_main_refuses_while_a_legacy_lock_exists(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(refuse, "LOCK_PATH", tmp_path / "absent.json")  # canonical free
     legacy = lock_file(tmp_path, held_by(os.getpid()))
     monkeypatch.setattr(refuse, "_legacy_lock_paths", lambda: [legacy])
-    monkeypatch.setattr(refuse.platform, "node", lambda: HOSTNAME)
+    monkeypatch.setattr(platform, "node", lambda: HOSTNAME)
     assert refuse.main() == 1
 
 
@@ -178,7 +179,7 @@ def test_the_override_bypasses_a_legacy_lock(monkeypatch, tmp_path) -> None:
         "_legacy_lock_paths",
         lambda: [lock_file(tmp_path, held_by(os.getpid()))],
     )
-    monkeypatch.setattr(refuse.platform, "node", lambda: HOSTNAME)
+    monkeypatch.setattr(platform, "node", lambda: HOSTNAME)
     assert refuse.main() == 0
 
 
@@ -229,7 +230,7 @@ def test_the_override_still_works_during_a_live_run(monkeypatch, tmp_path) -> No
     possible, and it must be explicit."""
     monkeypatch.setenv("LOCAL_LLM_ALLOW_COMMIT_DURING_RUN", "1")
     monkeypatch.setattr(refuse, "LOCK_PATH", lock_file(tmp_path, held_by(os.getpid())))
-    monkeypatch.setattr(refuse.platform, "node", lambda: HOSTNAME)
+    monkeypatch.setattr(platform, "node", lambda: HOSTNAME)
     assert refuse.main() == 0
 
 
@@ -246,7 +247,7 @@ def test_the_refusal_names_the_run_and_the_stake(monkeypatch, tmp_path, caplog) 
     """
     monkeypatch.delenv("LOCAL_LLM_ALLOW_COMMIT_DURING_RUN", raising=False)
     monkeypatch.setattr(refuse, "LOCK_PATH", lock_file(tmp_path, held_by(os.getpid())))
-    monkeypatch.setattr(refuse.platform, "node", lambda: HOSTNAME)
+    monkeypatch.setattr(platform, "node", lambda: HOSTNAME)
     with caplog.at_level("ERROR", logger=refuse.logger.name):
         refuse.main()
     out = caplog.text

@@ -33,6 +33,7 @@ import os
 import pathlib
 import sys
 import tempfile
+from collections.abc import Iterator
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 for sub in ("scripts", "scripts/lib", "benchmarks/agent"):
@@ -72,7 +73,7 @@ def hostile_base() -> dict[str, str]:
 
 
 @contextlib.contextmanager
-def hostile_env():
+def hostile_env() -> Iterator[None]:
     """Swap os.environ for the controlled base, restoring it afterwards."""
     saved = dict(os.environ)
     base = {

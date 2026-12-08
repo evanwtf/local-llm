@@ -9,7 +9,9 @@ and a version string parsed differently on one architecture than the other.
 from __future__ import annotations
 
 import pathlib
+import platform
 import re
+import subprocess
 
 import build_client_image as mod
 
@@ -79,9 +81,9 @@ def test_build_pulls_the_base_and_skips_the_cache(monkeypatch, tmp_path):
 
     def run(argv, **_):
         seen.append(argv)
-        return mod.subprocess.CompletedProcess(argv, 0)
+        return subprocess.CompletedProcess(argv, 0)
 
-    monkeypatch.setattr(mod.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     assert mod.build("t:1", tmp_path) == 0
     assert seen[0][:2] == ["docker", "build"]
     assert "--pull" in seen[0]
@@ -120,7 +122,7 @@ def _fake_docker(monkeypatch, *, smoke_failures):
 
     def run(argv, **_):
         calls.append(argv)
-        return mod.subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
 
     def build(tag, context=None):
         calls.append(["build", tag])
@@ -138,7 +140,7 @@ def _fake_docker(monkeypatch, *, smoke_failures):
         "machine": "x86_64",
         "ripgrep": f"ripgrep {mod.PINS['ripgrep']} (rev 1)",
     }
-    monkeypatch.setattr(mod.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(mod, "build", build)
     monkeypatch.setattr(mod, "inspect", lambda tag: seen)
     monkeypatch.setattr(mod, "tool_smoke", smoke)

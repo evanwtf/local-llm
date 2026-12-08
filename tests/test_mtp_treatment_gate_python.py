@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import mtp_treatment_gate as gate
+import unitctl
 from source_text import code_of
 
 SHELL = ROOT / "vault" / "mtp_treatment_gate.sh"
@@ -195,13 +196,13 @@ def test_the_dumping_shim_is_restored_even_when_the_payload_is_empty(
 
 def test_the_replay_shim_carries_the_dump_variable(monkeypatch, tmp_path) -> None:
     seen: dict[str, object] = {}
-    monkeypatch.setattr(gate.unitctl, "stop", lambda *a, **k: "stopped")
+    monkeypatch.setattr(unitctl, "stop", lambda *a, **k: "stopped")
     monkeypatch.setattr(
-        gate.unitctl,
+        unitctl,
         "start",
         lambda name, cmd, **kw: seen.update(kw) or _FakeUnit(),
     )
-    monkeypatch.setattr(gate.unitctl, "read", lambda *a, **k: None)
+    monkeypatch.setattr(unitctl, "read", lambda *a, **k: None)
     # Nothing on the port: a port that answers while the unit record is empty
     # is a foreign shim, which is a different test.
     monkeypatch.setattr(gate, "port_answers", lambda *a, **k: False)
@@ -214,11 +215,11 @@ def test_the_replay_shim_carries_the_dump_variable(monkeypatch, tmp_path) -> Non
 def test_a_plain_shim_carries_no_dump_variable(monkeypatch, tmp_path) -> None:
     """Every stage but replay must leave SHIM_DUMP alone."""
     seen: dict[str, object] = {}
-    monkeypatch.setattr(gate.unitctl, "stop", lambda *a, **k: "stopped")
+    monkeypatch.setattr(unitctl, "stop", lambda *a, **k: "stopped")
     monkeypatch.setattr(
-        gate.unitctl, "start", lambda name, cmd, **kw: seen.update(kw) or _FakeUnit()
+        unitctl, "start", lambda name, cmd, **kw: seen.update(kw) or _FakeUnit()
     )
-    monkeypatch.setattr(gate.unitctl, "read", lambda *a, **k: None)
+    monkeypatch.setattr(unitctl, "read", lambda *a, **k: None)
     monkeypatch.setattr(gate, "port_answers", lambda *a, **k: False)
     monkeypatch.setattr(gate, "_wait_for_port", lambda *a, **k: True)
     with gate.shim(tmp_path / "s.log"):
@@ -248,8 +249,8 @@ def test_the_foreign_refusal_names_the_pid(monkeypatch, tmp_path) -> None:
     on the port has to go find it themselves, and a refusal they cannot act on
     gets overridden rather than obeyed."""
     monkeypatch.setattr(gate, "port_answers", lambda *a, **k: True)
-    monkeypatch.setattr(gate.unitctl, "read", lambda *a, **k: None)
-    monkeypatch.setattr(gate.unitctl, "state", lambda *a: gate.unitctl.STOPPED)
+    monkeypatch.setattr(unitctl, "read", lambda *a, **k: None)
+    monkeypatch.setattr(unitctl, "state", lambda *a: unitctl.STOPPED)
     monkeypatch.setattr(gate, "port_holder", lambda _p: 5150)
     with pytest.raises(gate.Refusal, match="pid 5150"), gate.shim(tmp_path / "s.log"):
         pass
@@ -259,8 +260,8 @@ def test_an_unidentifiable_holder_still_refuses(monkeypatch, tmp_path) -> None:
     """`lsof` can fail or be absent. Not knowing whose process it is, is not a
     reason to start beside it."""
     monkeypatch.setattr(gate, "port_answers", lambda *a, **k: True)
-    monkeypatch.setattr(gate.unitctl, "read", lambda *a, **k: None)
-    monkeypatch.setattr(gate.unitctl, "state", lambda *a: gate.unitctl.STOPPED)
+    monkeypatch.setattr(unitctl, "read", lambda *a, **k: None)
+    monkeypatch.setattr(unitctl, "state", lambda *a: unitctl.STOPPED)
     monkeypatch.setattr(gate, "port_holder", lambda _p: None)
     with (
         pytest.raises(gate.Refusal, match="unidentified"),
@@ -302,8 +303,8 @@ def test_a_foreign_shim_is_refused_not_killed(monkeypatch, tmp_path) -> None:
     We do not signal a process this project did not start (#252, #253), and we
     cannot restore a shim we did not start either."""
     monkeypatch.setattr(gate, "port_answers", lambda *a, **k: True)
-    monkeypatch.setattr(gate.unitctl, "read", lambda *a, **k: None)
-    monkeypatch.setattr(gate.unitctl, "state", lambda *a: gate.unitctl.STOPPED)
+    monkeypatch.setattr(unitctl, "read", lambda *a, **k: None)
+    monkeypatch.setattr(unitctl, "state", lambda *a: unitctl.STOPPED)
     with (
         pytest.raises(gate.Refusal, match="did not start"),
         gate.shim(tmp_path / "s.log"),
@@ -337,7 +338,7 @@ def test_the_counter_variable_is_exported(monkeypatch, tmp_path) -> None:
     )
     # --logdir keeps the driver out of the real ~/bench-logs.
     gate.main(["treated", "--logdir", str(tmp_path / "logs")])
-    assert gate.os.environ["DS4_MTP_TIMING"] == "1"
+    assert os.environ["DS4_MTP_TIMING"] == "1"
 
 
 # --- what the port must not have brought across ------------------------------
@@ -367,7 +368,7 @@ def _null_context(*args, **kwargs):
 
 def _wire_shim(monkeypatch) -> list[str]:
     events: list[str] = []
-    monkeypatch.setattr(gate.unitctl, "read", lambda *a, **k: None)
+    monkeypatch.setattr(unitctl, "read", lambda *a, **k: None)
     monkeypatch.setattr(gate, "port_answers", lambda *a, **k: False)
     monkeypatch.setattr(gate, "_wait_for_port", lambda *a, **k: True)
 
@@ -379,8 +380,8 @@ def _wire_shim(monkeypatch) -> list[str]:
         events.append("shim-stop")
         return "stopped"
 
-    monkeypatch.setattr(gate.unitctl, "start", start)
-    monkeypatch.setattr(gate.unitctl, "stop", stop)
+    monkeypatch.setattr(unitctl, "start", start)
+    monkeypatch.setattr(unitctl, "stop", stop)
     return events
 
 
