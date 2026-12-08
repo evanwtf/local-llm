@@ -20,6 +20,11 @@ wrong, and each cost a failed start on 2026-10-24 (#1095):
         -- --port 8888 --name GLM-5.3-Flash-EXL3 --context 262144 --parallel 4
     uv run python scripts/tensorfold_native_two_node.py stop --name glm
 
+From v1.3.5 (#1496), ranks are placed with `--tp`, `--rank`, `--master` and
+`--master-port` (1.4.0 refuses the older `TF_GLM_WORLD` and `TF_GLM_RANK`
+variables). `start` checks `<binary> --version` and keeps the `TF_GLM_*` +
+`NCCL_COMM_ID` environment fallback only for releases older than 1.3.5.
+
 From v1.3.8 (#1512), ranks on two hosts prove a shared key first. Each rank
 gets `TF_RANK_SECRET_FILE=~/.config/tensorfold/rank.key` on its own host, and
 `start` refuses unless that file passes TensorFold's rule on both nodes.
@@ -33,6 +38,7 @@ from __future__ import annotations
 import argparse
 import logging
 import pathlib
+import re
 import shlex
 import stat
 import subprocess
@@ -77,26 +83,66 @@ RANK_SECRET_MIN_BYTES = 32
 RANK_SECRET_MAX_BYTES = 4096
 #: Seconds the key check may take on one host.
 KEY_CHECK_TIMEOUT_S = 20
+#: First TensorFold release whose CUDA launch accepts --tp/--rank/--master/--master-port (#1496).
+FLAGS_SINCE = (1, 3, 5)
+_VERSION_RE = re.compile(r"\b(\d+)\.(\d+)\.(\d+)\b")
 
 
-def rank_env(rank: int, nccl_dir: str) -> dict[str, str]:
+def parse_version(text: str) -> tuple[int, int, int] | None:
+    """Extract major.minor.patch from `<binary> --version` output, or None."""
+    m = _VERSION_RE.search(text)
+    if m is None:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+def binary_version(
+    binary: str, run: worker_claim.Runner | None = None
+) -> tuple[int, int, int] | None:
+    """Read `<binary> --version` via `run`; return None if it fails or is unparseable."""
+    run = run or runner
+    status, out, err = run([binary, "--version"], KEY_CHECK_TIMEOUT_S)
+    if status != 0:
+        return None
+    return parse_version(out or err)
+
+
+def uses_rank_flags(binary: str, run: worker_claim.Runner | None = None) -> bool:
+    """True when `binary` takes --tp/--rank/--master/--master-port (>= 1.3.5 or unknown)."""
+    ver = binary_version(binary, run=run)
+    if ver is None:
+        logger.warning(
+            "could not read version from %s --version; using --tp/--rank/--master",
+            binary,
+        )
+        return True
+    return ver >= FLAGS_SINCE
+
+
+def rank_env(
+    rank: int, nccl_dir: str, *, use_rank_flags: bool = True
+) -> dict[str, str]:
     """The environment one rank needs. Both ranks name rank 0's address.
 
     A value that starts with `$HOME/` is expanded by the rank host's shell
-    (see `_assign`); every other value is literal.
+    (see `_assign`); every other value is literal. Releases older than 1.3.5
+    still receive TF_GLM_WORLD, TF_GLM_RANK and NCCL_COMM_ID; 1.3.5+ derive
+    them from --tp/--rank/--master/--master-port (and 1.4.0 refuses TF_GLM_*).
     """
-    return {
+    env = {
         "TENSORFOLD_NO_UPDATE_CHECK": "1",
         "HF_HUB_OFFLINE": "1",
         "LD_LIBRARY_PATH": nccl_dir,
-        "TF_GLM_WORLD": "2",
-        "TF_GLM_RANK": str(rank),
-        "NCCL_COMM_ID": f"{HEAD_IP}:{COMM_PORT}",
         "NCCL_SOCKET_IFNAME": IFACES,
         "NCCL_IB_HCA": IB_HCAS,
         "NCCL_IB_GID_INDEX": str(IB_GID_INDEX),
         RANK_SECRET_ENV: "$HOME/" + RANK_SECRET_REL,
     }
+    if not use_rank_flags:
+        env["TF_GLM_WORLD"] = "2"
+        env["TF_GLM_RANK"] = str(rank)
+        env["NCCL_COMM_ID"] = f"{HEAD_IP}:{COMM_PORT}"
+    return env
 
 
 def _assign(key: str, value: str) -> str:
@@ -108,12 +154,35 @@ def _assign(key: str, value: str) -> str:
 
 
 def rank_command(
-    *, rank: int, binary: str, nccl_dir: str, model: str, serve_args: list[str]
+    *,
+    rank: int,
+    binary: str,
+    nccl_dir: str,
+    model: str,
+    serve_args: list[str],
+    use_rank_flags: bool = True,
 ) -> str:
     """The shell line for one rank. Rank 0 listens on every address."""
-    env = " ".join(_assign(k, v) for k, v in rank_env(rank, nccl_dir).items())
+    env = " ".join(
+        _assign(k, v)
+        for k, v in rank_env(rank, nccl_dir, use_rank_flags=use_rank_flags).items()
+    )
     host = "0.0.0.0" if rank == 0 else "127.0.0.1"
-    argv = [binary, "serve", model, *serve_args, "--host", host]
+    rank_args = (
+        [
+            "--tp",
+            "2",
+            "--rank",
+            str(rank),
+            "--master",
+            HEAD_IP,
+            "--master-port",
+            str(COMM_PORT),
+        ]
+        if use_rank_flags
+        else []
+    )
+    argv = [binary, "serve", model, *serve_args, *rank_args, "--host", host]
     return f"{env} timeout {LIFETIME_S} {shlex.join(argv)}"
 
 
@@ -208,6 +277,7 @@ def start(args: argparse.Namespace) -> int:
         "nccl_dir": args.nccl_dir,
         "model": args.model,
         "serve_args": args.serve_args,
+        "use_rank_flags": uses_rank_flags(args.binary),
     }
     head = detached(
         rank_command(rank=0, **common), args.log_dir + f"/{args.name}-rank0.log",
