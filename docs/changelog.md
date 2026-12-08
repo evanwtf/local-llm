@@ -25,6 +25,83 @@ picks in `RECOMMENDATIONS.md`, and the current queue from
 
 ---
 
+## v1.3.0 — 2026-12-08
+
+The first release since v1.2.0 (2026-10-03), spanning 526 commits (531 merged
+pull requests). It moves the two-Spark cluster pick to DeepSeek-V4.1-Flash-1017,
+caps both Sparks' GPU clocks at 1,900 MHz, adds local video generation and
+rewritten cluster monitoring, hardens the OpenCode 2.x harness, and locks every
+non-test Python module at `mypy --strict`.
+
+**Two-Spark picks and model screens.** The all-around cluster pick is now
+DeepSeek-V4.1-Flash-1017 EXL3 2.7 bpw (0xSero) on vLLM + ExLlamaV3
+(`sudoingX/dgx-spark-deepseek-v41 @cc59c360`): 41/41 replay and hard-set trials
+in 4,782.4 s with 369/380 hidden tests (97.1%, 17/20 tasks whole; #1160), and
+42/42 in 4,135.6 s (386/390 hidden tests) under the 1,900 MHz clock cap (#1348).
+GLM-5.3-Flash EXL3 on TensorFold v0.6.0 stays the fast option (42/42 replay +
+hard in 4,358.7 s, 284/390 hidden tests = 72.8%; 30/30 standard set in 266.6 s
+uncapped and 256.6 s capped against DeepSeek's 504.4 s; #1095). DeepSeek-1017
+EXL3-EAQ-v1 on TensorFold reached 361/361 (100.0%) hidden tests on completed
+trials (38/42 in 6,226.4 s; #1168), and DeepSeek-V4-Flash-Vision-Exp covers
+image input (#1097). On the standard set, Inkling 2 Mini NVFP4 on vLLM main
+(`c32251b5d`) posted the fastest 3-run median sum at 210.5 s over 90/90 trials
+(#1438, #1458) with 42/42 visible and 279/390 hidden tests on replay + hard
+(#1448). GLM-5.3-Flash FP4 on NVIDIA Hyperflare v0.7.1 improved from v0.3.2's
+363.3 s (#1459) to 323.1 s across 30/30 trials (88.9% of v0.3.2; 131.5% of rank
+3's 245.7 s; #1548). Additional candidates screened: stock TensorFold 1.3.4
+(#1469), stock vLLM v0.34.0 (#1011), Ling-3.1-flash-1019 (#1309), Ling-3.2-air
+FP8 (#1505), HY4 Flash NVFP4 (#1503), and a single-GB10 TensorFold v1.4.0 CUDA
+smoke on Qwen4-35B-A3B TFQ 4.60 (#1624). Single-Spark testing closed 2026-10-23
+(#1289).
+
+**1,900 MHz GPU clock cap.** Fixed-work clock sweeps across both Sparks
+established a persistent 1,900 MHz boot cap with power, fan, and temperature
+evidence (#1319). Re-running the standard set under the cap confirmed every
+trial passed and the ranking held: GLM-5.3 stayed flat (256.6 s vs 266.6 s
+uncapped) while DeepSeek-1017 rows ran up to about 10% longer (#1334).
+
+**Video generation on the cluster.** Built `scripts/videogen/` end-to-end:
+prompt sets, blind judge folders with validated score ingest and media-in-repo
+guards (#1404, #1406, #1416, #1565), a token-gated LAN gallery (#1413),
+Prometheus textfile metrics, always-loaded systemd services for FastWan (#1559)
+and Wan2.2-A14B (#1592) paired with a worker-node LLM prompt rewriter (#1566,
+#1567), automatic best-of-N clip judging (#1578, #1583), and frozen
+A14B-vs-FastWan evaluation plumbing (#1585).
+
+**Heartbeat, monitoring, and cluster safety.** Rewrote the cluster heartbeat to
+surface always-loaded video units with readiness probes and timed operator-stop
+quieting (#1569, #1575, #1579, #1588, #1620), numbered `Needs you` and list
+`Next` fields (#1614), and 24-hour inlet temperature lookback (#1616, #1617).
+Added loopback-only, token-gated `sparkDash` on the head and declared it on
+`env.samplers` (#1206, #1530). Hardened two-node claims, worker-GPU detection,
+and launcher-claim handoff (`node_claims.held`; #1572, #1669), TensorFold TP=2
+rank-key checks on both nodes (#1496, #1621), FlashInfer autotune kernel digest
+recording (#1522), worker-commit drift checks (`worker_claim.py --check-rev`;
+#1632), and unified multi-harness operator handoff docs (#1633).
+
+**Harness, client, and NeMo Gym comparison.** Migrated to OpenCode 2.x
+(`--standalone`, now at 2.4.5 with uv 0.13.13; #1086, #1304, #1548) and
+defaulted `--targets` to `sandbox` (#146). Added OpenCode output-cap checks
+(#1507), a per-call client-side TTFT proxy (#1611), hung-engine watchdog
+detection (#1546), Hyperflare provenance and effort guards (#1529),
+`/entrypoint.sh` container matching (#1537), DSML/tool-envelope transcript
+auditing (#1400), partial-work extraction on timeouts (#1221), and Harbor / NeMo
+Gym task export and comparison tooling (#1599, #1600, #1603, #1609). Closed both
+v1.2.0 provenance gaps: containerized vLLM versions now read from the serving
+container (#904, #1045) and TensorFold revisions read from image labels
+(`org.tensorfold.revision` / `tf.ref`; #1358, #1401).
+
+**Workflow, CI, and static typing.** Switched to squash-only PR merges and
+refused live benchmark runs off `main` (#1281). Added CI/pre-commit `mypy`
+gating (#950) and locked all 232 non-test module override entries (256 modules,
+0 non-test strict errors across 591 source files; #947 Steps 1 & 2, #1674).
+Added standard pre-commit safety hooks and gitleaks (#1628), pinned Python
+`>=3.12` / `.python-version` `3.13` (#1627), unified `release.yml` to call
+`test.yml` as a reusable workflow before publishing (#1629), and tracked
+TensorRT-LLM `nvcr.io` release candidates in currency checks (#1475).
+
+---
+
 ## v1.2.0 — 2026-10-03
 
 The coding-agent test on the two-Spark cluster is done for now (operator,
