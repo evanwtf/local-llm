@@ -4852,6 +4852,52 @@ recipe_dir = "~/git/hyperflare-inference-1459"
 recipe_pin = "d4a30dc0"
 recipe_pin_reason = "Hyperflare v0.3.2 (c0c4f798), the release #1459 names (RoCE and strict-tools fixes), plus one local commit of hardware/Cortex-X925-128GB-GB10-x2/hyperflare/1459-skip-zero-preferred-cluster.patch (driver 580 rejects an all-zero launch attribute 11); a later release is a new arm"
 
+# #1548 (operator approved 2026-12-07): re-screen #1459's hiroshiya GLM-5.3-Flash FP4 TP2 package
+# on NVIDIA/hyperflare-inference v0.7.1 (a26066428056497a00239602494319bb348341d1, released
+# 2026-12-07T21:25:36-0500), which brings the v0.4.0–v0.7.1 collective, RoCE, scheduling, startup,
+# and page-cache changes (including PR #482 chunked concurrent all-reduce, PR #557/#558 prepared
+# all-to-all, PR #712 ConnectX-7 hairpin defaults, PR #726 overlapped zero-copy startup, PR #772
+# post-verification page-cache release, and PR #780 metadata-only legacy-core review).
+# Weights: the same #1459 package already on both Sparks,
+# ~/models/hiroshiya--GLM-5.3-Flash-HYPERFLARE-GB10-TP2-0f14c1c5e4/glm-5.3-flash-hyperflare-gb10-tp2.safetensors
+# (verified by v0.7.1 `flare inspect`: 4 signatures verified, resident).
+# Driver 580.178.04 still rejects an all-zero launch attribute 11 on stock v0.7.1
+# (`cuGraphKernelNodeSetAttribute failed (1, CUDA_ERROR_INVALID_VALUE)` in Prepare execution,
+# verified live 2026-12-07). Local commit f95c6d6f665f1606aef933d43b4fa4010b7304bc on branch
+# `local/1548-v0.7.1` applies the same 4-line skip from
+# hardware/Cortex-X925-128GB-GB10-x2/hyperflare/1548-v0.7.1-skip-zero-preferred-cluster.patch
+# on both Sparks (built with rustc/cargo 1.99.1 at ~/git/hyperflare-inference-v071; matching
+# sha256 33a918c96f15b2b9b93a86b5b5fafad9cb61864359accf51d971ed9b96a512c1 on both nodes).
+# Smoke, 2026-12-07 (both Sparks, low): KV pool 5,298,176 tokens per GPU (16.9 GiB, up from
+# 15.4 GiB on v0.3.2 thanks to PR #772 page-cache release), 2-rail direct RoCE (rocep1s0f1,
+# roceP2p1s0f0). Three checked answers (391 in 0.75 s, Canberra in 0.39 s, s[::-1] in 2.48 s),
+# all finish_reason=stop. Reasoning effort check (3 seeds each on 17*23): top-level
+# `reasoning_effort: low` and `chat_template_kwargs.reasoning_effort: low` gave identical
+# reasoning token counts (2/7/2 vs 8/43/40 omitted). Plain and strict:true tool calls both
+# finished tool_calls with {"city":"Paris"} (0.78 s / 0.59 s). Sustained 6,000-token decode
+# finished in 134.87 s (44.49 tok/s, 40 reasoning tokens); MemAvailable 7.31 GiB (head) and
+# 8.87 GiB (worker), earlyoom active on both.
+[backend.glm53ffp4hyperflarev071dual2xrc]
+description = "#1548: GLM-5.3-Flash FP4 as hiroshiya's prepared NVIDIA Hyperflare package for two GB10s (hiroshiya/GLM-5.3-Flash-HYPERFLARE-GB10-TP2 @0f14c1c5e4; 167.5 GiB, signed by hiroshiya) on Hyperflare v0.7.1 (a2606642) plus one local commit f95c6d6f (skip an all-zero launch attribute 11 that driver 580 rejects), TP2 over 2-rail direct RoCE without NCCL, both Sparks. Core defaults (4 requests, 1,048,576 context, 4,096 prefill chunks, MTP up to 5 drafts, 16.9 GiB / 5.30M-token KV pool, temperature 1, top_p 0.95). reasoning_effort low sent per request by the client (verified equivalent for top-level and chat_template_kwargs). Served as glm-5.3-flash-hyperflare on :8888. REMOTE CLIENT; OpenCode context 262,144 and output 32,768"
+tier = "gb10-spark-x2"
+base_url = "http://127.0.0.1:8888"
+auth_token = "local"
+engine = "hyperflare"
+engine_runtime = "source"
+model = "glm-5.3-flash-hyperflare"
+active_params_b = 18
+aider_model = "openai/glm-5.3-flash-hyperflare"
+opencode_model = "flare8888/glm-5.3-flash-hyperflare"
+client_effort = "low"
+context_tokens = 262144
+client_output_limit = 32768
+topology = "remote"
+smoke_protocol = "openai"
+engine_tree = "~/git/hyperflare-inference-v071"
+recipe_dir = "~/git/hyperflare-inference-v071"
+recipe_pin = "f95c6d6f"
+recipe_pin_reason = "Hyperflare v0.7.1 (a2606642), the latest release for the #1548 re-screen, plus one local commit of hardware/Cortex-X925-128GB-GB10-x2/hyperflare/1548-v0.7.1-skip-zero-preferred-cluster.patch (driver 580 rejects an all-zero launch attribute 11); a later release is a new arm"
+
 # #1505 (lead from the DGX source sweep, 2026-11-26; download approved to 300 GB free per node):
 # inclusionAI's Ling-3.2-air, a hybrid-linear MoE VLM (35 KDA + 7 gated MLA layers, 512 routed
 # experts, 8 active; 124B total, 5.5B active), as the lab's own FP8 (e4m3, 128x128 blocks):
