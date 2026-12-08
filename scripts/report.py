@@ -86,6 +86,8 @@ def cells(rows, backends, client="opencode"):
                 key[1],
                 len(kept),
             )
+        if cache_warn := results.autotune_cache_mismatch(kept):
+            logger.warning("%s %s: %s (#1522)", key[0], key[1], cache_warn)
         got[key] = kept
     return got
 

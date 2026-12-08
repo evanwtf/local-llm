@@ -198,3 +198,33 @@ def test_consistent_known_cell_does_not_warn(caplog) -> None:
     with caplog.at_level(logging.WARNING, logger="report"):
         report.cells(rows, {"b"})
     assert "none records server_argv" not in caplog.text
+
+
+def test_report_cells_warns_when_autotune_cache_keys_or_digests_mix(caplog) -> None:
+    r1 = known_row("b", "t", 1)
+    r2 = known_row("b", "t", 2)
+    r1["env"]["autotune_cache"] = {
+        "key": "hy4-k1",
+        "rank0_digest": "1111",
+        "rank1_digest": "2222",
+    }
+    r2["env"]["autotune_cache"] = {
+        "key": "hy4-k1",
+        "rank0_digest": "3333",
+        "rank1_digest": "2222",
+    }
+    with caplog.at_level(logging.WARNING, logger="report"):
+        kept = report.cells([r1, r2], {"b"})[("b", "t")]
+    # Warns without dropping rows from the cell.
+    assert len(kept) == 2
+    assert "mixes autotune kernel digests" in caplog.text
+
+    caplog.clear()
+    r2["env"]["autotune_cache"] = {
+        "key": "hy4-k2",
+        "rank0_digest": "1111",
+        "rank1_digest": "2222",
+    }
+    with caplog.at_level(logging.WARNING, logger="report"):
+        report.cells([r1, r2], {"b"})
+    assert "mixes autotune cache keys" in caplog.text
