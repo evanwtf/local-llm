@@ -80,7 +80,7 @@ def suite(task: dict[str, Any]) -> str:
 
 def start_of(task: dict[str, Any]) -> str:
     """The first commit whose work the task reverts: `span_start` or C."""
-    return task.get("span_start") or task["base_commit"]
+    return str(task.get("span_start") or task["base_commit"])
 
 
 def validate(task: dict[str, Any]) -> list[str]:
@@ -159,7 +159,7 @@ def _validate_hidden(name: str, task: dict[str, Any], tests: list[str]) -> list[
     return errors
 
 
-def _git(args: list[str], cwd: pathlib.Path) -> subprocess.CompletedProcess:
+def _git(args: list[str], cwd: pathlib.Path) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         ["git", *args],
         cwd=cwd,
@@ -174,7 +174,7 @@ def resolve(source: pathlib.Path, rev: str) -> str:
     got = _git(["rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"], source)
     if got.returncode != 0:
         raise RuntimeError(f"{rev} is not a commit in {source}")
-    return got.stdout.decode().strip()
+    return str(got.stdout.decode().strip())
 
 
 def parent_of(source: pathlib.Path, commit: str) -> str:

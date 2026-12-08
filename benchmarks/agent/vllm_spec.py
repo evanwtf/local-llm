@@ -166,13 +166,14 @@ def scrape(base_url: str, timeout: float = 10.0) -> str:
     url = base_url.rstrip("/") + "/metrics"
     try:
         with urllib.request.urlopen(url, timeout=timeout) as response:
-            return response.read().decode("utf-8", errors="replace")
+            body: bytes = response.read()
+            return body.decode("utf-8", errors="replace")
     except (urllib.error.URLError, OSError, ValueError) as exc:
         logger.warning("vllm spec probe: %s unreachable (%s)", url, exc)
         return ""
 
 
-def read_since(base_url, offset: int = 0) -> Reading:
+def read_since(base_url: str, offset: int = 0) -> Reading:
     """Counters accumulated since the previous call for this endpoint.
 
     `base_url` stands where the file readers take a path, and `offset` carries

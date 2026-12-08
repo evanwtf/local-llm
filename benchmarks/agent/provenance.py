@@ -30,6 +30,7 @@ import re
 import subprocess
 import sys
 import time
+from typing import TextIO
 
 HERE = pathlib.Path(__file__).resolve().parent
 UNKNOWN = "nogit"
@@ -242,7 +243,7 @@ class _Stamp(logging.Filter):
 def configure(
     level: int = logging.INFO,
     *,
-    stream=None,
+    stream: TextIO | None = None,
     show_name: bool = False,
 ) -> str:
     """Configure root logging so every line names the code that wrote it.

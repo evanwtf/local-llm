@@ -17,6 +17,7 @@ import logging
 import pathlib
 import subprocess
 import sys
+from typing import Any
 
 import provenance
 import results
@@ -65,7 +66,7 @@ def fixed_commits(repo: pathlib.Path) -> set[str]:
     return heads
 
 
-def stamp(repo: pathlib.Path) -> dict | None:
+def stamp(repo: pathlib.Path) -> dict[str, Any] | None:
     """The era provenance for a row the harness at `repo` writes now (#393).
 
     run.py puts it in every row's env, so the era never depends on a later
@@ -92,7 +93,7 @@ def stamp(repo: pathlib.Path) -> dict | None:
     }
 
 
-def stamped_era(row: dict) -> str | None:
+def stamped_era(row: dict[str, Any]) -> str | None:
     """The era a row's own stamp records under RULE, or None.
 
     A stamp under another rule or fix is not read as this one: the row stays
@@ -108,7 +109,7 @@ def stamped_era(row: dict) -> str | None:
     return era if era in ("before", "after") else None
 
 
-def era(row: dict, after: set[str]) -> str:
+def era(row: dict[str, Any], after: set[str]) -> str:
     """Which side of the fix a row was recorded on.
 
     The row's own stamp decides when it has one (#393). Otherwise its
@@ -125,12 +126,14 @@ def era(row: dict, after: set[str]) -> str:
     )
 
 
-def task_class(row: dict) -> str:
+def task_class(row: dict[str, Any]) -> str:
     """A script task is its own class: no repo, so no excision or answer leak."""
     return "script" if str(row.get("task", "")).startswith("script-") else "excision"
 
 
-def tally(rows: list[dict], after: set[str]) -> dict[tuple[str, str, str], list[int]]:
+def tally(
+    rows: list[dict[str, Any]], after: set[str]
+) -> dict[tuple[str, str, str], list[int]]:
     out: dict[tuple[str, str, str], list[int]] = collections.defaultdict(lambda: [0, 0])
     for r in rows:
         # results.is_excluded, never a hand-rolled r.get("excluded"). The

@@ -31,6 +31,7 @@ import dataclasses
 import logging
 import re
 import urllib.request
+from typing import Any
 
 logger = logging.getLogger("agent-bench")
 
@@ -86,7 +87,7 @@ def scrape(base_url: str | None, timeout: float = 5.0) -> Snapshot | None:
         return None
 
 
-def fields(before: Snapshot | None, after: Snapshot | None) -> dict:
+def fields(before: Snapshot | None, after: Snapshot | None) -> dict[str, Any]:
     """Row fields for one trial, from the snapshots either side of it.
 
     Empty when either side is missing, or when the counters went backwards: a

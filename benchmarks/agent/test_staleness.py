@@ -254,7 +254,7 @@ def _stdout(monkeypatch, text):
     import subprocess
 
     monkeypatch.setattr(
-        staleness.subprocess,
+        subprocess,
         "run",
         lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout=text, stderr=""),
     )

@@ -1465,11 +1465,11 @@ def log_versions(offline: bool = False) -> None:
         else:
             logger.info("preflight: %s (%s)", line, state)
 
-    for note in staleness.interesting_notifications(
+    for notif in staleness.interesting_notifications(
         staleness.fetch_notifications(), WATCHED_REPOS
     ):
-        line = f"{note['repo']} [{note['reason']}] {note['type']}: {note['title']}"
-        if note["reason"] in ("mention", "review_requested", "assign"):
+        line = f"{notif['repo']} [{notif['reason']}] {notif['type']}: {notif['title']}"
+        if notif["reason"] in ("mention", "review_requested", "assign"):
             logger.warning("preflight: %s  <- addressed to you", line)
         else:
             logger.info("preflight: %s", line)

@@ -29,6 +29,7 @@ import os
 import pathlib
 import time
 from collections.abc import Callable
+from typing import Any
 
 import ds4_route  # listening_pid lives there: one lsof reader, two records
 
@@ -72,7 +73,7 @@ def write_record(
     return path
 
 
-def read_record(path: pathlib.Path) -> dict | None:
+def read_record(path: pathlib.Path) -> dict[str, Any] | None:
     """The record, or None. Absent, unreadable and corrupt are all None.
 
     This is provenance: it must not be able to take a trial down.

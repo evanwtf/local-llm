@@ -33,6 +33,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from typing import Any
 
 _SCRIPTS = pathlib.Path(__file__).resolve().parent.parent.parent / "scripts"
 if str(_SCRIPTS) not in sys.path:
@@ -88,7 +89,7 @@ def write_record(
     tmp.replace(path)
 
 
-def read_record(path: pathlib.Path) -> dict | None:
+def read_record(path: pathlib.Path) -> dict[str, Any] | None:
     """The record, or None. Absent, unreadable and corrupt are all None.
 
     This is provenance: it must not be able to take a trial down.

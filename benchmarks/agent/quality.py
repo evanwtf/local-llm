@@ -35,7 +35,9 @@ def _mean(deltas: list[dict[str, int]], tool: str) -> float | None:
     return sum(got) / len(got) if got else None
 
 
-def summarize(rows: list[dict[str, Any]]) -> dict[tuple[str, str, str], dict]:
+def summarize(
+    rows: list[dict[str, Any]],
+) -> dict[tuple[str, str, str], dict[str, Any]]:
     """Per (task, backend, client), collapse the secondary measurements.
 
     Absent measurements are excluded from their averages rather than counted as
@@ -43,7 +45,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[tuple[str, str, str], dict]:
     of None means the file was unreadable, not that the model wrote something
     original.
     """
-    cells: dict[tuple[str, str, str], list[dict]] = defaultdict(list)
+    cells: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for r in rows:
         cells[(r["task"], r["backend"], r.get("client") or "claude")].append(r)
 
