@@ -2675,3 +2675,114 @@ def test_gather_tracks_warns_and_clears_readiness_unknown(monkeypatch, tmp_path)
     )
     assert book2["readiness_unknown"] is None
     assert "**Readiness probe unknown:**" not in body2
+
+
+# --- #1593: A14B ExecStartPost failure wording and 0-min readiness grace -----
+
+
+def test_exec_start_post_failure_names_step_instead_of_start_refused():
+    """#1593: when A14B's second ExecStartPost (lora_check.py) fails, the
+    heartbeat names that ExecStartPost step instead of saying 'start refused
+    (start-limit-hit)' like a #1574 claim conflict."""
+    assert "ExecStartPost" in hb.UNIT_PROPS
+    post_claim_ok = (
+        f"unit:{A14B}.ExecStartPost={{ path=/home/evan/.local/bin/uv ; "
+        "argv[]=/home/evan/.local/bin/uv run --frozen --no-sync python "
+        "scripts/machine_claim.py acquire ; ignore_errors=no ; "
+        "code=exited ; status=0/SUCCESS }\n"
+    )
+    post_lora_fail = (
+        f"unit:{A14B}.ExecStartPost={{ path=/home/evan/.local/bin/uv ; "
+        "argv[]=/home/evan/.local/bin/uv run --frozen --no-sync python "
+        "scripts/videogen/lora_check.py --arm wan-t2v-4step ; ignore_errors=no ; "
+        "code=exited ; status=1/FAILURE }\n"
+    )
+    head = hb.parse_probe(
+        PROBE_IDLE
+        + unit_probe(FASTWAN, "inactive", "dead", UnitFileState="disabled")
+        + unit_probe(
+            A14B,
+            "failed",
+            "failed",
+            Result="start-limit-hit",
+            UnitFileState="enabled",
+        )
+        + post_claim_ok
+        + post_lora_fail
+    )
+    assert head.units[A14B].failed_post == "lora_check.py"
+    worker = with_unit(node(5), unit_probe(REWRITE, "active", UnitFileState="enabled"))
+    (alert,) = hb.unit_alerts(head, worker, NOW)
+    assert "has failed: ExecStartPost lora_check.py failed (start-limit-hit)" in alert
+    assert "start refused" not in alert
+
+    # When ExecStartPost never ran (ExecStartPre refused on claim conflict),
+    # wording stays "start refused (start-limit-hit)".
+    post_never_ran = (
+        f"unit:{A14B}.ExecStartPost={{ path=/home/evan/.local/bin/uv ; "
+        "argv[]=/home/evan/.local/bin/uv run --frozen --no-sync python "
+        "scripts/videogen/lora_check.py --arm wan-t2v-4step ; ignore_errors=no ; "
+        "code=(null) ; status=0/0 }\n"
+    )
+    head_pre = hb.parse_probe(
+        PROBE_IDLE
+        + unit_probe(FASTWAN, "inactive", "dead", UnitFileState="disabled")
+        + unit_probe(
+            A14B,
+            "failed",
+            "failed",
+            Result="start-limit-hit",
+            UnitFileState="enabled",
+        )
+        + post_never_ran
+    )
+    assert head_pre.units[A14B].failed_post is None
+    (alert_pre,) = hb.unit_alerts(head_pre, worker, NOW)
+    assert "has failed: start refused (start-limit-hit)" in alert_pre
+
+
+def test_a14b_has_zero_readiness_grace_while_fastwan_keeps_twenty_min():
+    """#1593: A14B is already loaded when it becomes active (ExecStartPost
+    waits for /v1/models), so a hang 1 minute after activation warns at once
+    instead of waiting 20 min."""
+    one_min_ago = int((NOW - dt.timedelta(minutes=1)).timestamp())
+    worker = with_unit(
+        node(5),
+        unit_probe(REWRITE, "active", UnitFileState="enabled")
+        + f"ready:{REWRITE}={READY_OK}\n",
+    )
+
+    # A14B active for 1 min and not answering -> warns immediately.
+    head_a14b = hb.parse_probe(
+        PROBE_IDLE
+        + unit_probe(FASTWAN, "inactive", "dead", UnitFileState="disabled")
+        + unit_probe(
+            A14B,
+            "active",
+            "running",
+            ActiveEnterTimestamp=f"@{one_min_ago}",
+            UnitFileState="enabled",
+        )
+        + f"ready:{A14B}=000 3.001 0 000\n"
+    )
+    assert "**Units:** head A14B (#1592) **active, not answering**" in hb.units_line(
+        head_a14b, worker, NOW
+    )
+    alerts = hb.unit_alerts(head_a14b, worker, NOW)
+    assert len(alerts) == 1 and "**Unit not answering:** head A14B (#1592)" in alerts[0]
+
+    # FastWan active for 1 min and not answering -> still loading, no warning.
+    head_fastwan = hb.parse_probe(
+        PROBE_IDLE
+        + unit_probe(
+            FASTWAN,
+            "active",
+            "running",
+            ActiveEnterTimestamp=f"@{one_min_ago}",
+            UnitFileState="enabled",
+        )
+        + f"ready:{FASTWAN}=000 0.002 0 000\n"
+        + unit_probe(A14B, "inactive", "dead", UnitFileState="disabled")
+    )
+    assert "not answering yet (1 min)" in hb.units_line(head_fastwan, worker, NOW)
+    assert hb.unit_alerts(head_fastwan, worker, NOW) == []

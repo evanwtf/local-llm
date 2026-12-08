@@ -52,8 +52,8 @@ LORA_LOADED = re.compile(r"(\d+) lora keys loaded into WanTransformer3DModel")
 LORA_BAD = ("Missing loading lora key", "Skip LoRA")
 LORA_GREP = "lora keys loaded|Missing loading lora key|Skip LoRA"
 #: The unit's readiness wait. The #1412 probe loaded in 114.7 s, the fuse
-#: included; a cold page cache takes longer. The unit's TimeoutStartSec
-#: (900 s) must stay above this plus the claim steps.
+#: included; a cold page cache takes longer. systemd gives each ExecStartPost
+#: its own TimeoutStartSec (900 s), which stays above this wait (#1593).
 WAIT_S = 780.0
 #: Seconds between two readiness reads.
 POLL_S = 5.0
@@ -63,21 +63,26 @@ JOURNAL_TIMEOUT_S = 30.0
 
 
 def lora_lines(text: str) -> list[str]:
-    """The two `lora keys loaded` lines. Raise Refused unless there are exactly
-    two, each with a count above zero, and no miss or skip line (M6)."""
+    """The two `lora keys loaded` matches. Raise Refused unless there are
+    exactly two, each with a count above zero, and no miss or skip line (M6).
+
+    Counts regex matches across the text rather than lines, so two messages
+    joined in one journal entry (for example after a tqdm bar with no newline)
+    still count as two (#1593).
+    """
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     bad = [ln for ln in lines if any(b in ln for b in LORA_BAD)]
     if bad:
         raise Refused(f"the server log has a LoRA miss or skip: {bad[0]}")
-    loaded = [ln for ln in lines if LORA_LOADED.search(ln)]
-    counts = [int(m.group(1)) for ln in loaded if (m := LORA_LOADED.search(ln))]
-    if len(loaded) != 2 or not all(c > 0 for c in counts):
+    matches = list(LORA_LOADED.finditer(text))
+    counts = [int(m.group(1)) for m in matches]
+    if len(matches) != 2 or not all(c > 0 for c in counts):
         raise Refused(
-            f"the server log has {len(loaded)} 'lora keys loaded into "
-            f"WanTransformer3DModel' lines (counts {counts}), not 2 above zero: "
+            f"the server log has {len(matches)} 'lora keys loaded into "
+            f"WanTransformer3DModel' matches (counts {counts}), not 2 above zero: "
             "the server may run the base weights"
         )
-    return loaded
+    return [m.group(0) for m in matches]
 
 
 def journal_command(invocation: str) -> list[str]:

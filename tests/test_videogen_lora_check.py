@@ -135,3 +135,23 @@ def test_main_refuses_outside_a_unit(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_default_arm_is_a14b() -> None:
     assert clip_log.video_server(clip_log.A14B_ARM) == (8041, MODEL)
+
+
+def test_lora_lines_counts_matches_not_lines() -> None:
+    """#1593: two matches sharing one journal entry (e.g. after a tqdm bar
+    with no newline) still count as 2, while 3 matches or a 0-key match fail."""
+    same_line = (
+        "100%|####| 800 lora keys loaded into WanTransformer3DModel."
+        "\rINFO loader.py:332] 800 lora keys loaded into WanTransformer3DModel.\n"
+    )
+    got = lora_check.lora_lines(same_line)
+    assert len(got) == 2
+    assert all("800 lora keys loaded into WanTransformer3DModel" in m for m in got)
+
+    # Three matches across two lines still fails.
+    with pytest.raises(Refused, match="3 'lora keys loaded"):
+        lora_check.lora_lines(same_line + GOOD_LOG.splitlines()[0] + "\n")
+
+    # A zero-count match sharing a line with a non-zero match still fails.
+    with pytest.raises(Refused):
+        lora_check.lora_lines(same_line.replace("800", "0", 1))
