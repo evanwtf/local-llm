@@ -227,6 +227,104 @@ def test_start_selects_flags_or_legacy_from_binary_version(
         assert "--tp " not in seen_commands[0][-1]
 
 
+def test_start_acquires_worker_claim_and_stop_releases_it(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+) -> None:
+    home = _home_with_key(tmp_path)
+    key_runner = _local_runner({"head": home, t.WORKER_IP: home})
+    worker_cmds: list[str] = []
+
+    def fake_worker(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
+        worker_cmds.append(argv[-1])
+        return 0, _FREE, ""
+
+    def fake_runner(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
+        if argv == ["/b/tf", "--version"]:
+            return 0, "tensorfold-native 1.4.0\n", ""
+        return key_runner(argv, timeout)
+
+    monkeypatch.setattr(t.worker_claim, "runner", fake_worker)
+    monkeypatch.setattr(t, "runner", fake_runner)
+    monkeypatch.setattr(
+        t.subprocess,
+        "run",
+        lambda argv, **kw: subprocess.CompletedProcess(argv, 0),
+    )
+    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+
+    assert (
+        t.main(
+            [
+                "start",
+                "--binary",
+                "/b/tf",
+                "--nccl-dir",
+                "/n",
+                "--model",
+                "/m",
+                "--name",
+                "glm",
+            ]
+        )
+        == 0
+    )
+    assert any("machine_claim.py acquire" in cmd for cmd in worker_cmds)
+    assert not any("machine_claim.py release" in cmd for cmd in worker_cmds)
+
+    worker_cmds.clear()
+    assert t.main(["stop", "--name", "glm"]) == 0
+    assert any("machine_claim.py release" in cmd for cmd in worker_cmds)
+
+
+def test_start_releases_worker_claim_when_launch_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+) -> None:
+    home = _home_with_key(tmp_path)
+    key_runner = _local_runner({"head": home, t.WORKER_IP: home})
+    worker_cmds: list[str] = []
+
+    def fake_worker(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
+        worker_cmds.append(argv[-1])
+        return 0, _FREE, ""
+
+    def fake_runner(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
+        if argv == ["/b/tf", "--version"]:
+            return 0, "tensorfold-native 1.4.0\n", ""
+        return key_runner(argv, timeout)
+
+    def fail_worker_ssh(
+        argv: list[str], **kw: object
+    ) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "ssh":
+            raise subprocess.CalledProcessError(255, argv)
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(t.worker_claim, "runner", fake_worker)
+    monkeypatch.setattr(t, "runner", fake_runner)
+    monkeypatch.setattr(t.subprocess, "run", fail_worker_ssh)
+    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        t.main(
+            [
+                "start",
+                "--binary",
+                "/b/tf",
+                "--nccl-dir",
+                "/n",
+                "--model",
+                "/m",
+                "--name",
+                "glm",
+            ]
+        )
+
+    assert any("machine_claim.py acquire" in cmd for cmd in worker_cmds)
+    assert any("machine_claim.py release" in cmd for cmd in worker_cmds)
+
+
 def _worker_held(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     calls: list[list[str]] = []
 
