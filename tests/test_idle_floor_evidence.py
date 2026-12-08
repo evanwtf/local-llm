@@ -283,3 +283,20 @@ def test_missed_by_engine_splits_the_gain() -> None:
     ]
     got = ev.missed_by_engine(wins, power_floor=13.0, engine_floor=20.0)
     assert got == {"ds4": (2, 1, 1), "tensorfold": (2, 2, 1), "vllm": (1, 1, 0)}
+
+
+def test_hung_engine_windows_counts_only_flat_sub_floor_live_engine_windows() -> None:
+    """#1546: catches only live engine windows with flat tokens and peak < power_floor."""
+    wins = [
+        # Caught: live vLLM, 0 tokens, 11 W (< 13 W)
+        _w(11.0, engines=("vllm",), running_min=1.0, running_max=1.0, tokens=0.0),
+        # Not caught: live TensorFold with flat tokens at 27 W (>= 13 W, Ling decode)
+        _w(27.0, engines=("tensorfold",), running_min=1.0, running_max=1.0, tokens=0.0),
+        # Not caught: live vLLM under 13 W that generated tokens
+        _w(11.0, engines=("vllm",), running_min=1.0, running_max=1.0, tokens=50.0),
+        # Not caught: power-rule engine (ds4), not engine-judged
+        _w(11.0, engines=("ds4",), running_min=1.0, running_max=1.0, tokens=0.0),
+        # Not caught: running_min == 0 (not live for the whole window)
+        _w(11.0, engines=("vllm",), running_min=0.0, running_max=1.0, tokens=0.0),
+    ]
+    assert ev.hung_engine_windows(wins, power_floor=13.0) == (1, 3)
