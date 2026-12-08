@@ -1,6 +1,6 @@
 [project]
 name = "local-llm"
-version = "1.2.0"
+version = "1.3.0"
 description = "Benchmarks and recommended stacks for running coding agents against local models"
 requires-python = ">=3.12"
 dependencies = [
