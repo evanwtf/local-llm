@@ -523,55 +523,64 @@ def start(args: argparse.Namespace) -> int:
     if held := worker_claim.refusal(WORKER):
         logger.error("rank 1 refuses: %s", held)
         return 1
-    facts: dict[int, dict[str, list[str]]] = {}
-    refused = False
-    for rank in (0, 1):
-        r = on_node(rank, facts_shell(args.name, rank))
-        facts[rank] = parse_facts(r.stdout)
-        why = refusals(facts[rank], args.name, rank)
-        if r.returncode and not facts[rank]:
-            why = [f"the probe failed: {r.stderr.strip()}"]
-        for reason in why:
-            logger.error("rank %d refuses: %s", rank, reason)
-        refused = refused or bool(why)
-    if refused:
+    if err := worker_claim.acquire(
+        WORKER,
+        worker_claim.launch_what("ling31", args.name),
+        launcher="ling31",
+    ):
+        logger.error("rank 1 refuses: %s", err)
         return 1
-    homes = {rank: _one(facts[rank], "home") for rank in (0, 1)}
-    users = {rank: _one(facts[rank], "user") for rank in (0, 1)}
-    for rank in (0, 1):
-        r = on_node(rank, setup_shell(args.name, rank))
-        if r.returncode:
-            logger.error("rank %d setup failed: %s", rank, r.stderr.strip())
+    with worker_claim.keep_on_success(WORKER, launcher="ling31") as guard:
+        facts: dict[int, dict[str, list[str]]] = {}
+        refused = False
+        for rank in (0, 1):
+            r = on_node(rank, facts_shell(args.name, rank))
+            facts[rank] = parse_facts(r.stdout)
+            why = refusals(facts[rank], args.name, rank)
+            if r.returncode and not facts[rank]:
+                why = [f"the probe failed: {r.stderr.strip()}"]
+            for reason in why:
+                logger.error("rank %d refuses: %s", rank, reason)
+            refused = refused or bool(why)
+        if refused:
             return 1
-    # Rank 0 first: it hosts the rendezvous store on MASTER_PORT, and the
-    # recipe starts the two within a second of each other.
-    for rank in (0, 1):
-        line = shlex.join(
-            systemd_unit(
-                rank=rank,
-                name=args.name,
-                home=homes[rank],
-                user=users[rank],
-                arm=args.arm,
+        homes = {rank: _one(facts[rank], "home") for rank in (0, 1)}
+        users = {rank: _one(facts[rank], "user") for rank in (0, 1)}
+        for rank in (0, 1):
+            r = on_node(rank, setup_shell(args.name, rank))
+            if r.returncode:
+                logger.error("rank %d setup failed: %s", rank, r.stderr.strip())
+                return 1
+        # Rank 0 first: it hosts the rendezvous store on MASTER_PORT, and the
+        # recipe starts the two within a second of each other.
+        for rank in (0, 1):
+            line = shlex.join(
+                systemd_unit(
+                    rank=rank,
+                    name=args.name,
+                    home=homes[rank],
+                    user=users[rank],
+                    arm=args.arm,
+                )
             )
+            logger.info("rank %d: %s", rank, line)
+            r = on_node(rank, line)
+            if r.returncode:
+                logger.error("rank %d did not start: %s", rank, r.stderr.strip())
+                if rank == 1:  # do not leave rank 0 waiting for its peer
+                    on_node(0, stop_shell(args.name, 0))
+                    logger.error("stopped rank 0 because rank 1 did not start")
+                return 1
+            logger.info("rank %d log: %s", rank, log_path(homes[rank], args.name, rank))
+        logger.info(
+            "started %s (arm %s, backend %s); rank 0 serves :%d; ready line %r",
+            args.name,
+            args.arm,
+            BACKENDS[args.arm],
+            PORT,
+            READY_LINE,
         )
-        logger.info("rank %d: %s", rank, line)
-        r = on_node(rank, line)
-        if r.returncode:
-            logger.error("rank %d did not start: %s", rank, r.stderr.strip())
-            if rank == 1:  # do not leave rank 0 waiting for its peer
-                on_node(0, stop_shell(args.name, 0))
-                logger.error("stopped rank 0 because rank 1 did not start")
-            return 1
-        logger.info("rank %d log: %s", rank, log_path(homes[rank], args.name, rank))
-    logger.info(
-        "started %s (arm %s, backend %s); rank 0 serves :%d; ready line %r",
-        args.name,
-        args.arm,
-        BACKENDS[args.arm],
-        PORT,
-        READY_LINE,
-    )
+        guard.keep()
     return 0
 
 
@@ -596,6 +605,7 @@ def stop(args: argparse.Namespace) -> int:
             status = 1
         else:
             logger.info("stopped %s rank %d", args.name, rank)
+    worker_claim.release(WORKER, launcher="ling31")
     return status
 
 
