@@ -16,10 +16,15 @@ import tensorfold_native_two_node as t
 ARGS = ["--port", "8888", "--context", "262144"]
 
 
-def _cmd(rank: int) -> list[str]:
+def _cmd(rank: int, *, use_rank_flags: bool = True) -> list[str]:
     return shlex.split(
         t.rank_command(
-            rank=rank, binary="/b/tf", nccl_dir="/n", model="/m", serve_args=ARGS
+            rank=rank,
+            binary="/b/tf",
+            nccl_dir="/n",
+            model="/m",
+            serve_args=ARGS,
+            use_rank_flags=use_rank_flags,
         )
     )
 
@@ -30,10 +35,58 @@ def _env(words: list[str]) -> dict[str, str]:
 
 def test_both_ranks_rendezvous_at_rank_zero_on_the_fabric() -> None:
     for rank in (0, 1):
-        env = _env(_cmd(rank))
+        words = _cmd(rank)
+        env = _env(words)
+        assert "TF_GLM_WORLD" not in env
+        assert "TF_GLM_RANK" not in env
+        assert "NCCL_COMM_ID" not in env
+        i = words.index("--tp")
+        assert words[i : i + 8] == [
+            "--tp",
+            "2",
+            "--rank",
+            str(rank),
+            "--master",
+            "10.0.0.1",
+            "--master-port",
+            "29591",
+        ]
+
+
+def test_legacy_pre_135_keeps_tf_glm_env_and_omits_rank_flags() -> None:
+    for rank in (0, 1):
+        words = _cmd(rank, use_rank_flags=False)
+        env = _env(words)
         assert env["NCCL_COMM_ID"] == "10.0.0.1:29591"
         assert env["TF_GLM_WORLD"] == "2"
         assert env["TF_GLM_RANK"] == str(rank)
+        for flag in ("--tp", "--rank", "--master", "--master-port"):
+            assert flag not in words
+
+
+@pytest.mark.parametrize(
+    ("version_out", "expected"),
+    [
+        ("tensorfold-native 1.1.3\n", False),
+        ("tensorfold-native 1.3.4\n", False),
+        ("tensorfold-native 1.3.5\n", True),
+        ("tensorfold-native 1.3.10\n", True),
+        ("tensorfold-native 1.4.0\n", True),
+    ],
+)
+def test_uses_rank_flags_by_version(version_out: str, expected: bool) -> None:
+    assert (
+        t.uses_rank_flags("/b/tf", run=lambda argv, timeout: (0, version_out, ""))
+        is expected
+    )
+
+
+def test_uses_rank_flags_defaults_true_when_version_unreadable() -> None:
+    assert t.uses_rank_flags("/b/tf", run=lambda argv, timeout: (1, "", "err")) is True
+    assert (
+        t.uses_rank_flags("/b/tf", run=lambda argv, timeout: (0, "unknown\n", ""))
+        is True
+    )
 
 
 def test_nccl_is_found_through_the_copied_library_dir() -> None:
@@ -51,10 +104,11 @@ def test_nccl_is_pinned_to_all_four_fabric_paths() -> None:
 def test_both_ranks_get_the_same_serve_arguments_and_only_rank_zero_listens_wide() -> (
     None
 ):
-    def serve(words: list[str]) -> list[str]:
-        return words[words.index("serve") : words.index("--host")]
+    def serve(words: list[str], stop: str = "--tp") -> list[str]:
+        return words[words.index("serve") : words.index(stop)]
 
     assert serve(_cmd(0)) == serve(_cmd(1)) == ["serve", "/m", *ARGS]
+    assert serve(_cmd(0, use_rank_flags=False), "--host") == ["serve", "/m", *ARGS]
     assert _cmd(0)[-1] == "0.0.0.0"
     assert _cmd(1)[-1] == "127.0.0.1"
 
@@ -105,6 +159,72 @@ def _worker_free(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError(f"a test reached a node for the key check: {argv}")
 
     monkeypatch.setattr(t, "runner", no_node)
+
+
+@pytest.mark.parametrize(
+    ("version_out", "expect_flags"),
+    [
+        ("tensorfold-native 1.4.0\n", True),
+        ("tensorfold-native 1.3.4\n", False),
+    ],
+)
+def test_start_selects_flags_or_legacy_from_binary_version(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    version_out: str,
+    expect_flags: bool,
+) -> None:
+    home = _home_with_key(tmp_path)
+    key_runner = _local_runner({"head": home, t.WORKER_IP: home})
+    seen_commands: list[list[str]] = []
+
+    def run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
+        if argv == ["/b/tf", "--version"]:
+            return 0, version_out, ""
+        return key_runner(argv, timeout)
+
+    monkeypatch.setattr(t, "runner", run)
+    monkeypatch.setattr(
+        t.subprocess, "run", lambda argv, **kw: seen_commands.append(argv)
+    )
+    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+    assert (
+        t.main(
+            [
+                "start",
+                "--binary",
+                "/b/tf",
+                "--nccl-dir",
+                "/n",
+                "--model",
+                "/m",
+                "--name",
+                "glm",
+                "--",
+                "--port",
+                "8888",
+            ]
+        )
+        == 0
+    )
+    assert len(seen_commands) == 2
+    if expect_flags:
+        assert (
+            "--tp 2 --rank 0 --master 10.0.0.1 --master-port 29591"
+            in seen_commands[0][-1]
+        )
+        assert (
+            "--tp 2 --rank 1 --master 10.0.0.1 --master-port 29591"
+            in seen_commands[1][-1]
+        )
+        assert "TF_GLM_WORLD" not in seen_commands[0][-1]
+        assert "TF_GLM_RANK" not in seen_commands[1][-1]
+    else:
+        assert "TF_GLM_WORLD=2" in seen_commands[0][-1]
+        assert "TF_GLM_RANK=0" in seen_commands[0][-1]
+        assert "TF_GLM_RANK=1" in seen_commands[1][-1]
+        assert "NCCL_COMM_ID=10.0.0.1:29591" in seen_commands[0][-1]
+        assert "--tp " not in seen_commands[0][-1]
 
 
 def _worker_held(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
