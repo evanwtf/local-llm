@@ -836,6 +836,35 @@ This needs an SSH credential, so the operator does it:
    With the head's role set to Head, the moved-engine watch probes the
    worker's `llmPorts` once a minute (`server/sparks/LlmMovedToWorker.js`).
 
+## Stuck GPU clock near 600 MHz (`chrony` `rtcsync` / EC mailbox, #1677)
+
+A GB10 DGX Spark can silently wedge its GPU graphics clock at **500–850 MHz**
+under load even with a persistent clock cap (`nvidia-smi -lgc`, #1319) active.
+The NVIDIA developer forum root cause links it to Linux's periodic 11-minute
+hardware-clock (RTC) write colliding over UEFI with the embedded controller
+(EC) fan/thermal mailbox without queueing.
+
+**Symptoms of a wedged EC mailbox:**
+
+- Fan RPM reads `0` while GPU graphics clock stalls at `500–850 MHz` under load.
+- Package power sits near a `20 W` floor (`~30 W` at the outlet) with no
+  `nvidia-smi` throttle reason (`clocks_event_reasons.active = 0x0`).
+- Neither `nvidia-smi -lgc` nor a warm reboot reliably clears the wedge; a cold
+  power cycle (`1–5 min` unplugged) is required once triggered.
+
+**Read-only check on each Spark:**
+
+```sh
+grep -n 'rtcsync' /etc/chrony/chrony.conf /etc/chrony/conf.d/* 2>/dev/null
+nvidia-smi --query-gpu=clocks.gr,power.draw,temperature.gpu,clocks_event_reasons.active --format=csv
+```
+
+**Host mitigation (operator config management):** disable `rtcsync` in
+`/etc/chrony/chrony.conf` on both Sparks (keeping `chrony` active and
+`systemd-timesyncd` off) so the kernel stops issuing 11-minute RTC writes until
+NVIDIA ships an EC/UEFI firmware fix. Never modify `/etc/chrony/chrony.conf`
+directly from an agent session on an externally managed host.
+
 ## Packages added beyond the base image
 
 | what | how | version | for |
