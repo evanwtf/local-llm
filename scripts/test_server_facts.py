@@ -13,6 +13,7 @@ import subprocess
 
 import cluster_id
 import hardware_id
+import machine_header
 import preflight
 import pytest
 import server_facts
@@ -80,6 +81,7 @@ def tasks(tmp_path, monkeypatch) -> pathlib.Path:
     monkeypatch.setattr(cluster_id, "peer_facts", lambda p: {})
     monkeypatch.setattr(server_facts, "peer_container_settings", lambda *a: {})
     monkeypatch.setattr(preflight, "machine_facts", dict)
+    monkeypatch.setattr(machine_header, "collect", lambda: {"kernel": "7.0"})
     monkeypatch.setattr(run, "capture_versions", lambda *a, **k: {"server_argv": ARGV})
     path = tmp_path / "tasks.toml"
     path.write_text(TASKS)
@@ -756,3 +758,21 @@ def test_enrich_autotune_cache_digests_handles_ssh_failure_without_aborting(
     assert "rank0_digest" not in env["autotune_cache"]
     assert "rank1_digest" not in env["autotune_cache"]
     assert "autotune cache digest" in caplog.text
+
+
+def test_collect_records_header_facts_for_remote_ledger(
+    monkeypatch: pytest.MonkeyPatch, tasks: pathlib.Path
+) -> None:
+    """#305: server_facts carries the serving host's machine_header facts so
+    remote batches write a machine-header record into the server's ledger."""
+    import remote
+
+    expected = {"kernel": "7.0.0-1019-nvidia", "nvidia_driver": "580.178.04"}
+    monkeypatch.setattr(machine_header, "collect", lambda: expected)
+    monkeypatch.setattr(
+        remote,
+        "read_instance",
+        lambda *a, **k: {"kind": "none", "engine": "ds4", "reason": "none"},
+    )
+    data = server_facts.collect("pair", tasks, cluster_peer="peer")
+    assert data["header_facts"] == expected

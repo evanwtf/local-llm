@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import pathlib
 import platform
 import re
@@ -26,6 +27,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+import remote
 import results
 
 logger = logging.getLogger(__name__)
@@ -134,6 +136,27 @@ def collect(platform_name: str = sys.platform) -> dict[str, Any]:
     return {}
 
 
+def changes(
+    last: dict[str, Any] | None, facts: dict[str, Any]
+) -> list[tuple[str, Any, Any]]:
+    """Sorted `(key, before, after)` diffs between `last` and `facts` (#305).
+
+    Returns [] when `last` is None (no prior segment to compare against). A key
+    both name with different values is a change, and a key only `facts` names
+    is reported with `before=None`. A key only `last` names is not a change: a
+    probe that failed once (an `nvidia-smi` hiccup) must not fabricate a
+    firmware boundary.
+    """
+    if last is None:
+        return []
+    before = last.get("facts") or {}
+    return [
+        (key, before.get(key) if key in before else None, value)
+        for key, value in sorted(facts.items())
+        if key not in before or before[key] != value
+    ]
+
+
 def changed(last: dict[str, Any] | None, facts: dict[str, Any]) -> bool:
     """Whether `facts` starts a new segment after the header `last`.
 
@@ -143,8 +166,7 @@ def changed(last: dict[str, Any] | None, facts: dict[str, Any]) -> bool:
     """
     if last is None:
         return True
-    before = last.get("facts") or {}
-    return any(k not in before or before[k] != v for k, v in facts.items())
+    return bool(changes(last, facts))
 
 
 def record(machine: str, facts: dict[str, Any], at: str) -> dict[str, Any]:
@@ -195,3 +217,91 @@ def ensure(
             fh.write(json.dumps(new) + "\n")
     logger.info("machine header written to %s (#305)", path)
     return new
+
+
+def remote_ensure(
+    path: pathlib.Path,
+    server_facts: dict[str, Any],
+    at: str,
+    allow_other_machine: bool = False,
+) -> dict[str, Any] | None:
+    """Append a header from `server_facts` for a remote batch (#305).
+
+    Remote rows describe the serving host, so the header's facts come from
+    `server_facts["header_facts"]` (collected on the server by
+    `scripts/server_facts.py`) and the machine name comes from
+    `server_facts["directory"]`. Older facts files with no `header_facts` log
+    and return None rather than refusing.
+    """
+    facts = server_facts.get("header_facts")
+    if not isinstance(facts, dict) or not facts:
+        logger.info("remote batch: no machine header; the server facts carry none")
+        return None
+    machine = str(server_facts.get("directory") or results.machine_dir().name)
+    return ensure(
+        path,
+        machine,
+        facts,
+        at,
+        allow_other_machine=allow_other_machine,
+    )
+
+
+def check_ledger(
+    ledger: pathlib.Path | None = None,
+    facts: dict[str, Any] | None = None,
+) -> list[tuple[str, Any, Any]]:
+    """Log a SERIES BOUNDARY notice if live facts moved past the ledger header.
+
+    Mirrors `preflight.check_client_versions` (#131): never refuses, because a
+    firmware or driver update starts a new segment rather than blocking a run,
+    and `run.py` appends the new header before the batch's first row (#305).
+    When called with defaults in remote mode (`LOCAL_LLM_SERVER_FACTS` set),
+    reads the server's `header_facts` and ledger instead of the local host's.
+    """
+    if ledger is None and facts is None and os.environ.get(remote.ENV_FACTS):
+        sf = remote.server_facts()
+        sf_facts = sf.get("header_facts") if isinstance(sf, dict) else None
+        if not isinstance(sf, dict) or not isinstance(sf_facts, dict) or not sf_facts:
+            logger.info("preflight: remote server facts carry no machine header (#305)")
+            return []
+        path = remote.results_path(results._REPO, sf)
+        live = sf_facts
+    else:
+        path = pathlib.Path(ledger) if ledger is not None else results.default_path()
+        live = collect() if facts is None else facts
+    if not live:
+        logger.info("preflight: no live machine header facts collected (#305)")
+        return []
+    last = results.header(path)
+    if last is None:
+        logger.info("preflight: ledger %s has no machine header yet (#305)", path)
+        return []
+    moved = changes(last, live)
+    if not moved:
+        logger.info(
+            "preflight: machine header matches %s (%d facts) (#305)",
+            path,
+            len(live),
+        )
+        return []
+    since = last.get("at") or "unknown"
+    for key, before, after in moved:
+        if before is None:
+            logger.info(
+                "preflight: SERIES BOUNDARY -- machine header %s added (%s) "
+                "since %s. Rows from here start a new ledger segment (#305).",
+                key,
+                after,
+                since,
+            )
+        else:
+            logger.info(
+                "preflight: SERIES BOUNDARY -- machine header %s moved %s -> %s "
+                "since %s. Rows from here start a new ledger segment (#305).",
+                key,
+                before,
+                after,
+                since,
+            )
+    return moved

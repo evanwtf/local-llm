@@ -8279,8 +8279,8 @@ def main() -> None:
         )
 
     # #305: the firmware and OS facts, once per segment of the ledger, before
-    # the batch's first row. A remote row describes the server, whose facts
-    # this machine cannot collect, so a remote batch writes none yet.
+    # the batch's first row. A remote batch reads them from the server facts
+    # file written on the serving host by scripts/server_facts.py.
     if server_facts is None:
         machine_header.ensure(
             pathlib.Path(args.results),
@@ -8290,7 +8290,12 @@ def main() -> None:
             allow_other_machine=args.allow_foreign_hardware,
         )
     else:
-        logger.info("remote batch: no machine header; the server facts carry none")
+        machine_header.remote_ensure(
+            pathlib.Path(args.results),
+            server_facts,
+            results.now(),
+            allow_other_machine=args.allow_foreign_hardware,
+        )
 
     history = [r for r in results.trials(args.results) if not results.is_excluded(r)]
     cell: dict[tuple[str, str], list[dict[str, Any]]] = {}
