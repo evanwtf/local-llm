@@ -28,7 +28,7 @@ active DGX machine.
 | SoC | NVIDIA GB10 Grace Blackwell | NVIDIA GB10 Grace Blackwell |
 | CPU | 20-core Arm (Cortex-X925 + Cortex-A725) | 20-core Arm (Cortex-X925 + Cortex-A725) |
 | memory | 128 GiB unified (`MemTotal` 127,598,768 kB; about 121.7 GiB usable) | 128 GiB unified (`MemTotal` 127,598,832 kB) |
-| root filesystem | 3.7 TiB NVMe, 65% used (2026-10-28) | 3.7 TiB NVMe, 55% used (2026-10-28) |
+| root filesystem | 3.7 TiB NVMe, 81% used (2026-12-08) | 3.7 TiB NVMe, 78% used (2026-12-08) |
 | fabric NIC | ConnectX-7, two QSFP cages | ConnectX-7, two QSFP cages |
 
 Aggregate: **2x GB10, 256 GiB installed unified memory** (about 243 GiB
@@ -59,14 +59,14 @@ because the PCIe budget binds before the wire does
 Addressing is four point-to-point subnets, one per interface pair
 ([`docs/dgx-cluster-setup.md`](../../docs/dgx-cluster-setup.md), Layer 2).
 
-## Software, as observed 2026-10-28
+## Software, as observed 2026-12-08
 
 The two nodes match on everything that affects a run. The only difference is
 the factory image each was installed from, and no package upgrade changes it.
 
 | | node A (head) | node B (worker) |
 |---|---|---|
-| kernel | 7.0.0-1019-nvidia (`linux-nvidia-hwe-24.04`, 7.0.0-1019.19~24.04.2) | the same |
+| kernel | 7.0.0-1025-nvidia (`linux-nvidia-hwe-24.04`, 7.0.0-1025.26~24.04.1) | the same |
 | kernel command line | `kho=off` | `kho=off` |
 | `CmaTotal` | 0 kB | 0 kB |
 | NVIDIA driver | 580.178.04 | 580.178.04 |
@@ -77,12 +77,12 @@ the factory image each was installed from, and no package upgrade changes it.
 | `DGX_SWBUILD_VERSION` (factory image) | 7.2.3 | 7.5.0 |
 | distro | Ubuntu 24.04.5 LTS | Ubuntu 24.04.5 LTS |
 | Docker | 29.6.2 | 29.6.2 |
-| nvidia-container-toolkit | 1.20.1 | 1.20.1 |
+| nvidia-container-toolkit | 1.20.2 | 1.20.2 |
 | earlyoom | 1.7, `-M 1048576,524288` (SIGTERM 1.0 GiB, SIGKILL 0.5 GiB, #700) | the same |
 | `vm.swappiness` | 10 (`/etc/sysctl.d/99-dgx-oom.conf`, #362) | the same (set 2026-10-29) |
 | GPU clock cap | 1,900 MHz from boot (`gpu-clock-cap.service`, [`systemd/`](systemd/gpu-clock-cap.service); #1319, set 2026-10-31) | the same |
 | fan RPM in node_exporter (`nvfanread`) | loaded | **not loaded**: needs a MOK-signed build (`evanwtf/dgx-spark-fan-override#14`, open) |
-| last boot | 2026-10-22 | 2026-10-22 |
+| last boot | 2026-12-07 | 2026-12-07 |
 
 NCCL is not a host package: each serving image brings its own. The
 2026-09-23 all-reduce ran on NCCL 2.30.7+cuda13.3, in

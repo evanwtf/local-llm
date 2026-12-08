@@ -98,6 +98,16 @@ def test_the_generated_doc_is_current() -> None:
     )
 
 
+def test_every_managed_machine_has_a_readme() -> None:
+    """Every registered machine directory under hardware/ has a README.md (#373)."""
+    missing = [
+        m.directory
+        for m in machines.MACHINES
+        if not (ROOT / "hardware" / m.directory / "README.md").is_file()
+    ]
+    assert not missing, f"managed machine directories missing README.md: {missing}"
+
+
 def test_this_machine_if_managed_matches_its_registry_entry() -> None:
     """Run on a managed box -- the DGX Spark, say -- this catches a slug that
     was inferred from the directory rather than read from the hardware.

@@ -38,11 +38,21 @@ reader compares.
 
 ## What goes in a directory
 
-Results (`results.jsonl`), run logs, a `RESULTS.md`, the machine's
-`RECOMMENDATIONS.md` and `howto.md` where it has picks, and notes on what the
-name does not record: OS, kernel, drivers, engine builds. Versions go **in**
-the files, never in the directory name; a name that changes on a driver update
-breaks every link to it. The harness is shared and stays out of here (#85).
+Every registered machine directory in [`MACHINES.md`](MACHINES.md) has a
+`README.md` describing the hardware, its role, and where its runbook and
+results live (`tests/test_machines.py` enforces this). Active benchmark
+machines also keep:
+
+- `results.jsonl` and run logs (the raw ledger; never pooled across machines)
+- `RECOMMENDATIONS.md` and `howto.md` where the machine has current picks
+- `VERSIONS.md` or an inline software/firmware table in `README.md` for what
+  the directory name does not record (OS, kernel, drivers, engine builds)
+- `RESULTS-agent.md` or `RESULTS.md` where write-ups live beside the ledger
+  (cross-machine summary tables live in [`docs/results.md`](../docs/results.md))
+
+Versions go **in** the files, never in the directory name; a name that changes
+on a driver update breaks every link to it. The harness is shared and stays out
+of here (#85).
 
 Every machine commits to `main`; a machine is a directory, never a branch
 (#292). See [CONVENTIONS.md](../CONVENTIONS.md#one-main-machines-are-directories).
