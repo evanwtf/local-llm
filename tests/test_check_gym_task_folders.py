@@ -133,7 +133,7 @@ def test_check_handles_build_failure_and_oracle_runs(
             return "1", {"visible_passed": 2, "visible_total": 2}, "passed"
         return "0", {"visible_passed": 0, "visible_total": 2}, "failed"
 
-    monkeypatch.setattr(chk.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(chk, "run_in_image", fake_in_image)
 
     row_bad = chk.check(f_bad, keep=False)

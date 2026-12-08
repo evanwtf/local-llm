@@ -17,12 +17,15 @@ import sys
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parents[1] / "benchmarks" / "agent")
 )
 
+import agent_identity
 import machine_claim
 import preflight
+import service_claim
 
 
 def _lock_path(tmp_path: pathlib.Path, monkeypatch) -> pathlib.Path:
@@ -34,9 +37,9 @@ def _lock_path(tmp_path: pathlib.Path, monkeypatch) -> pathlib.Path:
 def test_acquire_refuses_when_identity_unidentified(tmp_path, monkeypatch):
     """An unattributed claim is worth less than no claim (#160 amendment 1)."""
     for var in (
-        machine_claim.agent_identity.AGENT_VAR,
-        machine_claim.agent_identity.MODEL_VAR,
-        machine_claim.agent_identity.EFFORT_VAR,
+        agent_identity.AGENT_VAR,
+        agent_identity.MODEL_VAR,
+        agent_identity.EFFORT_VAR,
     ):
         monkeypatch.delenv(var, raising=False)
     _lock_path(tmp_path, monkeypatch)
@@ -48,9 +51,9 @@ def test_acquire_refuses_when_identity_unidentified(tmp_path, monkeypatch):
 
 def test_acquire_writes_intent_fields(tmp_path, monkeypatch):
     """The claim records who, what, when and whether quiet."""
-    monkeypatch.setenv(machine_claim.agent_identity.AGENT_VAR, "opus-llama")
-    monkeypatch.setenv(machine_claim.agent_identity.MODEL_VAR, "claude-opus-5")
-    monkeypatch.setenv(machine_claim.agent_identity.EFFORT_VAR, "high")
+    monkeypatch.setenv(agent_identity.AGENT_VAR, "opus-llama")
+    monkeypatch.setenv(agent_identity.MODEL_VAR, "claude-opus-5")
+    monkeypatch.setenv(agent_identity.EFFORT_VAR, "high")
     lock = _lock_path(tmp_path, monkeypatch)
     assert machine_claim.acquire("decode A/B", "11:45", True) == 0
     got = json.loads(lock.read_text())
@@ -64,9 +67,9 @@ def test_acquire_writes_intent_fields(tmp_path, monkeypatch):
 
 def test_acquire_refuses_when_held(tmp_path, monkeypatch):
     """A live claim by another process is a refusal, not a warning."""
-    monkeypatch.setenv(machine_claim.agent_identity.AGENT_VAR, "opus-llama")
-    monkeypatch.setenv(machine_claim.agent_identity.MODEL_VAR, "claude-opus-5")
-    monkeypatch.setenv(machine_claim.agent_identity.EFFORT_VAR, "high")
+    monkeypatch.setenv(agent_identity.AGENT_VAR, "opus-llama")
+    monkeypatch.setenv(agent_identity.MODEL_VAR, "claude-opus-5")
+    monkeypatch.setenv(agent_identity.EFFORT_VAR, "high")
     _lock_path(tmp_path, monkeypatch)
     assert machine_claim.acquire("first", None, False) == 0
     # A second acquire from a different pid must refuse.
@@ -101,9 +104,9 @@ def test_status_busy_when_held(tmp_path, monkeypatch):
 
 
 def test_release_drops_our_claim(tmp_path, monkeypatch):
-    monkeypatch.setenv(machine_claim.agent_identity.AGENT_VAR, "opus-llama")
-    monkeypatch.setenv(machine_claim.agent_identity.MODEL_VAR, "claude-opus-5")
-    monkeypatch.setenv(machine_claim.agent_identity.EFFORT_VAR, "high")
+    monkeypatch.setenv(agent_identity.AGENT_VAR, "opus-llama")
+    monkeypatch.setenv(agent_identity.MODEL_VAR, "claude-opus-5")
+    monkeypatch.setenv(agent_identity.EFFORT_VAR, "high")
     lock = _lock_path(tmp_path, monkeypatch)
     assert machine_claim.acquire("decode A/B", None, False) == 0
     assert machine_claim.release() == 0
@@ -126,9 +129,9 @@ _DEAD_PID = 2147483646  # not a running process on any real system
 
 
 def _set_identity(monkeypatch, agent: str) -> None:
-    monkeypatch.setenv(machine_claim.agent_identity.AGENT_VAR, agent)
-    monkeypatch.setenv(machine_claim.agent_identity.MODEL_VAR, "claude-opus-5")
-    monkeypatch.setenv(machine_claim.agent_identity.EFFORT_VAR, "high")
+    monkeypatch.setenv(agent_identity.AGENT_VAR, agent)
+    monkeypatch.setenv(agent_identity.MODEL_VAR, "claude-opus-5")
+    monkeypatch.setenv(agent_identity.EFFORT_VAR, "high")
 
 
 def _simulate_acquiring_process_exit(lock: pathlib.Path, monkeypatch) -> None:
@@ -237,7 +240,7 @@ def test_status_json_names_a_service_claim(tmp_path, monkeypatch, caplog):
     pid = str(os.getpid())
     argv = ["acquire", "--what", "rewrite LLM (#1566)", "--pid", pid]
     assert machine_claim.main([*argv, "--service", "rewrite.service"]) == 0
-    monkeypatch.setattr(machine_claim.service_claim, "LOCK_PATH", lock)
+    monkeypatch.setattr(service_claim, "LOCK_PATH", lock)
     caplog.set_level("INFO")
     assert machine_claim.main(["status", "--json"]) == 1
     got = _status_json(caplog)

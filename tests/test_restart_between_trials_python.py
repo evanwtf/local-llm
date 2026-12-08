@@ -19,6 +19,11 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import subprocess
+
+import child
+import ds4_server
+import preflight
 import restart_between_trials as rbt
 from source_text import code_of
 
@@ -100,7 +105,7 @@ def test_a_missing_shim_refuses_before_the_lock(monkeypatch, tmp_path) -> None:
         return True, "ours"
 
     monkeypatch.setattr(rbt, "port_answers", lambda *a, **k: False)
-    monkeypatch.setattr(rbt.preflight, "acquire_lock", acquire_lock)
+    monkeypatch.setattr(preflight, "acquire_lock", acquire_lock)
     with pytest.raises(rbt.Refusal, match="8101"):
         rbt.cycle(rbt.ARMS["A"], tmp_path, tmp_path, 4242)
     assert taken == [], "the machine was claimed by a run that then refused"
@@ -150,7 +155,7 @@ def test_the_lock_is_released_when_a_trial_raises(monkeypatch, tmp_path) -> None
     def explode(*a, **k):
         raise RuntimeError("the trial fell over")
 
-    monkeypatch.setattr(rbt.child, "run", explode)
+    monkeypatch.setattr(child, "run", explode)
     with pytest.raises(RuntimeError):
         rbt.cycle(rbt.ARMS["A"], tmp_path, tmp_path, 4242, trials=3)
     assert "lock-release" in events
@@ -189,7 +194,7 @@ def test_the_audit_never_fails_the_cycle(monkeypatch, tmp_path) -> None:
     failure because its audit did not run."""
     (tmp_path / "ds4server-trial1.log").write_text("x")
     monkeypatch.setattr(
-        rbt.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("no uv"))
+        subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("no uv"))
     )
     rbt.kv_prefix_audit(tmp_path)
 
@@ -232,8 +237,8 @@ def _wire(monkeypatch, tmp_path, *, rc: int = 0, server_logs: list | None = None
         events.append("lock-release")
         return True, "released"
 
-    monkeypatch.setattr(rbt.preflight, "acquire_lock", acquire_lock)
-    monkeypatch.setattr(rbt.preflight, "release_lock", release_lock)
+    monkeypatch.setattr(preflight, "acquire_lock", acquire_lock)
+    monkeypatch.setattr(preflight, "release_lock", release_lock)
 
     @contextlib.contextmanager
     def fake_serving(command, log, **kw):
@@ -242,11 +247,11 @@ def _wire(monkeypatch, tmp_path, *, rc: int = 0, server_logs: list | None = None
             server_logs.append(log)
         yield object()
 
-    monkeypatch.setattr(rbt.ds4_server, "serving", fake_serving)
+    monkeypatch.setattr(ds4_server, "serving", fake_serving)
 
     # child.run, not subprocess.run: the driver spawns the measurement through
     # it (#268), and it returns the status directly rather than a CompletedProcess.
-    monkeypatch.setattr(rbt.child, "run", lambda *a, **k: rc)
+    monkeypatch.setattr(child, "run", lambda *a, **k: rc)
     monkeypatch.setattr(rbt, "kv_prefix_audit", lambda *a, **k: None)
     return events
 

@@ -87,7 +87,7 @@ def test_inspect_image_asks_the_worker_over_ssh(
         calls.append(argv)
         return subprocess.CompletedProcess(argv, 0, _inspect_json(), "")
 
-    monkeypatch.setattr(ni.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     assert ni.inspect_image(1, "img:tag") is not None
     assert calls[0][:4] == ["ssh", "-o", "BatchMode=yes", ni.WORKER_IP]
     assert ni.inspect_image(0, "img:tag") is not None
@@ -98,7 +98,7 @@ def test_inspect_image_of_an_absent_image_is_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        ni.subprocess,
+        subprocess,
         "run",
         lambda argv, **_: subprocess.CompletedProcess(argv, 1, "[]", "No such"),
     )
@@ -113,7 +113,7 @@ def test_a_worker_that_hangs_is_unreachable_not_absent(
     def hang(argv: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(argv, 60)
 
-    monkeypatch.setattr(ni.subprocess, "run", hang)
+    monkeypatch.setattr(subprocess, "run", hang)
     for call in (
         lambda: ni.inspect_image(1, "img:tag"),
         lambda: ni.container_image_id(1, "c"),
@@ -125,7 +125,7 @@ def test_a_worker_that_hangs_is_unreachable_not_absent(
 
 def test_ssh_exit_255_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        ni.subprocess,
+        subprocess,
         "run",
         lambda argv, **_: subprocess.CompletedProcess(argv, 255, "", "refused"),
     )
@@ -139,7 +139,7 @@ def test_docker_ps_failing_is_none_and_nothing_running_is_empty(
     """#1515 review L2: "could not list" and "nothing runs" stay apart."""
     rc = {"value": 3}
     monkeypatch.setattr(
-        ni.subprocess,
+        subprocess,
         "run",
         lambda argv, **_: subprocess.CompletedProcess(argv, rc["value"], "", ""),
     )

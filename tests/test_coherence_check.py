@@ -18,6 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
+import child
 import coherence_check
 import equiv
 
@@ -51,7 +52,7 @@ def calls(monkeypatch) -> list[dict]:
         log.write_text("def fib(n): ...\nThe iterative form avoids the call stack.\n")
         return 0
 
-    monkeypatch.setattr(coherence_check.child, "run", fake_run)
+    monkeypatch.setattr(child, "run", fake_run)
     return seen
 
 
@@ -266,7 +267,7 @@ def test_a_model_that_fails_to_run_makes_the_check_fail(
         log.write_text("failed to load model\n")
         return 1
 
-    monkeypatch.setattr(coherence_check.child, "run", failing)
+    monkeypatch.setattr(child, "run", failing)
     code = coherence_check.main(
         [str(gguf), "--tree", str(tree), "--log-dir", str(tmp_path / "logs")]
     )

@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import email.message
 import json
+import os
 import pathlib
 import sys
 import urllib.error
@@ -87,7 +88,7 @@ def test_the_floor_matches_the_server_watchers(monkeypatch):
     """Two copies of one number drift; this is the one the watcher enforces."""
     import dgx_server
 
-    if "LOCAL_LLM_MEM_FLOOR_GIB" not in dgx_server.os.environ:
+    if "LOCAL_LLM_MEM_FLOOR_GIB" not in os.environ:
         assert run.SERVER_FLOOR_GIB == dgx_server.MEM_FLOOR_GIB
     assert (
         run.build_parser().parse_args(["--server-floor-gib", "0"]).server_floor_gib == 0

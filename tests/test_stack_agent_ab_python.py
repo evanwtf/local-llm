@@ -24,9 +24,15 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import child
+import ds4_server
+import mlx_serve
+import provenance
 import stack_agent_ab as sab
 import stack_agent_report
 import stack_arm
+import tool_shim
+import wait_ready
 from source_text import code_of
 
 
@@ -121,7 +127,7 @@ def test_a_ds4_arm_still_needs_the_shim(monkeypatch) -> None:
     import ports
 
     monkeypatch.setattr(ports, "holder", lambda port: None)
-    with pytest.raises(sab.tool_shim.NotServing):
+    with pytest.raises(tool_shim.NotServing):
         sab.check_shim(sab.arm_from_env("NEW"), sab.arm_from_env("OLD"))
 
 
@@ -135,13 +141,13 @@ def test_an_inherited_strip_off_is_refused(monkeypatch) -> None:
 
 
 def test_a_clean_worktree_passes(monkeypatch) -> None:
-    monkeypatch.setattr(sab.provenance, "code_is_dirty", lambda *a, **k: False)
+    monkeypatch.setattr(provenance, "code_is_dirty", lambda *a, **k: False)
     clean, why = sab.worktree_state()
     assert clean is True and why == "clean"
 
 
 def test_a_dirty_worktree_refuses(monkeypatch) -> None:
-    monkeypatch.setattr(sab.provenance, "code_is_dirty", lambda *a, **k: True)
+    monkeypatch.setattr(provenance, "code_is_dirty", lambda *a, **k: True)
     clean, why = sab.worktree_state()
     assert clean is False and "uncommitted code" in why
 
@@ -153,7 +159,7 @@ def test_could_not_check_is_not_clean(monkeypatch) -> None:
     def boom(*a, **k):
         raise OSError("git is gone")
 
-    monkeypatch.setattr(sab.provenance, "code_is_dirty", boom)
+    monkeypatch.setattr(provenance, "code_is_dirty", boom)
     clean, why = sab.worktree_state()
     assert clean is False and "could not confirm" in why
 
@@ -168,7 +174,7 @@ def test_the_guard_sees_untracked_files(monkeypatch) -> None:
         seen.update(kwargs)
         return False
 
-    monkeypatch.setattr(sab.provenance, "code_is_dirty", spy)
+    monkeypatch.setattr(provenance, "code_is_dirty", spy)
     sab.worktree_state()
     assert seen.get("untracked", True) is not False
 
@@ -283,7 +289,7 @@ def test_a_sweep_with_no_transcripts_fails_even_at_rc_zero(
     later, and the wrapper would otherwise have called the batch complete.
     """
     monkeypatch.setattr(sab, "worktree_state", lambda: (True, "clean"))
-    monkeypatch.setattr(sab.child, "run", lambda *a, **k: 0)
+    monkeypatch.setattr(child, "run", lambda *a, **k: 0)
     monkeypatch.setattr(sab, "collect_transcripts", lambda *a, **k: 0)
     assert sab.sweep(sab.arm_from_env("OLD"), "old-sweep1", tmp_path, "abc") == 1
 
@@ -298,7 +304,7 @@ def test_a_dirty_tree_refuses_the_sweep_without_spending_the_machine(
         raise AssertionError("a refused sweep must not reach run.py")
 
     monkeypatch.setattr(sab, "worktree_state", lambda: (False, "dirty"))
-    monkeypatch.setattr(sab.child, "run", explode)
+    monkeypatch.setattr(child, "run", explode)
     assert sab.sweep(sab.arm_from_env("OLD"), "old-sweep1", tmp_path, "abc") == 1
 
 
@@ -310,7 +316,7 @@ def test_both_times_are_written_and_they_differ_in_meaning(
     # the 2026-09-05 re-run, 45 of 60 rows fit no window and the old-arm
     # control read 14/30 against a true 27/30.
     monkeypatch.setattr(sab, "worktree_state", lambda: (True, "clean"))
-    monkeypatch.setattr(sab.child, "run", lambda *a, **k: 0)
+    monkeypatch.setattr(child, "run", lambda *a, **k: 0)
     monkeypatch.setattr(sab, "collect_transcripts", lambda *a, **k: 15)
     sab.sweep(sab.arm_from_env("OLD"), "old-sweep1", tmp_path, "abc")
     line = (tmp_path / "sweep-order.txt").read_text().strip().split()
@@ -396,7 +402,7 @@ def test_the_sweep_hands_run_py_its_arms_gate_env(tmp_path, monkeypatch) -> None
         return 0
 
     monkeypatch.setattr(sab, "worktree_state", lambda: (True, "clean"))
-    monkeypatch.setattr(sab.child, "run", fake_run)
+    monkeypatch.setattr(child, "run", fake_run)
     monkeypatch.setattr(sab, "collect_transcripts", lambda *a, **k: 15)
     sab.sweep(sab.arm_from_env("NEW"), "new-sweep1", tmp_path, "abc")
     assert seen["DS4_TREE"] == "/trees/main"
@@ -418,10 +424,10 @@ def test_an_mlx_arm_hands_its_env_and_unset_to_the_server(tmp_path, monkeypatch)
         seen.update(kwargs)
         yield object()
 
-    monkeypatch.setattr(sab.ds4_server, "stop", lambda *a, **k: None)
-    monkeypatch.setattr(sab.mlx_serve, "stop_and_prove", lambda *a, **k: None)
-    monkeypatch.setattr(sab.mlx_serve, "serving", fake_serving)
-    monkeypatch.setattr(sab.wait_ready, "ready", lambda *a, **k: True)
+    monkeypatch.setattr(ds4_server, "stop", lambda *a, **k: None)
+    monkeypatch.setattr(mlx_serve, "stop_and_prove", lambda *a, **k: None)
+    monkeypatch.setattr(mlx_serve, "serving", fake_serving)
+    monkeypatch.setattr(wait_ready, "ready", lambda *a, **k: True)
     with sab.serving(sab.arm_from_env("NEW"), "new-sweep1", tmp_path):
         pass
     assert seen["env"] == {"MLX_METAL_MEMORY_LIMIT": "96"}

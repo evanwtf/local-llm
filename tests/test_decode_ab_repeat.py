@@ -20,9 +20,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import child
 import decode_ab_repeat as rep
 import equiv
 import post_ab_run
+import thermals
 
 
 def fake_harness(tmp_path: pathlib.Path) -> pathlib.Path:
@@ -64,7 +66,7 @@ def test_a_completed_run_is_skipped_not_clobbered(tmp_path, monkeypatch) -> None
     (out / "seed.csv").write_text("x")
 
     monkeypatch.setattr(post_ab_run, "is_complete", lambda run: True)
-    monkeypatch.setattr(rep.child, "run", lambda *a, **k: 0)
+    monkeypatch.setattr(child, "run", lambda *a, **k: 0)
     rep.repeat(1, tmp_path / "x", harness.name, (), owner_pid=1)
     assert "seed.csv" in {p.name for p in out.iterdir()}
 
@@ -81,9 +83,9 @@ def test_the_harness_child_goes_through_child_run(tmp_path, monkeypatch) -> None
         seen.append((argv, cwd, log))
         return 0
 
-    monkeypatch.setattr(rep.child, "run", capture)
+    monkeypatch.setattr(child, "run", capture)
     monkeypatch.setattr(post_ab_run, "is_complete", lambda run: False)
-    monkeypatch.setattr(rep.thermals, "reading", lambda: fake_reading())
+    monkeypatch.setattr(thermals, "reading", lambda: fake_reading())
     rep.repeat(2, tmp_path / "x", str(harness), ("q4",), owner_pid=1)
     assert len(seen) == 2
     (argv1, cwd1, log1), (argv2, _, log2) = seen
@@ -111,7 +113,7 @@ def test_a_python_harness_gets_uv_run(tmp_path) -> None:
 def test_start_state_captures_fans_and_thermals(tmp_path, monkeypatch) -> None:
     """#118's run 2 outlier could only be tested because run 4 captured this."""
     monkeypatch.setattr(
-        rep.thermals,
+        thermals,
         "reading",
         lambda: fake_reading(fan_rpm_max=3400, fan0_rpm=3400),
     )

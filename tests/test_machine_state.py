@@ -27,6 +27,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 
+import platform
+
 import machine_state as ms
 import preflight
 
@@ -326,7 +328,7 @@ def test_lock_claim_reads_a_session_claim_as_claimed(tmp_path, dead_pid) -> None
     p.write_text(
         json.dumps(
             {
-                "hostname": ms.platform.node(),
+                "hostname": platform.node(),
                 "pid": dead_pid,
                 "what": "decode A/B",
                 "agent": "opus-llama",
@@ -860,7 +862,7 @@ def holder_lock(path: pathlib.Path, pid: int) -> pathlib.Path:
     path.write_text(
         json.dumps(
             {
-                "hostname": ms.platform.node(),
+                "hostname": platform.node(),
                 "pid": 1,
                 "what": "FastWan video server, always loaded (#1559)",
                 "agent": "local-llm-videogen-fastwan.service",

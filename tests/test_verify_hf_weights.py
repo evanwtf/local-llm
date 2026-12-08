@@ -25,6 +25,8 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
 import verify_hf_weights as vh
 
+import logs
+
 
 def lfs_entry(path: str, data: bytes) -> dict[str, object]:
     return {
@@ -227,7 +229,7 @@ def test_main_names_every_failing_file_and_exits_1(
         blob_entry(".gitattributes", b"x"),
     ]
     monkeypatch.setattr(vh, "fetch_tree", lambda repo, rev: tree)
-    monkeypatch.setattr(vh.logs, "configure", lambda **_: None)
+    monkeypatch.setattr(logs, "configure", lambda **_: None)
     with caplog.at_level(logging.INFO, logger=vh.logger.name):
         assert vh.main(["o/r", "abc", str(tmp_path)]) == 1
     text = caplog.text
@@ -246,7 +248,7 @@ def test_main_says_what_it_skipped_on_a_pass(
     (tmp_path / "a.json").write_bytes(b"{}")
     tree = [blob_entry("a.json", b"{}"), blob_entry(".gitattributes", b"x")]
     monkeypatch.setattr(vh, "fetch_tree", lambda repo, rev: tree)
-    monkeypatch.setattr(vh.logs, "configure", lambda **_: None)
+    monkeypatch.setattr(logs, "configure", lambda **_: None)
     with caplog.at_level(logging.INFO, logger=vh.logger.name):
         assert vh.main(["o/r", "abc", str(tmp_path)]) == 0
     assert "all 1 checked files match" in caplog.text

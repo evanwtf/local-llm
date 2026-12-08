@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "agent"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import child
 import decode_ab
 import decode_ab_engine as eng
 import equiv
@@ -137,7 +138,7 @@ def test_an_odd_rep_count_is_refused_by_the_cli(tmp_path, monkeypatch) -> None:
     def explode(*a, **k):
         raise AssertionError("a refused run must not reach the machine")
 
-    monkeypatch.setattr(eng.child, "run", explode)
+    monkeypatch.setattr(child, "run", explode)
     monkeypatch.setattr(decode_ab, "run_lock", explode)
     a, b = a_tree(tmp_path, "A"), a_tree(tmp_path, "B")
     rc = eng.main(

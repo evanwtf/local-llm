@@ -44,9 +44,14 @@ SCRIPT = ROOT / "vault" / "targets_ab.sh"
 
 for sub in ("scripts", "scripts/lib", "benchmarks/agent"):
     sys.path.insert(0, str(ROOT / sub))
+sys.path.insert(
+    0, str(pathlib.Path(__file__).resolve().parents[1] / "benchmarks" / "agent")
+)
 
 import equiv
 import ports
+import preflight
+import provenance
 import targets_ab as driver
 import tool_shim
 import unitctl
@@ -233,14 +238,10 @@ def _port(tmp_path, out, shim_dir, monkeypatch, *, no_strip_exported=False) -> N
     home = tmp_path / "home"
     results, manifest = _paths(tmp_path)
     monkeypatch.setattr(driver, "sync_targets", lambda: None)
-    monkeypatch.setattr(driver.provenance, "code_is_dirty", lambda *a, **k: False)
-    monkeypatch.setattr(driver.provenance, "head", lambda *a, **k: _head())
-    monkeypatch.setattr(
-        driver.preflight, "acquire_lock", lambda *a, **k: (True, "ours")
-    )
-    monkeypatch.setattr(
-        driver.preflight, "release_lock", lambda *a, **k: (True, "released")
-    )
+    monkeypatch.setattr(provenance, "code_is_dirty", lambda *a, **k: False)
+    monkeypatch.setattr(provenance, "head", lambda *a, **k: _head())
+    monkeypatch.setattr(preflight, "acquire_lock", lambda *a, **k: (True, "ours"))
+    monkeypatch.setattr(preflight, "release_lock", lambda *a, **k: (True, "released"))
     monkeypatch.setattr(wait_ready, "ready", _own_server_barrier(out, "port"))
 
     # The SPAWN is real and the POLL is stubbed, which is the shape every
