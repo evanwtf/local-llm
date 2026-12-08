@@ -1,0 +1,24 @@
+diff --git a/helios/src/runtime_core/mod.rs b/helios/src/runtime_core/mod.rs
+index 0ecd91b3..3ba8bd64 100644
+--- a/helios/src/runtime_core/mod.rs
++++ b/helios/src/runtime_core/mod.rs
+@@ -1675,6 +1675,10 @@ impl NativeResources {
+                                         }
+                                     }
+                                 }
++                                // #1459/#1548 diagnostic: driver 580 rejects a zero preferred cluster dimension.
++                                if attribute.id == 11 && value.iter().all(|v| *v == 0) {
++                                    continue;
++                                }
+                                 let mut status = (driver.graph_attribute)(
+                                     result,
+                                     attribute.id,
+@@ -1708,7 +1712,7 @@ impl NativeResources {
+                                         );
+                                     }
+                                 }
+-                                driver.check("cuGraphKernelNodeSetAttribute", status)?;
++                                driver.check(&format!("cuGraphKernelNodeSetAttribute id={} value={:?} graph={}", attribute.id, &value[..2], graph.name), status)?;
+                             }
+                         }
+                         Node::Memset {
