@@ -1,0 +1,223 @@
+2026-12-08T10:21:19-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 2026-12-08T15:21:19Z (10:21:19 EST) | harness 15005d0
+2026-12-08T10:21:19-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]   machine: aarch64, ?, 20 cores, 121.7 GiB, NVIDIA GB10, [N/A], confinement bwrap
+2026-12-08T10:21:19-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] Upstream sweep since 2026-12-08T05:21:19Z (10h) -- dgx: 21 repos
+
+2026-12-08T10:21:21-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == antirez/ds4 -- DwarfStar: the M5 Max's DeepSeek-V4-Flash and lighter Flash-Next picks
+2026-12-08T10:21:21-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    Merge #1399 by Franco Sacchetti to align Qwen4 BF16 sums on ROCm
+2026-12-08T10:21:21-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ROCm Qwen4: keep BF16 verification rows byte-exact with single-token rows
+2026-12-08T10:21:21-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #1220 ROCm: make paired Q8_0 decode bit-exact; release test model maps
+2026-12-08T10:21:21-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == ggml-org/llama.cpp -- the mainline engine pick; `qwen4exp` IS Qwen3.8-Flash-Next
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    releases: b13075, b13074, b13072, b13071, b13070, b13069, b13068, b13067, b13065
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    vulkan: dequantize once per row in mul_mat_vec; prefer dequant path over MMVQ on Mali (#33704)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ui: Llama Chat's own tools through the tools extension point (#34112)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    common: return freed state blobs to the system on Apple platforms (#34106)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    vulkan: handle misaligned tensors in rope and rope fusion (#33234)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    metal : reject NORM fusion when an intermediate is reused (#34108)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    CUDA: walk MMQ stream-k column tiles outermost (#32921)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    server: thin out old context checkpoints by the min-step spacing (#34101)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ui: make MCP a built-in extension, with its client in @ggml-org/llama-mcp (#34091)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    argmax : fix returning -1 on all-neg-inf rows (metal, cuda, webgpu) (#33974)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    CUDA: accept fully read sources in fusion overlap checks (#34089)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    vulkan: add initial support for PowerVR GPUs (#32400)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    convert: add Mage-VL base model support (#34077)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 10 more
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #34098 CUDA: let the loop_ctrl fusion write into cur
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #26468 ggml : fuse soft_max sweeps into fewer passes
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #25342 GigaChat 3.5
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #33903 sycl : support multi-token (ne12 <= 8) in MoE MMVQ kernels
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #33472 llama : add a fitted-step q4_0 KV writer (q4u32)
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #31637 common : disable lazy grammar when response_format is set in qwen3-coder/minis
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #34107 ui: MCP and the browser's tools on any llama-server, --agent for its own tools
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #34051 ggml-cpu: fall back to /dev/tcm when /dev/tcm_sync_mem is unavailable
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
+2026-12-08T10:21:24-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:26-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == ollama/ollama -- the 31 GB entry point; MLX runtime on the Mac, cuda_v13 on the DGX
+2026-12-08T10:21:26-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #20139 openai: carry the models-metadata grammar in /v1/models
+2026-12-08T10:21:26-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #20243 docs: align num_ctx default with the VRAM-based context length
+2026-12-08T10:21:26-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #17739 feat: Add OLLAMA_NO_THINK global environment switch
+2026-12-08T10:21:26-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #19208 model/parsers: preserve thinking tags in laguna tool arguments
+2026-12-08T10:21:26-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #20271 docs: document the minimum Go version
+2026-12-08T10:21:26-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #20270 model/parsers: escape raw controls in ministral tool arguments
+2026-12-08T10:21:26-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #20269 README: add Dryade to community integrations
+2026-12-08T10:21:26-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #20268 docs: warn about authentication when exposing the API
+2026-12-08T10:21:26-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 6 more open PRs
+2026-12-08T10:21:26-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == anomalyco/opencode -- our only client
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    releases: v2.4.6, cli-rs-v0.1.0-preview.2, cli-rs-v0.1.0-preview.1
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    fix(core): load the Copilot model list for COPILOT_GITHUB_TOKEN connections (#69152)
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    fix(ai): treat Copilot's 408 user_request_timeout as payload too large (#69149)
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    fix(core): stop advertising PDF input on Copilot chat completions (#69148)
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    fix(cli-rs): evict background tabs, closed tabs and unviewed subagents (#69126)
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    fix(cli-rs): format session exports on the task thread (#69125)
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    fix(cli-rs): keep Find's matches per part and stop full re-parses (#69124)
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    fix(cli-rs): keep history images on disk and stop per-key draft copies (#69123)
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    refactor(cli-rs): walk each running job once per subagent family (#69122)
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    fix(cli-rs): read diff image previews as their cards come near (#69121)
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    fix(cli-rs): bound plugin watch refreshes, script reads and held events (#69118)
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    refactor(app): break server runtime/current import cycle (#69139)
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    refactor(ai): break ai service import cycle (#69138)
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 57 more
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #67583 feat(app): add an auto-compaction threshold setting
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #69096 feat(core): add Portkey provider
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #69154 fix(plugins): safer artifact provider retries
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #69153 fix(tui): show where artifact_publish publishes
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #69155 fix(core): fall back to HTTP on Session WebSocket connection limit
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #68890 feat: show MCP Apps in the desktop app
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #69147 feat(app): New navigation drops project header counts and names a detached HEA
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #66680 docs: document the experimental todowrite tool in v2
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
+2026-12-08T10:21:28-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:29-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == evanwtf/local-llm -- this project
+2026-12-08T10:21:29-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    releases: v1.3.0
+2026-12-08T10:21:29-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    docs: finish hardware/ directory contract (#373) and refresh DGX cluster software table (#1680)
+2026-12-08T10:21:29-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    sources: dgx sweep 2026-12-08-00-59-59 (all seven surfaces) (#1679)
+2026-12-08T10:21:29-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    machine_header: preflight SERIES BOUNDARY notice and remote batch headers (#1676)
+2026-12-08T10:21:29-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    Release v1.3.0: changelog since v1.2.0 and version bump (#1675)
+2026-12-08T10:21:29-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    mypy: enforce --strict on all non-test modules (#947 Steps 1 & 2) (#1674)
+2026-12-08T10:21:29-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:30-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == evanwtf/gmail-archive -- the excision tasks' target repository
+2026-12-08T10:21:30-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-12-08T10:21:30-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == vllm-project/vllm -- NVFP4/FP8 serving on Blackwell; the two-Spark pick's engine (#1160)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    releases: v0.35.0
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [CI][Rust Frontend] Run more Python server tests against the Rust frontend (#71534)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Bugfix] Fix DeepEP JIT kernel loading with CUDA 13.5 (#70393)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Bugfix] Fix NUMA bindings for external-LB child servers (#71886)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [ROCm][Step5] Give the CSA prefill indexer its own ROCm kernel, with native fnuz FP8 MFMA on gfx942 (#65410)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [CI] Amend Automatic CPU labels (#72504)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Perf][MoE] Add tuned FP8 [32,32] fused_moe configs for H20-3e and RTX PRO 5000 (Qwen3.8-Flash-Next TP4) (#72775)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Spec Decode] Enable adaptive verification for FlashInferMLASparseSM120Backend (#72500)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Bugfix][KV Connector] Finish HF3FS saves of preempted requests before reuse (#69271)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Model] Nemotron Shortcut: EVS video token pruning for frames and tubelets (#69772)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Bugfix][Model] SDSA: fix the MTP head's union prefill masks (#72514)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Bugfix][KV Connector] Disable sync loads for Mamba models in OffloadingConnector (#72696)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Docs][KV Offload] Add component-role and code-principle guides (#72395)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 39 more
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #71961 [Rust Frontend] Forward extra_args over gRPC
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #72653 [Chore] Burn down the ty baseline: Phase 1, PR 1 (Cleanups)
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #72359 [Frontend] Support chat template defaults for offline LLM APIs
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #66084 [ROCm][Spec Decode] Support int4 draft_lm_head_quantization on RDNA
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #66944 [Bugfix][RL] Stop sparse weight patches from storing NaN markers
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #72858 [Bugfix][Pooling] Preserve residual Sentence Transformers Dense projections
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #72849 [KV Offload] Offer multi-group store candidates in token order
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #72848 [Transformers backend] Read the MoE expert width from the expert weights
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
+2026-12-08T10:21:33-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == NVIDIA/TensorRT-LLM -- the other CUDA-native path to NVFP4 on the Spark (#293, #299)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [https://nvbugs/7204242][fix] Unwaive DeepSeekV3Lite EP4 BF16 and CuTe DSL BMM 4-GPU tests on GB300 (#23566)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [None][infra] Cut pre-merge setup and build time; drop unused requirements (#23382)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [None][feat] BREAKING: Configure DeCo-Attention compensation channels and sampling in VisualGen (#22970)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [None][perf] CSA2: integrate C++17 nanobind host_prep helpers into main bindings (#23194)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [None][doc] Add KVCacheManagerV2 tech blog (#22964)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [None][test] Reduce test_watermark_spec runtime by reusing engines (#23577)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [None][test] Invalid L0 and QA test clean up (#23560)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [https://nvbugs/7204243][fix] Unwaive DeepSeek-V3-Lite bf16 TP2PP2 accuracy test on GB300 (#23568)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [None][infra] Skip DGX B200 stages for NSC-SVG maintenance and UB2404 PackageSanityCheck on A100X/GH200 (#23551)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [None][feat] Refuse modeling_v2 step targets for engine features they do not declare (#22291)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [None][perf] RemoteMemDonor: auto-bind GPU-local NUMA node and support sibling NIC rail placeholder (#23143)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [#22996][fix] Sync a token's lanes before the in-place MLA merge overwrites the softmax stats (#23021)
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 13 more
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #23284 [None][perf] MiniMax-H3 Modeling V2: fused SM100 kernels, cross-block/cross-st
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #23592 [https://nvbugs/7125228][fix] Prewarm CSA2 query_gemm_rope and FP8 fixup kerne
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #23202 [TRTLLM-18101][perf] PrimTS: faster SM107 FP8 MLA context and LSE merge
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #23597 [https://nvbugs/7217805][fix] Pin UCX_NET_DEVICES=lo in GPU transfer lifecycle
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #22844 [TRTLLM-18004][feat] Accept prompt_embeds on trtllm-serve completions and chat
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #23593 [https://nvbugs/7003000][fix] Decode update_weights serialized CUDA IPC handle
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #23588 [None][test] Cut Modeling V2 pre-merge time: B300 workers and x86_64-only CPU 
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #22828 [https://nvbugs/7126655][fix] Stop leaking proxy_dispatch_result_thread on exe
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
+2026-12-08T10:21:35-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == NVIDIA/hyperflare-inference -- NVIDIA Hyperflare: a Rust server for SM121, for coding agents (#1207, #1459)
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    perf(helios): chain prefill tail chunks and coalesce DtoH telemetry readbacks (#851)
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    perf(ignition,helios): flat 1D strip-packing pool compaction, capture cuBLAS workspace trimming, and automatic ELF64 CUDA stack sizing (#849)
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #886 fix(tests): isolate process-global CUDA state in preparation tests
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #885 fix(tests): enable shutdown drain for combined-tier restart checks
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #884 feat(helios): add predictive /v1/cache/prefetch and zero-copy prefix coalescin
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #314 Add signed tensor execution for diffusion
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #766 helios: decouple batch-wide feedback barrier from per-request grammar dependen
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #810 fix(helios): fail fast on repeated TML invoke markers and add lazy TmlFrameGua
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #878 feat(grammar): add two-mask allow+stay speculative self-loop continuation
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #845 ignition,helios: gate mixed-graph logprob merges and elide zero count uploads
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 22 more open PRs
+2026-12-08T10:21:37-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == sgl-project/sglang -- aggregate multi-stream serving; the DGX's throughput emphasis (#307)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Fix] linear-attn: Key KDA fused-accept scratch by request row (#56157)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Fix] mem_cache: Price the window bound on the raw prompt length at reservation (#56368)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Fix] disaggregation: Use the dispatch DP rank for prefill bootstrap routing (#55237)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Doc] [NPU] cookbook: update npu cookbooks (#56347)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Feat] diffusion/model: support Light decoders (TAESD/TAEHV) which are chosen per request (#44018)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Refactor] diffusion: Resize MiniMax-H3 image outputs with mm.resize_rgb (#56064)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Perf] multimodal: Cast pixel values to the model dtype before transport (#55538)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Fix] mem_cache: Bound a decode's window rows by what retirement keeps (#56009)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Fix] linear-attn: Pass contiguous q/k/v to the FlashInfer KDA verify kernel (#56160)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Doc] cookbook: Refresh SemiAnalysis AgentX launches (Qwen3.8 RTX PRO 6000, GLM-5.3 B300 / H200) (#56356)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Fix] parallel_prompt_encode: fall back when post-processor lacks num_special_tokens_to_add (#50661)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    [Fix] scheduler: Size the min-free-slots threshold to the admission cap (#53218)
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 34 more
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #54110 [Perf] model-executor: Skip tensor copies when no padding is needed
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #56015 [Fix] linear-attn: Keep padded verify entries off a request's scratch row
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #56165 [Fix] VLM: Keep Kimi-K2.5/K3 image preprocessing on the GPU on ROCm
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #56381 [Fix] [NPU] pp: Fix kimi k3 dynamic pp
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #54460 [Perf] [AMD] kimi_k3_amd/moe: run prefill MoE with AITER fmoe_tp_sdma on gfx95
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #53258 [Perf] qsa: Direct paged FP8 prefill, batch metadata caching, FlashInfer 0.7.4
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #49506 [Perf] [AMD] carv2: Fused all-reduce + add + RMSNorm for custom all-reduce v2
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #55611 [Perf] multimodal: Send cached CPU features to the scheduler without a per-req
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 42 more open PRs
+2026-12-08T10:21:39-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:41-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/Qwen3.8-Flash-Next-Dual-DGX-Sparks -- the Qwen3.8-Flash-Next two-node recipe we run (#663, #664)
+2026-12-08T10:21:41-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-12-08T10:21:41-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:42-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/GLM-5.3-Flash-EXL3-2x-DGX-Sparks -- the GLM-5.3-Flash EXL3 two-node recipe we run (#648)
+2026-12-08T10:21:42-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-12-08T10:21:42-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:43-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/MiMo-V2.6-Flash-2x-DGX-Sparks -- the MiMo-V2.6-Flash SGLang two-node recipe we run (#672)
+2026-12-08T10:21:43-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-12-08T10:21:43-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:45-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/DeepSeek-v4.1-Flash-EXL3-2x-DGX-Sparks -- DeepSeek V4.1 Flash EXL3 on two Sparks, measured (#685)
+2026-12-08T10:21:45-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-12-08T10:21:45-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == ashhart/TensorFold -- the engine under the cluster's leading GLM arms (#892, #897)
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    changelog: #6995 under Unreleased
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    test(dsv41): register TF_DSV41_SAMPLED_CAL in env_validate_test counts
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    dsv41 draft: opt-in SplitCal separating greedy (T=0) and sampled (T>0) calibration
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    changelog: #7145 under Unreleased
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    feat(hip): add routed ModelOpt NVFP4 experts for Flash Next
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    changelog: #1897's line from lines/1897.txt in place of its own
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    qwen27: follow prompt scratch residency through growth and teardown
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    qwen27: add q27_stack/tf_byte contracts, limits wiring, and stage memory reserve
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    qwen27: mixed-stack prompt rows and opt-in 5-bit byte-code prompt products
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    changelog: #3190's line from lines/3190.txt in place of its own
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    changelog: #3190 under Unreleased
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    test(nemotron): update warm-state host mock for main snapshot/prefill ops
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 88 more
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #5678 tests: forced-path sweep, every switch must give the default's bytes
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #6700 Recall: target-verify short matches from prior requests
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #6689 Fix chat retention, thinking budgets, benchmark pairing, choice seeds and Olla
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #6772 xpu: opt-in fast split-K BF16 Q4-G32 1..16-row Flash Next kernels
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #2634 qwen27 Metal: DSpine drafter for Qwen3.8-27B, opt-in
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #7161 train 1208145227: #5363 #4517 #6375 #2551 (CI only)
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #3532 cuda: DeepSeek release FP8 and BF16 projection kernels (#3527 3/5)
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #7150 fix(test): keep server tests compiling on Windows
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    ... and 35 more open PRs
+2026-12-08T10:21:47-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:49-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/GLM-5.3-Flash-EXL3-2x-DGX-Sparks-TensorFold -- the two-Spark fast option's recipe: GLM-5.3-Flash EXL3 on TensorFold (#892)
+2026-12-08T10:21:49-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-12-08T10:21:49-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:50-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == jayleaton/glm53-tensorfold-spark -- GLM-5.3-Flash on TensorFold, a kept arm (#840)
+2026-12-08T10:21:50-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-12-08T10:21:50-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:51-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == jayleaton/deepseek-v41-tensorfold-spark -- DeepSeek-V4.1-Flash on TensorFold, measured (#919)
+2026-12-08T10:21:51-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #114 Add opt-in non-displacing tail extension after DSpark MTP (patch 0096)
+2026-12-08T10:21:51-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    PR #112 run-zig: add minimal io_uring seccomp opt-in and GB10 P-core CPUSET example
+2026-12-08T10:21:51-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:52-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == kindlingai/glm-5.3-flash-gx10 -- GLM-5.3-Flash NVFP4 on vLLM, cut by the screen (#896)
+2026-12-08T10:21:52-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-12-08T10:21:52-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:53-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == sudoingX/dgx-spark-deepseek-v41 -- the two-Spark pick's stack: DeepSeek-1017 EXL3 on vLLM (#1160, #1244)
+2026-12-08T10:21:53-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-12-08T10:21:53-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:55-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] == MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks -- DeepSeek-1017 EAQ on TensorFold, the best hidden re-grade (#1168, #1246)
+2026-12-08T10:21:55-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a]    (quiet)
+2026-12-08T10:21:55-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] 
+2026-12-08T10:21:55-0500 INFO [15005d0@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/upstream-sweep-Cortex-X925-GB10-20261208T152119Z.log
