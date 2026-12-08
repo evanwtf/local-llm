@@ -850,14 +850,15 @@ def test_tensorfold_decode_with_a_flat_counter_is_never_killed() -> None:
     """generation_tokens_total moves only when a request finishes. The stored
     native 1.0.x bodies show it flat across a live decode, and the Ling-3.1
     decode of 2026-11-28 held 1 running for 12 min with the counter flat at
-    173085, then it rose by 32768 at once. The gauge alone keeps the trial,
-    even at 5 W, under every floor."""
+    173085 (at 26.97-43.4 W), then it rose by 32768 at once. Above the 13 W
+    power floor, the gauge alone keeps the trial even under the 20 W engine
+    floor (#1545, #1546)."""
     sig = tp.ENGINE_SIGNALS["tensorfold"]
     first, second = (tp.parse_engine_metrics(b, sig) for b in TF_NATIVE_DECODE)
     assert first is not None and second is not None
     assert first.progress == second.progress  # flat across a live decode
     clock = _Now()
-    wd = _tf_watchdog([5.0], [first, second], clock)
+    wd = _tf_watchdog([15.8], [first, second], clock)
     _run(wd, clock, 200)  # 50 min
     assert wd.stalled() is False
     assert wd.idle_seconds() == 0.0
@@ -962,12 +963,24 @@ def test_engine_rule_catches_a_stuck_client_the_power_floor_misses() -> None:
 
 
 def test_engine_rule_never_kills_a_running_request_at_low_power() -> None:
-    """A light decode at 5-16 W with one request running is work (#1450)."""
+    """A light decode at 15.8 W (above the 13 W power floor, below the 20 W
+    engine floor) with one request running is work even with a flat counter,
+    and a running request whose token counter moves is work even at 5 W
+    (#1450, #1546)."""
     clock = _Now()
-    wd = _engine_watchdog([5.0], [tp.EngineReading(1.0, 500.0)], clock)
-    _run(wd, clock, 200)
-    assert wd.stalled() is False
-    assert wd.idle_seconds() == 0.0
+    wd_light = _engine_watchdog([15.8], [tp.EngineReading(1.0, 500.0)], clock)
+    _run(wd_light, clock, 200)
+    assert wd_light.stalled() is False
+    assert wd_light.idle_seconds() == 0.0
+
+    clock2 = _Now()
+    moving: list[tp.EngineReading | None] = [
+        tp.EngineReading(1.0, float(n)) for n in range(200)
+    ]
+    wd_moving = _engine_watchdog([5.0], moving, clock2)
+    _run(wd_moving, clock2, 200)
+    assert wd_moving.stalled() is False
+    assert wd_moving.idle_seconds() == 0.0
 
 
 def test_moving_tokens_with_no_running_request_is_work() -> None:
@@ -1281,3 +1294,181 @@ def test_a_blind_stretch_says_the_engine_was_never_read() -> None:
     assert "for 0 samples" not in text
     assert text.startswith("power rule: below 13 W (tier)")
     assert "could not be read" in text and "vllm" in text
+
+
+# --- #1546: hung engine whose running gauge stays above 0 -------------------
+
+
+#: Real 2026-11-26T23:00:45-0500 hy4-flash-nvfp4 ~210k-token prefill (15 s
+#: busier-node DCGM power, 210 s flat token counter before tokens rose from
+#: 1,313 to 211,519 at 23:04:15). Includes one 15 s dip below 13 W (12.127 W).
+HY4_PREFILL_WATTS: list[float | None] = [
+    9.096,
+    34.417,
+    34.417,
+    18.93,
+    36.623,
+    36.623,
+    16.139,
+    13.339,
+    16.608,
+    16.608,
+    12.127,
+    15.59,
+    15.59,
+    19.144,
+]
+
+
+def test_hung_engine_with_stale_running_gauge_stops_after_flat_plus_window() -> None:
+    """EngineCore / NCCL hang: running=1, flat tokens, power under 13 W (#1546).
+    The first 300 s (HUNG_ENGINE_FLAT_SECS) stay non-idle; at t=300 s the idle
+    stretch opens, and at t=900 s (300 + 600 s) the watchdog stalls."""
+    assert tp.HUNG_ENGINE_FLAT_SECS == 300.0
+    clock = _Now()
+    wd = _engine_watchdog([10.0], [tp.EngineReading(1.0, 500.0)], clock)
+    # t = 0..285 (20 samples): under the 300 s flat threshold -> 0 idle
+    _run(wd, clock, 20)
+    assert wd.idle_seconds() == 0.0
+    assert wd.stalled() is False
+
+    # t = 300 (sample 20): reaches 300 s flat -> opens idle stretch at 0 s
+    clock.t = 300.0
+    wd.sample()
+    assert wd.idle_seconds() == 0.0
+    assert wd.stalled() is False
+
+    # t = 315..885: idle stretch grows to 585 s (still below 600 s window)
+    for t in range(315, 900, 15):
+        clock.t = float(t)
+        wd.sample()
+    assert wd.idle_seconds() == 585.0
+    assert wd.stalled() is False
+
+    # t = 900: 600 s idle after 300 s flat -> stalls
+    clock.t = 900.0
+    wd.sample()
+    assert wd.idle_seconds() == 600.0
+    assert wd.stalled() is True
+    summary = wd.rule_summary()
+    assert summary.startswith("hung-engine rule: vllm")
+    assert "300s" in summary
+    assert "below 13 W (tier)" in summary
+    assert "#1546" in summary
+
+
+def test_hung_engine_flat_timer_does_not_fire_at_or_above_power_floor() -> None:
+    """Power at the 13 W power floor (and below the 20 W engine floor) is work
+    when a request is running, even with a flat token counter."""
+    clock = _Now()
+    wd = _engine_watchdog([13.0], [tp.EngineReading(1.0, 500.0)], clock)
+    _run(wd, clock, 200)  # 50 min
+    assert wd.stalled() is False
+    assert wd.idle_seconds() == 0.0
+
+
+def test_slow_healthy_prefill_is_never_counted_idle() -> None:
+    """Replays the stored 210 s hy4-flash-nvfp4 prefill and a synthetic 285 s
+    flat stretch at 10 W: neither reaches HUNG_ENGINE_FLAT_SECS (300 s)."""
+    clock = _Now()
+    readings: list[tp.EngineReading | None] = [
+        tp.EngineReading(1.0, 1313.0) for _ in range(len(HY4_PREFILL_WATTS) - 1)
+    ]
+    readings.append(tp.EngineReading(1.0, 211519.0))
+    wd = _engine_watchdog(HY4_PREFILL_WATTS, readings, clock)
+    _run(wd, clock, len(HY4_PREFILL_WATTS))
+    assert wd.idle_seconds() == 0.0
+    assert wd.stalled() is False
+
+    clock2 = _Now()
+    wd2 = _engine_watchdog([10.0], [tp.EngineReading(1.0, 500.0)], clock2)
+    _run(wd2, clock2, 20)  # 0..285 s < 300 s
+    assert wd2.idle_seconds() == 0.0
+    assert wd2.stalled() is False
+
+
+def test_token_movement_resets_hung_engine_stretch() -> None:
+    """A hung engine that recovers and emits a token resets both timers."""
+    clock = _Now()
+    readings: list[tp.EngineReading | None] = [
+        tp.EngineReading(1.0, 500.0) for _ in range(41)
+    ]
+    readings.append(tp.EngineReading(1.0, 501.0))
+    wd = _engine_watchdog([10.0], readings, clock)
+    _run(wd, clock, 41)  # t = 0..600 s: 300 s flat + 300 s idle
+    assert wd.idle_seconds() == 300.0
+    clock.t = 615.0
+    wd.sample()  # counter moved 500 -> 501
+    assert wd.idle_seconds() == 0.0
+    assert wd.stalled() is False
+    # Next 19 flat samples (285 s) stay non-idle because flat timer reset too.
+    for i in range(1, 20):
+        clock.t = 615.0 + i * 15.0
+        wd.sample()
+    assert wd.idle_seconds() == 0.0
+
+
+def test_power_above_floor_resets_hung_engine_flat_timer() -> None:
+    """A sample at or above the 13 W power floor resets the flat timer, so
+    short sub-13 W dips across a long flat-counter decode never add up."""
+    clock = _Now()
+    # 16 samples (240 s) at 10 W, then 1 sample at 14 W, then 16 samples at 10 W.
+    watts: list[float | None] = [10.0 for _ in range(17)]
+    watts.append(14.0)
+    watts.extend(10.0 for _ in range(17))
+    wd = _engine_watchdog(watts, [tp.EngineReading(1.0, 500.0)], clock)
+    _run(wd, clock, len(watts))
+    assert wd.idle_seconds() == 0.0
+    assert wd.stalled() is False
+
+
+def test_unreadable_power_holds_hung_engine_flat_timer_without_counting_gap() -> None:
+    """Unreadable power holds the flat timer: a 600 s blind power gap between
+    two 10 W samples must not count as 600 s flat."""
+    clock = _Now()
+    wd = _engine_watchdog([10.0, None, 10.0], [tp.EngineReading(1.0, 500.0)], clock)
+    clock.t = 0.0
+    wd.sample()
+    clock.t = 300.0
+    wd.sample()  # None power
+    clock.t = 615.0
+    wd.sample()  # 10 W again: gap not counted, still 0 s flat
+    assert wd.idle_seconds() == 0.0
+    assert wd.stalled() is False
+
+
+def test_hung_engine_mixed_with_blind_engine_names_both_rules() -> None:
+    """A hung-engine idle stretch interrupted by an unreadable /metrics read
+    keeps counting via the power rule and reports both rules in rule_summary."""
+    clock = _Now()
+    # t=0..300 (21 samples) reaches 300 s flat and opens the hung stretch;
+    # t=315 is blind (power rule at 10 W < 13 W); t=330 is hung again.
+    readings: list[tp.EngineReading | None] = (
+        [tp.EngineReading(1.0, 500.0)] * 21 + [None] + [tp.EngineReading(1.0, 500.0)]
+    )
+    wd = _engine_watchdog([10.0], readings, clock)
+    _run(wd, clock, len(readings))
+    assert wd.idle_seconds() == 30.0
+    summary = wd.rule_summary()
+    assert "hung-engine rule: vllm" in summary
+    assert "for 2 samples" in summary
+    assert "power rule: below 13 W (tier) for 1 samples" in summary
+
+
+def test_hung_engine_clause_disabled_and_validation() -> None:
+    clock = _Now()
+    wd = IdleStallWatchdog(
+        _Sampler([5.0]),
+        idle_floor_watts=13.0,
+        engine=_Engine([tp.EngineReading(1.0, 500.0)]),
+        engine_floor_watts=20.0,
+        hung_engine_flat_secs=None,
+        monotonic=clock,
+    )
+    _run(wd, clock, 200)
+    assert wd.stalled() is False
+    assert wd.idle_seconds() == 0.0
+
+    for bad in (0, -10.0, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="hung_engine_flat_secs"):
+            IdleStallWatchdog(_Sampler([5.0]), hung_engine_flat_secs=bad)

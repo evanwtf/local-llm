@@ -335,6 +335,23 @@ def count_rule(
     )
 
 
+def hung_engine_windows(wins: Sequence[Window], power_floor: float) -> tuple[int, int]:
+    """(caught, total) live engine-judged windows that the #1546 clause catches.
+
+    A live window (`running_min >= 1` for the full 10 min) on an engine with a
+    running-request gauge is caught by #1546 when the token counter did not
+    move (`tokens == 0`) and peak GPU power stayed under `power_floor` (13 W on
+    GB10). Over 60 days of healthy history this must be 0.
+    """
+    live = [w for w in wins if w.peak_w is not None and w.live and engine_judged(w)]
+    caught = sum(
+        1
+        for w in live
+        if w.tokens == 0 and w.peak_w is not None and w.peak_w < power_floor
+    )
+    return caught, len(live)
+
+
 def missed_by_engine(
     wins: Sequence[Window], power_floor: float, engine_floor: float
 ) -> dict[str, tuple[int, int, int]]:
@@ -508,6 +525,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     for line in table([rule], args.light)[2:]:
         logger.info("rule %s", line)
     logger.info("rule: the killed columns count power-rule windows only")
+    hung_caught, hung_live = hung_engine_windows(wins, power)
+    logger.info(
+        "#1546 hung-engine clause: %d of %d live engine windows had flat tokens"
+        " and peak < %g W (threshold %gs flat)",
+        hung_caught,
+        hung_live,
+        power,
+        timeout_policy.HUNG_ENGINE_FLAT_SECS,
+    )
     for key, (q, old, new) in missed_by_engine(wins, power, engine).items():
         logger.info(
             "quiet windows of %s: %d; missed at %g W by power %d, by the rule %d",

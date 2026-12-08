@@ -133,9 +133,36 @@ class EngineSignal:
     progress: str
 
 
+#: Seconds a running request's token counter must stay flat while GPU power
+#: sits under the power floor (``idle_floor_watts``, 13 W on GB10) before a
+#: sample counts as idle despite ``running > 0`` (#1546).
+#:
+#: Evidence (2026-12-07, 60 days of Prometheus + GB10 ledgers/logs):
+#: - Slowest healthy prefill in 60 days of vLLM/SGLang Prometheus history:
+#:   210 s (2026-11-26T23:00:45-0500, hy4-flash-nvfp4, ~210k prompt tokens;
+#:   power 13.3-36.6 W with one 15 s dip to 12.1 W), followed by 135 s
+#:   (ling-3.2-air, ~248k tokens, 21.8-41.8 W) and 120 s
+#:   (DeepSeek-V4.1-Flash-1017-EXL3, ~255k tokens, ~75 W). 0 windows in
+#:   60 days hit 300 s flat on vLLM/SGLang at any power.
+#: - Slowest logged single-request prefills: 51.7 s (llama.cpp, 25,913 tokens)
+#:   and 48.9 s (TensorFold, 49,543 tokens); slowest GB10 trial-mean
+#:   ``engine_ttft_ms_mean``: 66.4 s (mimo26fdual2xrc, 4 requests).
+#: - Across 8,640 10-minute windows in 60 days (including llama.cpp and
+#:   TensorFold, whose counters move only when a request finishes -- the
+#:   12-min Ling-3.1 decode peaked at 26.97 W), 0 of 111 live windows sat
+#:   under 13 W, and 0 continuous stretches reached even 60 s with
+#:   ``running >= 1``, flat tokens and power < 13 W.
+#:
+#: At 300 s (5 min), a hung engine core or NCCL deadlock whose running gauge
+#: stays above 0 starts counting idle after 5 min and stops at 15 min
+#: (300 + 600 s) instead of riding the 1,800 s wall-clock limit.
+HUNG_ENGINE_FLAT_SECS: float = 300.0
+
 #: The engines whose ``/metrics`` the watchdog reads, by tasks.toml ``engine``
-#: (#1453). A hung engine whose gauge stays above 0 is never called idle;
-#: see #1546. Each name was checked against real output: vLLM's in Prometheus
+#: (#1453). A hung engine whose gauge stays above 0 is caught by the
+#: :data:`HUNG_ENGINE_FLAT_SECS` clause (#1546) once the token counter has been
+#: flat under ``idle_floor_watts`` for that long. Each name was checked against
+#: real output: vLLM's in Prometheus
 #: (stored from a vLLM server; ``engine="0"``, ``model_name=...``), llama.cpp's
 #: in Prometheus and in a live capture (b10809), SGLang's in a live capture
 #: (nightly 2026-09-21; the exporter's llme_requests_running for SGLang is
@@ -419,23 +446,36 @@ class IdleStallWatchdog:
         engine_floor_source: IdleFloorSource = "engine",
         engine_name: str = "",
         power_only_reason: str = "",
+        hung_engine_flat_secs: float | None = HUNG_ENGINE_FLAT_SECS,
     ) -> None:
         self._watts = watts
         #: #1453: the engine's running-request signal, or None for the power
-        #: rule. With it, a sample is idle only when the engine reports no
-        #: running request and no new tokens AND the GPU reads under
-        #: ``engine_floor_watts``. A sample whose engine read fails is judged
-        #: by the power rule against ``idle_floor_watts``, as before #1453.
+        #: rule. With it, a sample is idle when the engine reports no running
+        #: request and no new tokens AND the GPU reads under
+        #: ``engine_floor_watts``, OR (#1546) when a request is running, the
+        #: token counter has not moved for ``hung_engine_flat_secs`` and the
+        #: GPU reads under ``idle_floor_watts``. A sample whose engine read
+        #: fails is judged by the power rule against ``idle_floor_watts``.
         self._engine = engine
         self.engine_floor_watts = engine_floor_watts
         self.engine_floor_source = engine_floor_source
         self.engine_name = engine_name
         #: Why this watchdog has no engine signal, for the stall log line.
         self.power_only_reason = power_only_reason
+        self.hung_engine_flat_secs: float | None = (
+            None
+            if hung_engine_flat_secs is None
+            else positive_watts(hung_engine_flat_secs, "hung_engine_flat_secs")
+        )
         #: The engine's token counter at its last successful read.
         self._progress: float | None = None
+        #: Continuous seconds with ``running > 0``, flat token counter, and
+        #: power under ``idle_floor_watts`` (#1546); unreadable gaps excluded.
+        self._hung_flat_secs = 0.0
+        #: Instant of the last consecutive hung-candidate reading, or None.
+        self._hung_flat_at: float | None = None
         #: Idle samples in the open stretch, by the rule that judged them.
-        self._judged = {"engine": 0, "power": 0}
+        self._judged = {"engine": 0, "hung": 0, "power": 0}
         self.idle_floor_watts = idle_floor_watts
         #: Where the floor came from (#1450), for the stall log line. Not
         #: given: "default" for the global floor, else "caller", so a floor
@@ -454,6 +494,10 @@ class IdleStallWatchdog:
         #: or None. The next idle reading counts the time from here.
         self._idle_at: float | None = None
 
+    def _reset_hung(self) -> None:
+        self._hung_flat_secs = 0.0
+        self._hung_flat_at = None
+
     def sample(self) -> float | None:
         """Take one reading and fold it into the idle-stretch state."""
         watts = self._watts()
@@ -461,30 +505,31 @@ class IdleStallWatchdog:
             # Unknown: hold. Keep the idle time already counted, and drop the
             # reference instant, so the gap up to the next reading is never
             # counted -- a run of Nones cannot make the stretch grow, nor
-            # erase one that had begun.
+            # erase one that had begun. Hold any hung-engine flat stretch too.
             self._idle_at = None
+            self._hung_flat_at = None
             return None
         # Power at or above both floors is work under either rule, so skip the
         # engine read. That spares /metrics during decode: each llama.cpp read
         # resets the buckets behind its tokens-per-second gauges (#1453
         # review). The counter baseline then goes stale, so the first read
         # after it counts as work, and the stretch starts one sample later.
-        if self._engine is not None and watts >= max(
-            self.engine_floor_watts, self.idle_floor_watts
-        ):
-            working: bool | None = True
+        if self._engine is None:
+            reading: EngineReading | None = None
+            skipped_engine = False
+        elif watts >= max(self.engine_floor_watts, self.idle_floor_watts):
+            reading = None
+            skipped_engine = True
         else:
-            working = self._engine_working()
-        if working is None:
-            rule, idle = "power", watts < self.idle_floor_watts
-        else:
-            rule, idle = "engine", not working and watts < self.engine_floor_watts
+            reading = self._engine()
+            skipped_engine = False
         now = self._monotonic()
+        rule, idle = self._classify_sample(watts, reading, skipped_engine, now)
         if not idle:
             self._idle = False
             self._idle_secs = 0.0
             self._idle_at = None
-            self._judged = {"engine": 0, "power": 0}
+            self._judged = {"engine": 0, "hung": 0, "power": 0}
             return watts
         if self._idle and self._idle_at is not None:
             self._idle_secs += now - self._idle_at
@@ -493,19 +538,28 @@ class IdleStallWatchdog:
         self._judged[rule] += 1
         return watts
 
-    def _engine_working(self) -> bool | None:
-        """Did the engine work? None: no engine signal, or it was unreadable.
-
-        Working means a request runs now, or the token counter moved since
-        the last read. A counter that went down (a restart) moved too. A
-        failed read keeps the last counter value, so tokens made across the
-        gap still count as work at the next read.
-        """
+    def _classify_sample(
+        self,
+        watts: float,
+        reading: EngineReading | None,
+        skipped_engine: bool,
+        now: float,
+    ) -> tuple[str, bool]:
+        """Classify one readable sample as (rule_name, is_idle)."""
         if self._engine is None:
-            return None
-        reading = self._engine()
+            return "power", watts < self.idle_floor_watts
+        if skipped_engine:
+            self._reset_hung()
+            return "engine", False
         if reading is None:
-            return None
+            # Unreadable engine: fall back to the power rule without resetting
+            # the counter baseline. Below the power floor, hold the flat timer
+            # across the blind gap; at or above it, the GPU is working.
+            if watts < self.idle_floor_watts:
+                self._hung_flat_at = None
+                return "power", True
+            self._reset_hung()
+            return "power", False
         moved = (
             reading.progress is not None
             and self._progress is not None
@@ -513,7 +567,25 @@ class IdleStallWatchdog:
         )
         if reading.progress is not None:
             self._progress = reading.progress
-        return reading.running > 0 or moved
+        if reading.running <= 0:
+            self._reset_hung()
+            return "engine", (not moved) and watts < self.engine_floor_watts
+        # Running request (> 0): working unless the counter stays flat under
+        # the power floor for hung_engine_flat_secs (#1546).
+        if (
+            moved
+            or watts >= self.idle_floor_watts
+            or self.hung_engine_flat_secs is None
+            or reading.progress is None
+        ):
+            self._reset_hung()
+            return "engine", False
+        if self._hung_flat_at is not None:
+            self._hung_flat_secs += now - self._hung_flat_at
+        self._hung_flat_at = now
+        if self._hung_flat_secs >= self.hung_engine_flat_secs:
+            return "hung", True
+        return "engine", False
 
     def rule_summary(self) -> str:
         """Which rule judged the open idle stretch, for the stall log line."""
@@ -521,21 +593,41 @@ class IdleStallWatchdog:
         if self._engine is None:
             why = f"; {self.power_only_reason}" if self.power_only_reason else ""
             return f"power rule: {power}{why}"
+        who = self.engine_name or "engine"
         engine = (
-            f"engine rule: {self.engine_name or 'engine'} reported no running "
-            "request and no new tokens, and the GPU read below "
-            f"{self.engine_floor_watts:g} W ({self.engine_floor_source})"
+            f"engine rule: {who} reported no running request and no new "
+            f"tokens, and the GPU read below {self.engine_floor_watts:g} W "
+            f"({self.engine_floor_source})"
         )
-        n_engine, n_power = self._judged["engine"], self._judged["power"]
-        if not n_power:
+        flat = (
+            f"{self.hung_engine_flat_secs:g}s"
+            if self.hung_engine_flat_secs is not None
+            else "0s"
+        )
+        hung = (
+            f"hung-engine rule: {who} kept a running request with no new "
+            f"tokens for >= {flat}, and the GPU read {power} (#1546)"
+        )
+        n_engine = self._judged["engine"]
+        n_hung = self._judged["hung"]
+        n_power = self._judged["power"]
+        active = sum(bool(n) for n in (n_engine, n_hung, n_power))
+        if active == 0:
             return engine
-        blind = f"{self.engine_name or 'the engine'} could not be read"
-        if not n_engine:
-            return f"power rule: {power} for {n_power} samples: {blind}"
-        return (
-            f"{engine} for {n_engine} samples; power rule: {power} for "
-            f"{n_power} samples, while {blind}"
-        )
+        parts: list[str] = []
+        if n_engine:
+            parts.append(engine if active == 1 else f"{engine} for {n_engine} samples")
+        if n_hung:
+            parts.append(hung if active == 1 else f"{hung} for {n_hung} samples")
+        if n_power:
+            blind = f"{self.engine_name or 'the engine'} could not be read"
+            if active == 1:
+                parts.append(f"power rule: {power} for {n_power} samples: {blind}")
+            else:
+                parts.append(
+                    f"power rule: {power} for {n_power} samples, while {blind}"
+                )
+        return "; ".join(parts)
 
     def idle_seconds(self) -> float:
         """Idle seconds in the current stretch, as of the last readable sample."""
