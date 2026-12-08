@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import platform
 
 import machine_header as mh
 import pytest
@@ -43,7 +44,7 @@ def spark_run(cmd: list[str]) -> str | None:
 
 def test_the_spark_facts_match_its_inventory(monkeypatch):
     """The values hardware/Cortex-X925-128GB-GB10/VERSIONS.md took by hand."""
-    monkeypatch.setattr(mh.platform, "release", lambda: "7.0.0-1019-nvidia")
+    monkeypatch.setattr(platform, "release", lambda: "7.0.0-1019-nvidia")
     got = mh.linux_facts(spark_run, FILES.get)
     assert got == {
         "kernel": "7.0.0-1019-nvidia",
@@ -65,7 +66,7 @@ def test_the_serial_number_is_never_recorded():
 
 
 def test_a_linux_box_without_nvidia_records_what_it_can(monkeypatch):
-    monkeypatch.setattr(mh.platform, "release", lambda: "6.8.0")
+    monkeypatch.setattr(platform, "release", lambda: "6.8.0")
     got = mh.linux_facts(lambda cmd: None, lambda path: None)
     assert got == {"kernel": "6.8.0"}
 

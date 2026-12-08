@@ -68,7 +68,7 @@ def test_render_emits_one_section_per_ledger_in_directory_order(tmp_path, monkey
         p.parent.mkdir(parents=True)
         p.write_text("")
     monkeypatch.setattr(gen_tables, "ledgers", lambda: [a, b])
-    monkeypatch.setattr(gen_tables.results, "trials", lambda path: [_trial("qwen")])
+    monkeypatch.setattr(results, "trials", lambda path: [_trial("qwen")])
     text = gen_tables.render()
     assert text.index("### Aaa") < text.index("### Zzz")
 

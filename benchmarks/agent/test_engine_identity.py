@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import shutil
 import subprocess
 import time
 
@@ -88,7 +89,7 @@ def test_a_brew_binary_reports_version_output(tmp_path, monkeypatch):
     fake = tmp_path / "mlx-serve"
     fake.write_text("#!/bin/sh\necho 'mlx-serve 0.1.2'\n")
     fake.chmod(0o755)
-    monkeypatch.setattr(engine_identity.shutil, "which", lambda _: str(fake))
+    monkeypatch.setattr(shutil, "which", lambda _: str(fake))
     got = engine_identity.identity("mlx-serve")
     assert got["engine_name"] == "mlx-serve"
     assert got["engine_version"] == "mlx-serve 0.1.2"
@@ -153,7 +154,7 @@ def test_a_tree_based_mlx_serve_records_the_sha_not_the_brew_version(
     fake = tmp_path / "brew-mlx-serve"
     fake.write_text("#!/bin/sh\necho 'mlx-serve 26.9.1'\n")
     fake.chmod(0o755)
-    monkeypatch.setattr(engine_identity.shutil, "which", lambda _: str(fake))
+    monkeypatch.setattr(shutil, "which", lambda _: str(fake))
     got = engine_identity.identity("mlx-serve", tree=str(tree))
     sha = subprocess.run(
         ["git", "rev-parse", "--short", "HEAD"],
@@ -187,7 +188,7 @@ def test_a_tree_based_mlx_serve_records_the_tree_binarys_mtime(tmp_path, monkeyp
     # same second have equal truncated-to-seconds mtimes, and the brew binary
     # would win without being noticed.
     os.utime(fake, (0, 0))
-    monkeypatch.setattr(engine_identity.shutil, "which", lambda _: str(fake))
+    monkeypatch.setattr(shutil, "which", lambda _: str(fake))
     got = engine_identity.identity("mlx-serve", tree=str(tree))
     m = int(built.stat().st_mtime)
     expected = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(m))
@@ -205,7 +206,7 @@ def test_two_mlx_serve_builds_produce_different_engine_versions(tmp_path, monkey
     fake = tmp_path / "brew-mlx-serve"
     fake.write_text("#!/bin/sh\necho 'mlx-serve 26.9.1'\n")
     fake.chmod(0o755)
-    monkeypatch.setattr(engine_identity.shutil, "which", lambda _: str(fake))
+    monkeypatch.setattr(shutil, "which", lambda _: str(fake))
     brew = engine_identity.identity("mlx-serve")
     git = engine_identity.identity("mlx-serve", tree=str(tree))
     assert brew["engine_version"] == "mlx-serve 26.9.1"
