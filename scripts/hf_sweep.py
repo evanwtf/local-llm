@@ -25,6 +25,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import Any
 
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parent.parent / "benchmarks" / "agent")
@@ -107,7 +108,7 @@ def watched_for(profile: str) -> list[tuple[str, str, str]]:
 # Silicon that is the Metal working set, not the machine's RAM. `ram_gb` is what
 # an MoE offload path can stream from.
 
-PROFILES: dict[str, dict] = {
+PROFILES: dict[str, dict[str, Any]] = {
     "m5-max": {
         "description": "MacBook Pro M5 Max, 128 GB unified, Metal",
         "vram_gb": 112.0,  # the raised iogpu.wired_limit_mb, not the 128 GB
@@ -303,7 +304,7 @@ def fits(size_gb: float | None, profile: str, *, offload: bool = False) -> bool 
         # Discrete card: experts stream from host RAM, but the non-routed
         # weights and the KV cache still have to be resident. Leave headroom.
         budget = prof["vram_gb"] + prof["ram_gb"] * 0.8
-    return size_gb <= budget
+    return bool(size_gb <= budget)
 
 
 def repo_size_gb(repo: str) -> float | None:
@@ -331,7 +332,9 @@ def repo_size_gb(repo: str) -> float | None:
     return round(max(groups.values()) / 1e9, 1) if groups else None
 
 
-def search(term: str, limit: int = 30, author: str | None = None) -> list[dict]:
+def search(
+    term: str, limit: int = 30, author: str | None = None
+) -> list[dict[str, Any]]:
     params: dict[str, object] = {
         "sort": "lastModified",
         "direction": -1,
@@ -347,25 +350,26 @@ def search(term: str, limit: int = 30, author: str | None = None) -> list[dict]:
     req = urllib.request.Request(f"{API}?{query}", headers={"User-Agent": "curl/8"})
     try:
         with urllib.request.urlopen(req, timeout=30) as fh:
-            return json.loads(fh.read().decode())
+            data = json.loads(fh.read().decode())
+            return data if isinstance(data, list) else []
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
         logger.debug("hf search %s failed: %s", term, exc)
         return []
 
 
-def params_b(entry: dict) -> float | None:
+def params_b(entry: dict[str, Any]) -> float | None:
     total = (entry.get("safetensors") or {}).get("total")
     return round(total / 1e9, 1) if total else None
 
 
-def _recommend(terms: tuple[str, ...], args) -> int:
+def _recommend(terms: tuple[str, ...], args: argparse.Namespace) -> int:
     """Rank candidates for a machine: loadable first, then by downloads.
 
     Downloads are the tie-breaker rather than recency, because a fresh upload
     with no pulls has been exercised by nobody. A build with thousands has.
     """
     seen: set[str] = set()
-    rows: list[tuple] = []
+    rows: list[tuple[Any, ...]] = []
     hidden = 0
     for term in terms:
         for entry in search(term, args.limit):

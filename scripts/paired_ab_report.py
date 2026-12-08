@@ -54,6 +54,7 @@ import logging
 import pathlib
 import statistics
 import sys
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
@@ -62,7 +63,7 @@ import logs
 logger = logging.getLogger(__name__)
 
 
-def load(path: pathlib.Path, batch: str) -> list[dict]:
+def load(path: pathlib.Path, batch: str) -> list[dict[str, Any]]:
     """Rows of one batch that were not excluded."""
     rows = []
     for line in path.read_text().splitlines():
@@ -79,7 +80,7 @@ def load(path: pathlib.Path, batch: str) -> list[dict]:
     return rows
 
 
-def wall_eligible(row: dict) -> bool:
+def wall_eligible(row: dict[str, Any]) -> bool:
     """Did the trial produce a solution? A turn-1 death did not.
 
     `solution_empty` is None on rows whose harness predates the field. None is
@@ -89,14 +90,16 @@ def wall_eligible(row: dict) -> bool:
     return not row.get("solution_empty")
 
 
-def check_one_harness_head(rows: list[dict]) -> str | None:
+def check_one_harness_head(rows: list[dict[str, Any]]) -> str | None:
     heads = {r.get("env", {}).get("harness_head") for r in rows}
     if len(heads) > 1:
         return f"VOID: rows span {len(heads)} harness heads: {sorted(map(str, heads))}"
     return None
 
 
-def dirty_by_arm(rows: list[dict], arms: tuple[str, str]) -> dict[str, set[bool]]:
+def dirty_by_arm(
+    rows: list[dict[str, Any]], arms: tuple[str, str]
+) -> dict[str, set[bool]]:
     return {
         arm: {
             bool(r.get("env", {}).get("harness_dirty"))
@@ -107,7 +110,9 @@ def dirty_by_arm(rows: list[dict], arms: tuple[str, str]) -> dict[str, set[bool]
     }
 
 
-def check_dirty_symmetry(rows: list[dict], arms: tuple[str, str]) -> str | None:
+def check_dirty_symmetry(
+    rows: list[dict[str, Any]], arms: tuple[str, str]
+) -> str | None:
     """Warn when the arms disagree about harness_dirty. Not a void by itself.
 
     The flag says the working tree had uncommitted changes, which is a fact
@@ -127,7 +132,9 @@ def check_dirty_symmetry(rows: list[dict], arms: tuple[str, str]) -> str | None:
     return None
 
 
-def pair(rows: list[dict], arms: tuple[str, str]) -> tuple[dict, list[str]]:
+def pair(
+    rows: list[dict[str, Any]], arms: tuple[str, str]
+) -> tuple[dict[str, tuple[float, float]], list[str]]:
     """{task: (treatment_median, control_median)} and the unpaired task names."""
     walls: dict[str, dict[str, list[float]]] = {}
     for row in rows:
@@ -139,10 +146,14 @@ def pair(rows: list[dict], arms: tuple[str, str]) -> tuple[dict, list[str]]:
         walls.setdefault(row["task"], {}).setdefault(row["backend"], []).append(
             float(seconds)
         )
-    paired, unpaired = {}, []
+    paired: dict[str, tuple[float, float]] = {}
+    unpaired: list[str] = []
     for task, by_arm in sorted(walls.items()):
         if all(by_arm.get(arm) for arm in arms):
-            paired[task] = tuple(statistics.median(by_arm[arm]) for arm in arms)
+            paired[task] = (
+                statistics.median(by_arm[arms[0]]),
+                statistics.median(by_arm[arms[1]]),
+            )
         else:
             unpaired.append(task)
     return paired, unpaired
@@ -174,7 +185,7 @@ def ratio_spread(ratios: list[float]) -> tuple[float, float]:
     )
 
 
-def render(rows: list[dict], arms: tuple[str, str]) -> tuple[list[str], int]:
+def render(rows: list[dict[str, Any]], arms: tuple[str, str]) -> tuple[list[str], int]:
     """(lines, exit code). 2 when a void check refuses."""
     out: list[str] = []
     void = check_one_harness_head(rows)

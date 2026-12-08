@@ -39,6 +39,8 @@ import pathlib
 import sys
 import time
 import urllib.request
+from collections.abc import Sequence
+from typing import Any
 
 sys.path.insert(
     0, str(pathlib.Path(__file__).resolve().parent.parent / "benchmarks" / "agent")
@@ -102,8 +104,15 @@ TOOLS = [
 
 
 def one_request(
-    base_url, model, token, prompt, tools, max_tokens, timeout, stream=False
-):
+    base_url: str,
+    model: str,
+    token: str,
+    prompt: str,
+    tools: bool,
+    max_tokens: int,
+    timeout: int,
+    stream: bool = False,
+) -> tuple[int | None, float]:
     """Send one completion. Returns (generated_tokens, seconds).
 
     `stream` matters more than it looks: OpenCode streams, the tool-format shim
@@ -134,7 +143,8 @@ def one_request(
             body = json.load(fh)
             elapsed = time.monotonic() - started
             usage = body.get("usage") or {}
-            return usage.get("completion_tokens"), elapsed
+            tokens = usage.get("completion_tokens")
+            return (int(tokens) if tokens is not None else None), elapsed
         # Count deltas rather than trusting a usage block that a streaming
         # response may not carry.
         generated = 0
@@ -159,7 +169,7 @@ def one_request(
         return generated, elapsed
 
 
-def measure(reader, log, offset):
+def measure(reader: Any, log: pathlib.Path, offset: int) -> tuple[dict[str, Any], int]:
     """Counters appended since `offset`, and the new offset."""
     reading = reader.read_since(log, offset)
     counters = reading.counters
@@ -172,7 +182,7 @@ def measure(reader, log, offset):
     }, reading.offset
 
 
-def run(args) -> int:
+def run(args: argparse.Namespace) -> int:
     log = pathlib.Path(args.server_log).expanduser()
     if not log.exists():
         logger.error("no server log at %s", log)
@@ -248,7 +258,7 @@ def run(args) -> int:
     return 0
 
 
-def parse_args(argv=None):
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--base-url", default="http://127.0.0.1:8000")
     p.add_argument("--model", default="qwen3.8-flash-next-q4")
@@ -281,7 +291,7 @@ def parse_args(argv=None):
     return p.parse_args(argv)
 
 
-def main(argv=None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     provenance.configure()
     return run(args)

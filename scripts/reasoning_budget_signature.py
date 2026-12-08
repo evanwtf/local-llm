@@ -28,6 +28,7 @@ import argparse
 import json
 import pathlib
 import sys
+from typing import Any
 
 # Content this short is effectively empty: a handful of tokens cannot carry a
 # tool call plus a patch, so the turn produced nothing usable.
@@ -48,7 +49,7 @@ def _num(v: object) -> float | None:
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def classify(rows: list[dict]) -> dict:
+def classify(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Split rows by thinking state and pick out the budget-exhaustion signature.
 
     A *suspect* is a thinking-on row where reasoning was heavy AND the surviving
@@ -60,19 +61,19 @@ def classify(rows: list[dict]) -> dict:
     Only thinking-on rows (reasoning_tokens > 0) can qualify; an empty
     thinking-off solution is a third, distinct failure and is counted on its own.
     """
-    thinking_on: list[dict] = []
-    thinking_off: list[dict] = []
+    thinking_on: list[dict[str, Any]] = []
+    thinking_off: list[dict[str, Any]] = []
     for r in rows:
         rt = _num(r.get("reasoning_tokens"))
         if rt is None:
             continue  # no reasoning accounting on this row -- cannot classify
         (thinking_on if rt > 0 else thinking_off).append(r)
 
-    def near_empty(r: dict) -> bool:
+    def near_empty(r: dict[str, Any]) -> bool:
         ot = _num(r.get("output_tokens"))
         return ot is not None and ot <= NEAR_EMPTY_OUTPUT_TOKENS
 
-    def content_starved(r: dict) -> bool:
+    def content_starved(r: dict[str, Any]) -> bool:
         rt = _num(r.get("reasoning_tokens")) or 0
         if rt < HIGH_REASONING_TOKENS:
             return False
@@ -81,7 +82,7 @@ def classify(rows: list[dict]) -> dict:
         ot = _num(r.get("output_tokens"))
         return ot is not None and ot > 0 and rt >= REASONING_TO_OUTPUT_RATIO * ot
 
-    def flagged_empty(r: dict) -> bool:
+    def flagged_empty(r: dict[str, Any]) -> bool:
         return bool(r.get("solution_empty")) or near_empty(r)
 
     suspects = [r for r in thinking_on if content_starved(r)]
@@ -104,7 +105,7 @@ def classify(rows: list[dict]) -> dict:
     }
 
 
-def _load(path: pathlib.Path) -> list[dict]:
+def _load(path: pathlib.Path) -> list[dict[str, Any]]:
     """The ledger's rows. A record line (#305's machine header) is not a row."""
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     return [r for r in rows if not (isinstance(r, dict) and "record" in r)]

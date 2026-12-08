@@ -133,8 +133,8 @@ check_untyped_defs = true
 module = ["torch", "torch.*"]
 ignore_missing_imports = true
 
-# #947 steps 1–2e: lock scripts/lib/, the top-level shims, scripts/videogen/,
-# and 145 clean scripts/*.py modules at --strict so they cannot regress. Further
+# #947 steps 1–2f: lock scripts/lib/, the top-level shims, scripts/videogen/,
+# and 152 clean scripts/*.py modules at --strict so they cannot regress. Further
 # steps widen this list.
 # Note: mypy expands `strict = true` globally even inside [[tool.mypy.overrides]],
 # so list the per-module strict flags explicitly here (check_untyped_defs,
@@ -211,6 +211,7 @@ module = [
     "heartbeat",
     "heartbeat_gate",
     "hf_pinned_fetch",
+    "hf_sweep",
     "inkling2_two_node",
     "kv_prefix_audit",
     "kv_prefix_reuse",
@@ -237,6 +238,7 @@ module = [
     "moe_tile_ab",
     "monitord",
     "mtp_draft_audit",
+    "mtp_engagement",
     "mtp_log_split",
     "mtp_recovery_attribution",
     "mtp_replay_probe",
@@ -248,8 +250,10 @@ module = [
     "oom_watchdog",
     "opencode_step_caps",
     "outdir_guard",
+    "paired_ab_report",
     "peer_brief",
     "peer_state",
+    "peer_status",
     "platform_guard",
     "ports",
     "post_ab_run",
@@ -261,6 +265,7 @@ module = [
     "prompt_meta",
     "prune_models",
     "qwen38_metal_suites",
+    "reasoning_budget_signature",
     "reasoning_budget_sweep",
     "reco_rows",
     "record_proxy",
@@ -291,6 +296,7 @@ module = [
     "tensorfold_native_two_node",
     "tensorfold_watchdog_replay",
     "thermal_settle",
+    "thermals",
     "thermals_summary",
     "timeout_sizing",
     "tm_model_guard",
@@ -305,6 +311,7 @@ module = [
     "verify_posts",
     "verify_push",
     "videogen.*",
+    "vllm_compat_proxy",
     "vllm_load",
     "vllm_pr_overlay",
     "vllm_prefix_hits",

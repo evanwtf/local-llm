@@ -32,6 +32,7 @@ import pathlib
 import socketserver
 import sys
 from http.server import BaseHTTPRequestHandler
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 
@@ -46,7 +47,7 @@ _CHOICE = ("token_ids",)
 _MESSAGE = ("reasoning",)  # applies to both `message` (non-stream) and `delta`
 
 
-def strip_completion(obj: dict) -> dict:
+def strip_completion(obj: dict[str, Any]) -> dict[str, Any]:
     """Remove the fork's non-standard fields from one parsed response object.
 
     Pure and in-place-safe: mutates and returns the same dict. Works for both
@@ -97,7 +98,9 @@ class _Handler(BaseHTTPRequestHandler):
     upstream_host = "127.0.0.1"
     upstream_port = 8030
 
-    def log_message(self, *args):  # quiet; the engine already logs requests
+    def log_message(
+        self, format: str, *args: object
+    ) -> None:  # quiet; the engine already logs requests
         pass
 
     def _proxy(self, method: str) -> None:
@@ -133,7 +136,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._buffer_stripped(resp)
         conn.close()
 
-    def _passthrough(self, resp) -> None:
+    def _passthrough(self, resp: http.client.HTTPResponse) -> None:
         data = resp.read()
         self.send_response(resp.status)
         for k, v in resp.getheaders():
@@ -144,7 +147,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _buffer_stripped(self, resp) -> None:
+    def _buffer_stripped(self, resp: http.client.HTTPResponse) -> None:
         raw = resp.read()
         try:
             out = json.dumps(strip_completion(json.loads(raw))).encode()
@@ -165,7 +168,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out)
 
-    def _stream_stripped(self, resp) -> None:
+    def _stream_stripped(self, resp: http.client.HTTPResponse) -> None:
         self.send_response(resp.status)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
@@ -178,10 +181,10 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(out)
             self.wfile.flush()
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         self._proxy("POST")
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         self._proxy("GET")
 
 
