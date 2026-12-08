@@ -193,3 +193,130 @@ def test_a_deliberate_second_machine_starts_its_own_segment(tmp_path):
     assert got is not None and got["machine"] == "Mac"
     last = results.header(path)
     assert last is not None and last["machine"] == "Mac"
+
+
+# --- preflight SERIES BOUNDARY notice (#305 item 1) -------------------------
+
+
+def test_changes_reports_moved_and_added_keys_only():
+    last = mh.record(DGX, {"kernel": "7.0", "nvidia_driver": "580.178.04"}, AT)
+    assert mh.changes(None, {"kernel": "7.0"}) == []
+    assert mh.changes(last, {"kernel": "7.0"}) == []  # failed probe is not a change
+    assert mh.changes(
+        last, {"kernel": "7.1", "nvidia_driver": "580.178.04", "vbios": "9A"}
+    ) == [
+        ("kernel", "7.0", "7.1"),
+        ("vbios", None, "9A"),
+    ]
+
+
+def test_check_ledger_logs_series_boundary_on_moved_and_added_facts(tmp_path, caplog):
+    path = tmp_path / "results.jsonl"
+    mh.ensure(path, DGX, {"kernel": "7.0", "nvidia_driver": "580.178.04"}, AT)
+    with caplog.at_level("INFO", logger="machine_header"):
+        moved = mh.check_ledger(
+            path, {"kernel": "7.0", "nvidia_driver": "595.10", "vbios": "9A"}
+        )
+    assert moved == [("nvidia_driver", "580.178.04", "595.10"), ("vbios", None, "9A")]
+    assert "SERIES BOUNDARY" in caplog.text
+    assert "nvidia_driver moved 580.178.04 -> 595.10" in caplog.text
+    assert "vbios added (9A)" in caplog.text
+
+
+def test_check_ledger_is_quiet_about_boundaries_when_unchanged_or_absent(
+    tmp_path, caplog
+):
+    path = tmp_path / "results.jsonl"
+    with caplog.at_level("INFO", logger="machine_header"):
+        assert mh.check_ledger(path, {"kernel": "7.0"}) == []
+    assert "SERIES BOUNDARY" not in caplog.text
+    assert "no machine header yet" in caplog.text
+
+    caplog.clear()
+    mh.ensure(path, DGX, {"kernel": "7.0", "nvidia_driver": "580.178.04"}, AT)
+    with caplog.at_level("INFO", logger="machine_header"):
+        # Missing nvidia_driver is a failed probe, not a boundary.
+        assert mh.check_ledger(path, {"kernel": "7.0"}) == []
+    assert "SERIES BOUNDARY" not in caplog.text
+    assert "matches" in caplog.text
+
+
+def test_check_ledger_uses_remote_server_facts_when_set(tmp_path, monkeypatch, caplog):
+    import remote
+
+    repo = tmp_path / "repo"
+    ledger = repo / "hardware" / DGX / "results.jsonl"
+    mh.ensure(ledger, DGX, {"nvidia_driver": "580.178.04"}, AT)
+    facts_file = tmp_path / "server-facts.json"
+    facts_file.write_text(
+        json.dumps(
+            {
+                "directory": DGX,
+                "header_facts": {"nvidia_driver": "595.10"},
+            }
+        )
+    )
+    monkeypatch.setenv(remote.ENV_FACTS, str(facts_file))
+    monkeypatch.setattr(results, "_REPO", repo)
+    with caplog.at_level("INFO", logger="machine_header"):
+        moved = mh.check_ledger()
+    assert moved == [("nvidia_driver", "580.178.04", "595.10")]
+    assert "SERIES BOUNDARY" in caplog.text
+
+
+def test_check_ledger_handles_older_remote_facts_without_header_facts(
+    tmp_path, monkeypatch, caplog
+):
+    import remote
+
+    facts_file = tmp_path / "server-facts.json"
+    facts_file.write_text(json.dumps({"directory": DGX}))
+    monkeypatch.setenv(remote.ENV_FACTS, str(facts_file))
+    with caplog.at_level("INFO", logger="machine_header"):
+        assert mh.check_ledger() == []
+    assert "carry no machine header" in caplog.text
+
+
+# --- remote batch headers (#305 item 2) -------------------------------------
+
+
+def test_remote_ensure_writes_header_from_server_facts(tmp_path):
+    path = tmp_path / "results.jsonl"
+    sf = {
+        "directory": DGX,
+        "header_facts": {"kernel": "7.0.0-1019-nvidia", "nvidia_driver": "580.178.04"},
+    }
+    got = mh.remote_ensure(path, sf, AT)
+    assert got == {
+        "record": "machine-header",
+        "v": 1,
+        "at": AT,
+        "machine": DGX,
+        "facts": {"kernel": "7.0.0-1019-nvidia", "nvidia_driver": "580.178.04"},
+    }
+    assert mh.remote_ensure(path, sf, AT) is None
+    updated = {
+        "directory": DGX,
+        "header_facts": {"kernel": "7.0.0-1019-nvidia", "nvidia_driver": "595.10"},
+    }
+    got2 = mh.remote_ensure(path, updated, AT)
+    assert got2 is not None and got2["facts"]["nvidia_driver"] == "595.10"
+    assert len(path.read_text().splitlines()) == 2
+
+
+def test_remote_ensure_skips_when_server_facts_lack_header_facts(tmp_path, caplog):
+    path = tmp_path / "results.jsonl"
+    with caplog.at_level("INFO", logger="machine_header"):
+        assert mh.remote_ensure(path, {"directory": DGX}, AT) is None
+    assert not path.exists()
+    assert "no machine header" in caplog.text
+
+
+def test_remote_ensure_refuses_foreign_machine_unless_allowed(tmp_path):
+    path = tmp_path / "results.jsonl"
+    mh.ensure(path, DGX, {"kernel": "7.0"}, AT)
+    other = {"directory": "Cortex-X925-128GB-GB10", "header_facts": {"kernel": "7.0"}}
+    with pytest.raises(SystemExit, match="One file, one machine"):
+        mh.remote_ensure(path, other, AT)
+    got = mh.remote_ensure(path, other, AT, allow_other_machine=True)
+    assert got is not None and got["machine"] == "Cortex-X925-128GB-GB10"

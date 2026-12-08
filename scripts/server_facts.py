@@ -27,6 +27,7 @@ sys.path.insert(0, str(REPO / "benchmarks" / "agent"))
 import cluster_id
 import currency
 import hardware_id
+import machine_header
 import node_image
 import preflight
 
@@ -392,6 +393,10 @@ def collect(
         "peer_host": cluster_id.peer_lan_name(cluster_peer) if cluster_peer else None,
         "backend": backend,
         "facts": preflight.machine_facts(),
+        # #305: firmware and OS facts for the remote ledger's machine-header
+        # record, collected on the serving host because the client cannot read
+        # them.
+        "header_facts": machine_header.collect(),
         "env": env,
     }
 

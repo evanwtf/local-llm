@@ -2268,6 +2268,15 @@ def main() -> int:
         # #131: clients are recorded, not pinned. This never refuses -- it
         # names the series boundary so a later reader can split on it.
         check_client_versions(offline=args.offline)
+        # #305: notice when firmware or OS facts moved since the ledger's last
+        # machine header. Never refuses; run.py writes the new header on the
+        # next batch.
+        try:
+            import machine_header
+
+            machine_header.check_ledger()
+        except Exception as exc:  # noqa: BLE001 -- preflight must never hard-fail
+            logger.error("could not check the machine header: %s", exc)
         # #129. Gated with the versions block deliberately: --no-versions
         # means "report running servers only", and that is not a mode that
         # should reach the network.

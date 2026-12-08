@@ -664,6 +664,33 @@ def test_main_actually_calls_the_ci_check(monkeypatch):
     assert called, "main() ran without calling log_ci_status"
 
 
+def test_main_actually_calls_the_machine_header_check(monkeypatch):
+    """#305 item 1: preflight.main() checks live facts against the ledger header."""
+    import machine_header
+
+    called: list[bool] = []
+
+    def fake_check(*a, **k):
+        called.append(True)
+        return []
+
+    monkeypatch.setattr(machine_header, "check_ledger", fake_check)
+    monkeypatch.setattr(preflight, "log_ci_status", lambda *a, **k: None)
+    monkeypatch.setattr(preflight, "log_versions", lambda *a, **k: None)
+    monkeypatch.setattr(preflight, "check_client_versions", lambda **k: False)
+    monkeypatch.setattr(
+        preflight,
+        "inspect",
+        lambda *a, **k: preflight.Report(
+            stale=[], unmatched=[], total_gib=128.0, headroom_gib=100.0
+        ),
+    )
+    monkeypatch.setattr(preflight, "log_report", lambda *a, **k: None)
+    monkeypatch.setattr(sys, "argv", ["preflight", "--offline"])
+    assert preflight.main() == 0
+    assert called, "main() ran without calling machine_header.check_ledger"
+
+
 def test_no_versions_does_not_reach_the_network(monkeypatch):
     """--no-versions means servers only; it must not make a gh call."""
     called: list[bool] = []
