@@ -38,8 +38,9 @@
 # runs the base weights at 4 steps and makes a blurred clip with no error.
 # A refusal fails the start, and systemd stops the server. So, unlike the
 # FastWan unit, this unit stays `activating` for the load: about 115 s in
-# the #1412 probe, the fuse included. TimeoutStartSec=900 bounds the claim
-# steps plus lora_check's 780 s wait.
+# the #1412 probe, the fuse included. systemd gives each ExecStartPost its
+# own TimeoutStartSec=900 budget, leaving headroom above lora_check's 780 s
+# wait (#1593).
 #
 # MemoryMax and MemorySwapMax are the `scope` of the wan-t2v-4step server
 # block, as for the FastWan unit. tests/test_videogen_a14b_unit.py pins them.
