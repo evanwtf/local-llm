@@ -70,6 +70,7 @@ result row stamps the exact sha it ran on.
 | `~/miaai-qwen4-35b-fp8` | `MiaAI-Lab/Qwen4-35B-FP8-DGX-Spark` | tensorfold | `9d5ad0d914` | single-Spark Qwen4-35B-A3B FP8 + DFlash2 TensorFold Zig recipe (`qwen435ba3bfp8tfmiaaircdgx`, `qwen435ba3bfp8tfmiaainothinkrcdgx`, #1685); builds `tensorfold:source` locally from vendored `TensorFold/Dockerfile.source` |
 | `~/miaai-inkling2-small` | `MiaAI-Lab/Inkling-2-Small-DGX-Sparks` | tensorfold | `bea5f8f8e0` (`v1.2`) | two-Spark Inkling 2 Small EXL3 2.55 bpw + DSpark TensorFold Zig recipe (`inkling2sexl3255tfmiaaiv12dual2xrc`, #1687); builds `tensorfold-inkling2-small:tp4-29b5f93` locally from `ajensenwaud/TensorFold @29b5f9385c29` + 89 patches |
 | `~/miaai-inkling2-mini` | `MiaAI-Lab/Inkling-2-Mini-DGX-Spark-TensorFold` | tensorfold | `e4e3193977` | single-Spark Inkling 2 Mini NVFP4 + DFlash2 TensorFold Zig recipe (`inkling2mininvfp4dflash2tfmiaaircdgx`, #1688 Arm 2); builds `tensorfold-inkling2:c4-dc2ca8a` locally from `jschmied/TensorFold @dc2ca8a1785d` + patches `65fb1da82334` |
+| `~/quasar-eval` | `Lesilva/quasar` | sglang | `70ef02f249` (`v0.19.9`) | single-Spark GB10 SGLang + FlashInfer 0.7.6.post1 stack (`qwen435ba3bfp8quasardflash2nothinkrcdgx`, #1678); builds `quasar:70ef02f-gb10` locally from upstream `sgl-project/sglang @3f85a4d36a7c` + 31 Quasar patches + `sm_121a` `qfuse_ext.so` |
 
 Notes:
 

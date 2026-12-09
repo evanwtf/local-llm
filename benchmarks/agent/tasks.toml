@@ -6228,6 +6228,29 @@ recipe_dir = "~/miaai-inkling2-mini"
 recipe_pin = "e4e3193"
 recipe_pin_reason = "operator-approved commit e4e3193977 (#1688, 2026-12-08); later commits need a new approval"
 
+# #1678: Qwen4-35B-A3B FP8 + DFlash2 on ONE DGX Spark (head) using Quasar v0.19.9 (SGLang + FlashInfer 0.7.6.post1).
+[backend.qwen435ba3bfp8quasardflash2nothinkrcdgx]
+description = "#1678: Qwen4-35B-A3B FP8 (Qwen/Qwen4-35B-A3B-FP8 @96ea0a8503, 56.07 GiB) + DFlash2 drafter (RadixArk/Qwen4-35B-A3B-Dflash2 @162f0a55c9, 0.74 GiB, block size 8, block verification) on ONE DGX Spark (head) via Lesilva/quasar @70ef02f249 (v0.19.9, Apache-2.0; image quasar:70ef02f-gb10 built locally from upstream sgl-project/sglang @3f85a4d36a7c + 31 Quasar patches + FlashInfer 0.7.6.post1 + TileLang 0.1.12 + PyTorch 2.14.1+cu130 + native sm_121a qfuse_ext.so). Serve flags: --profile qwen4-35b-1m --quantization auto (fp8) --spec-algo dflash --dflash-block-size 8 --context-length 262144 --max-total-tokens 524288 --max-running-requests 4 --mem-fraction-static 0.72 --kv-cache-dtype nvfp4 --qsa-indexer-dtype fp8_e4m3 --reasoning-parser qwen3 --tool-call-parser qwen3_coder --enable-metrics --default-chat-template-kwargs '{\"enable_thinking\":false}' --served-model-name Qwen4-35B-FP8 (45.7 GiB MemAvailable at ready; warmed-up smoke 48.8-49.9 tok/s thinking off at 16.5 W, tool call 0.96 s). Direct single-Spark engine comparison against #1685 TensorFold Zig (qwen435ba3bfp8tfmiaainothinkrcdgx) on identical weights. Speculative decoding on but not declared `speculative`: no SGLang draft-counter reader exists; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
+tier = "gb10-spark"
+base_url = "http://127.0.0.1:8888"
+auth_token = "local"
+engine = "sglang"
+# engine_runtime (#324): ~/quasar-eval/docker/Dockerfile builds quasar-llm + 31 upstream SGLang patches + sm_121a qfuse_ext.so from source.
+engine_runtime = "source"
+model = "Qwen4-35B-FP8"
+active_params_b = 3
+aider_model = "openai/Qwen4-35B-FP8"
+opencode_model = "tf8888/Qwen4-35B-FP8"
+client_effort = "unset"
+context_tokens = 262144
+client_output_limit = 32768
+idle_floor_watts = 12.0
+topology = "remote"
+smoke_protocol = "openai"
+recipe_dir = "~/quasar-eval"
+recipe_pin = "70ef02f"
+recipe_pin_reason = "operator-approved commit 70ef02f249 (#1678, 2026-12-08); later commits need a new approval"
+
 [backend.dsv41f1017sage162exl3rcdgx]
 description = "#1208: DeepSeek V4.1 Flash 1017 SAGE-EXL3 1.62 bpw (vcruz305/DSV4.1-Flash-1017-SAGE-EXL3-1.62bpw @c852150e06, 304.2 GiB incl. Engram tables) on ONE DGX Spark (the worker): vLLM TP=1 + ExLlamaV3 via vcruz305/DSV4.1-Flash-1017-EXL3-Spark-recipe @63220db (base dsv41-1017-ds41f:r6w and serving dsv41-1017-exl3:r6w built locally at 6bfd102; the image inputs are unchanged at 63220db; vllm-exl3 30e8b94, exllamav3 909ad85), cold-expert alias side file, DSpark speculation k=5, max-model-len 262144 (recipe default 524288), max-num-seqs 1, KV pool 512 MiB (KVB=536870912; recipe default 1 GiB; vLLM reports 398,458 tokens, 1.52x one 262144 request; the 1 GiB pool left ~0.7 GiB at ready and the recipe guard stopped the first trial at 465 MiB), server default sampling temperature 0.6 / top_p 0.95 and max_tokens 32768 for requests that send none (recipe 63220db), prefix caching on, reasoning off; worker earlyoom lowered to 0.3/0.2 GiB for the run (ready leaves ~0.6 GiB); REMOTE CLIENT"
 tier = "gb10-spark"
