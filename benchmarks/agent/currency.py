@@ -185,8 +185,72 @@ def latest_release(
     return tag if isinstance(tag, str) and tag else None
 
 
-def latest_python_patch(minor: str, run: Runner = _run) -> str | None:
-    """Newest `minor`.N CPython in python-build-standalone's latest release."""
+def _parse_version_tuple(version: str) -> tuple[int, ...] | None:
+    parts = version.split(".")
+    if not parts or not all(p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def _uv_python_patch(minor: str, uv_tag: str, run: Runner = _run) -> str | None:
+    """Newest `minor`.N CPython downloadable by `astral-sh/uv` at `uv_tag`.
+
+    `uv python install` resolves managed builds against the
+    `download-metadata.json` compiled into `uv`, which lags
+    `python-build-standalone` until the next `uv` release. Capping the target
+    by what the latest `uv` release actually ships prevents the currency gate
+    from demanding a CPython patch that `docker/opencode-client/Dockerfile`
+    cannot yet install.
+    """
+    minor_parts = _parse_version_tuple(minor)
+    if minor_parts is None or len(minor_parts) != 2:
+        return None
+    want_major, want_minor = minor_parts
+    tag = uv_tag.lstrip("v")
+    url = (
+        f"https://raw.githubusercontent.com/astral-sh/uv/{tag}/"
+        "crates/uv-python-managed/download-metadata.json"
+    )
+    body = run(["curl", "-fsSL", "--max-time", "20", url], 30)
+    if not body:
+        return None
+    try:
+        meta = json.loads(body)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(meta, dict):
+        return None
+    by_arch: dict[str, set[int]] = {"x86_64": set(), "aarch64": set()}
+    for entry in meta.values():
+        if not isinstance(entry, dict):
+            continue
+        arch = entry.get("arch")
+        arch_family = arch.get("family") if isinstance(arch, dict) else None
+        arch_variant = arch.get("variant") if isinstance(arch, dict) else None
+        patch = entry.get("patch")
+        if (
+            entry.get("name") == "cpython"
+            and entry.get("os") == "linux"
+            and entry.get("libc") == "gnu"
+            and entry.get("variant") is None
+            and not entry.get("prerelease")
+            and arch_variant is None
+            and arch_family in by_arch
+            and entry.get("major") == want_major
+            and entry.get("minor") == want_minor
+            and isinstance(patch, int)
+        ):
+            by_arch[arch_family].add(patch)
+    common = by_arch["x86_64"] & by_arch["aarch64"]
+    if not common:
+        return None
+    return f"{want_major}.{want_minor}.{max(common)}"
+
+
+def latest_python_patch(
+    minor: str, run: Runner = _run, uv_tag: str | None = None
+) -> str | None:
+    """Newest `minor`.N CPython in python-build-standalone (capped by `uv_tag`)."""
     names = run(
         [
             "gh",
@@ -201,24 +265,44 @@ def latest_python_patch(minor: str, run: Runner = _run) -> str | None:
         ],
         60,
     )
-    if not names:
+    pbs: tuple[int, ...] | None = None
+    if names:
+        found = {
+            tuple(int(x) for x in m.split("."))
+            for m in re.findall(rf"cpython-({re.escape(minor)}\.\d+)", names)
+        }
+        if found:
+            pbs = max(found)
+    uv_cap: tuple[int, ...] | None = None
+    if uv_tag:
+        uv_ver = _uv_python_patch(minor, uv_tag, run)
+        if uv_ver:
+            uv_cap = _parse_version_tuple(uv_ver)
+    if pbs is not None and uv_cap is not None:
+        chosen = min(pbs, uv_cap)
+    elif pbs is not None:
+        chosen = pbs
+    elif uv_cap is not None:
+        chosen = uv_cap
+    else:
         return None
-    found = {
-        tuple(int(x) for x in m.split("."))
-        for m in re.findall(rf"cpython-({re.escape(minor)}\.\d+)", names)
-    }
-    if not found:
-        return None
-    return ".".join(str(x) for x in max(found))
+    return ".".join(str(x) for x in chosen)
 
 
 def pin_items(pins: dict[str, str], run: Runner = _run) -> list[Item]:
     """The client image's pins against the newest release of each."""
+    uv_latest = (
+        latest_release(RELEASE_REPOS["uv"], run)
+        if ("uv" in pins or "python" in pins)
+        else None
+    )
     items = []
     for name, have in sorted(pins.items()):
         if name == "python":
             minor = ".".join(have.split(".")[:2])
-            want = latest_python_patch(minor, run)
+            want = latest_python_patch(minor, run, uv_tag=uv_latest)
+        elif name == "uv":
+            want = uv_latest
         elif name in NPM_RELEASES:
             want = staleness.npm_latest(NPM_RELEASES[name], run)
         elif name in RELEASE_REPOS:
