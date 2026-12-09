@@ -6205,6 +6205,29 @@ topology = "remote"
 smoke_protocol = "openai"
 engine_tree = "~/tensorfold-native/tensorfold-1.4.0-linux-aarch64"
 
+# #1688 Arm 2: Inkling 2 Mini NVFP4 + DFlash2 drafter on ONE DGX Spark (head) using MiaAI-Lab TensorFold C4 recipe.
+[backend.inkling2mininvfp4dflash2tfmiaaircdgx]
+description = "#1688 Arm 2: Inkling 2 Mini NVFP4 (thinkingmachines/Inkling-2-Mini @ed40e7da62, 26B looped MoE, 3.5B active, ModelOpt NVFP4, 18.80 GiB weights) + DFlash2 drafter (incoai/Inkling-2-Mini-DFlash2 @4f9088ea66, 0.92 GiB, Apache-2.0, 7 drafts/block with block verification, 44.88 GiB resident) on ONE DGX Spark (head) via MiaAI-Lab/Inkling-2-Mini-DGX-Spark-TensorFold @e4e3193977 (image tensorfold-inkling2:c4-dc2ca8a built locally from jschmied/TensorFold @dc2ca8a1785d + patches 65fb1da82334, native sm_121a FP4/FP8 decode, xgrammar v0.2.8). Serve flags: --context 262144 --parallel 4 --max-tokens 32768 --temperature 1.0 --top-p 1.0 --top-k 0 --thinking --reasoning-effort low --drafter /models/draft --vision --kv-cache fp8 (FP8 KV 4.91 GiB/stream, 27.4 GiB prompt cache, 67.7 GiB MemAvailable; 108.5 tok/s live smoke vs 36.2 tok/s Arm 1). reasoning_effort low set server-side and sent per request by the client; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
+tier = "gb10-spark"
+base_url = "http://127.0.0.1:8888"
+auth_token = "local"
+engine = "tensorfold"
+# engine_runtime (#324): ~/miaai-inkling2-mini/scripts/prepare.sh builds tensorfold-native + libtfgrammar.so from source via Zig 0.17.0.
+engine_runtime = "source"
+model = "Inkling-2-Mini"
+active_params_b = 3.5
+aider_model = "openai/Inkling-2-Mini"
+opencode_model = "tfmia8888/Inkling-2-Mini"
+client_effort = "low"
+context_tokens = 262144
+client_output_limit = 32768
+idle_floor_watts = 12.0
+topology = "remote"
+smoke_protocol = "openai"
+recipe_dir = "~/miaai-inkling2-mini"
+recipe_pin = "e4e3193"
+recipe_pin_reason = "operator-approved commit e4e3193977 (#1688, 2026-12-08); later commits need a new approval"
+
 [backend.dsv41f1017sage162exl3rcdgx]
 description = "#1208: DeepSeek V4.1 Flash 1017 SAGE-EXL3 1.62 bpw (vcruz305/DSV4.1-Flash-1017-SAGE-EXL3-1.62bpw @c852150e06, 304.2 GiB incl. Engram tables) on ONE DGX Spark (the worker): vLLM TP=1 + ExLlamaV3 via vcruz305/DSV4.1-Flash-1017-EXL3-Spark-recipe @63220db (base dsv41-1017-ds41f:r6w and serving dsv41-1017-exl3:r6w built locally at 6bfd102; the image inputs are unchanged at 63220db; vllm-exl3 30e8b94, exllamav3 909ad85), cold-expert alias side file, DSpark speculation k=5, max-model-len 262144 (recipe default 524288), max-num-seqs 1, KV pool 512 MiB (KVB=536870912; recipe default 1 GiB; vLLM reports 398,458 tokens, 1.52x one 262144 request; the 1 GiB pool left ~0.7 GiB at ready and the recipe guard stopped the first trial at 465 MiB), server default sampling temperature 0.6 / top_p 0.95 and max_tokens 32768 for requests that send none (recipe 63220db), prefix caching on, reasoning off; worker earlyoom lowered to 0.3/0.2 GiB for the run (ready leaves ~0.6 GiB); REMOTE CLIENT"
 tier = "gb10-spark"
