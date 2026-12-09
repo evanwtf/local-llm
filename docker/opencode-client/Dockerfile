@@ -26,7 +26,7 @@ ARG OPENCODE_VERSION=2.5.0
 ARG UV_VERSION=0.13.13
 # The interpreter uv hands the trial's venv. Pinned so the same target commit
 # resolves the same Python on every client.
-ARG PYTHON_VERSION=3.14.11
+ARG PYTHON_VERSION=3.14.10
 # The `rg` OpenCode's grep and glob tools run (#968). See the RUN below.
 ARG RIPGREP_VERSION=16.0.0
 

@@ -123,6 +123,60 @@ def test_python_target_is_the_newest_patch_of_the_same_minor():
     assert currency.latest_python_patch("3.14", fake(RELEASES)) == "3.14.7"
 
 
+def _uv_meta_json(*patches: int) -> str:
+    meta: dict[str, object] = {}
+    for p in patches:
+        for arch in ("x86_64", "aarch64"):
+            meta[f"cpython-3.14.{p}-linux-{arch}-gnu"] = {
+                "name": "cpython",
+                "arch": {"family": arch, "variant": None},
+                "os": "linux",
+                "libc": "gnu",
+                "major": 3,
+                "minor": 14,
+                "patch": p,
+                "prerelease": "",
+                "variant": None,
+            }
+    return json.dumps(meta)
+
+
+def test_python_target_capped_by_latest_uv_catalog():
+    """When python-build-standalone ships 3.14.11 before uv 0.13.13 adds it,
+    3.14.10 stays current until uv ships a release carrying 3.14.11."""
+    answers = {
+        "--repo astral-sh/uv --json tagName": "0.13.13",
+        "--repo astral-sh/python-build-standalone": (
+            "cpython-3.14.11+20261208-x86_64-unknown-linux-gnu-install_only.tar.gz\n"
+            "cpython-3.14.10+20261208-x86_64-unknown-linux-gnu-install_only.tar.gz\n"
+        ),
+        "astral-sh/uv/0.13.13/crates/uv-python-managed/download-metadata.json": (
+            _uv_meta_json(9, 10)
+        ),
+    }
+    items = currency.pin_items({"uv": "0.13.13", "python": "3.14.10"}, fake(answers))
+    by_name = {i.name: i for i in items}
+    assert by_name["client image python"].latest == "3.14.10"
+    assert by_name["client image python"].state == "current"
+
+
+def test_python_target_advances_once_uv_catalog_adds_it():
+    answers = {
+        "--repo astral-sh/uv --json tagName": "0.13.14",
+        "--repo astral-sh/python-build-standalone": (
+            "cpython-3.14.11+20261208-x86_64-unknown-linux-gnu-install_only.tar.gz\n"
+        ),
+        "astral-sh/uv/0.13.14/crates/uv-python-managed/download-metadata.json": (
+            _uv_meta_json(10, 11)
+        ),
+    }
+    items = currency.pin_items({"uv": "0.13.13", "python": "3.14.10"}, fake(answers))
+    by_name = {i.name: i for i in items}
+    assert by_name["client image python"].latest == "3.14.11"
+    assert by_name["client image python"].state == "behind"
+    assert by_name["client image uv"].state == "behind"
+
+
 def recipe_runner(behind: str | None, fetch_ok: bool = True):
     return fake(
         {
