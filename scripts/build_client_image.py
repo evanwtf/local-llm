@@ -37,7 +37,7 @@ CONTEXT = REPO / "docker" / "opencode-client"
 PINS = {
     "opencode": "2.5.0",
     "uv": "0.13.13",
-    "python": "3.14.11",
+    "python": "3.14.10",
     # #968: on PATH, so OpenCode's grep and glob never unpack their own.
     "ripgrep": "16.0.0",
 }
