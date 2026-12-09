@@ -69,6 +69,7 @@ result row stamps the exact sha it ran on.
 | `~/ling31-tf-recipe` | `bertholomus/ling-3.1-tensorfold-tp2-2xgb10` | — | `v0.2.0` (`6088f47241`) | the recipe: settings, `serve/prebuild.py`, `serve/evict_page_cache.sh`, `serve/watchdog.sh` (mounted read-only into each rank's container); the backend's `recipe_dir` (#1309) |
 | `~/miaai-qwen4-35b-fp8` | `MiaAI-Lab/Qwen4-35B-FP8-DGX-Spark` | tensorfold | `9d5ad0d914` | single-Spark Qwen4-35B-A3B FP8 + DFlash2 TensorFold Zig recipe (`qwen435ba3bfp8tfmiaaircdgx`, `qwen435ba3bfp8tfmiaainothinkrcdgx`, #1685); builds `tensorfold:source` locally from vendored `TensorFold/Dockerfile.source` |
 | `~/miaai-inkling2-small` | `MiaAI-Lab/Inkling-2-Small-DGX-Sparks` | tensorfold | `bea5f8f8e0` (`v1.2`) | two-Spark Inkling 2 Small EXL3 2.55 bpw + DSpark TensorFold Zig recipe (`inkling2sexl3255tfmiaaiv12dual2xrc`, #1687); builds `tensorfold-inkling2-small:tp4-29b5f93` locally from `ajensenwaud/TensorFold @29b5f9385c29` + 89 patches |
+| `~/miaai-inkling2-mini` | `MiaAI-Lab/Inkling-2-Mini-DGX-Spark-TensorFold` | tensorfold | `e4e3193977` | single-Spark Inkling 2 Mini NVFP4 + DFlash2 TensorFold Zig recipe (`inkling2mininvfp4dflash2tfmiaaircdgx`, #1688 Arm 2); builds `tensorfold-inkling2:c4-dc2ca8a` locally from `jschmied/TensorFold @dc2ca8a1785d` + patches `65fb1da82334` |
 
 Notes:
 
