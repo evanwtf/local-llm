@@ -35,8 +35,8 @@ CONTEXT = REPO / "docker" / "opencode-client"
 #: What the Dockerfile pins. Kept here as well so a drift between the two is a
 #: test failure rather than a surprise at build time.
 PINS = {
-    "opencode": "2.5.0",
-    "uv": "0.13.13",
+    "opencode": "2.5.1",
+    "uv": "0.13.14",
     "python": "3.14.10",
     # #968: on PATH, so OpenCode's grep and glob never unpack their own.
     "ripgrep": "16.0.0",
