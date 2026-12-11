@@ -71,6 +71,7 @@ result row stamps the exact sha it ran on.
 | `~/miaai-inkling2-small` | `MiaAI-Lab/Inkling-2-Small-DGX-Sparks` | tensorfold | `bea5f8f8e0` (`v1.2`) | two-Spark Inkling 2 Small EXL3 2.55 bpw + DSpark TensorFold Zig recipe (`inkling2sexl3255tfmiaaiv12dual2xrc`, #1687); builds `tensorfold-inkling2-small:tp4-29b5f93` locally from `ajensenwaud/TensorFold @29b5f9385c29` + 89 patches |
 | `~/miaai-inkling2-mini` | `MiaAI-Lab/Inkling-2-Mini-DGX-Spark-TensorFold` | tensorfold | `e4e3193977` | single-Spark Inkling 2 Mini NVFP4 + DFlash2 TensorFold Zig recipe (`inkling2mininvfp4dflash2tfmiaaircdgx`, #1688 Arm 2); builds `tensorfold-inkling2:c4-dc2ca8a` locally from `jschmied/TensorFold @dc2ca8a1785d` + patches `65fb1da82334` |
 | `~/quasar-eval` | `Lesilva/quasar` | sglang | `70ef02f249` (`v0.19.9`) | single-Spark GB10 SGLang + FlashInfer 0.7.6.post1 stack (`qwen435ba3bfp8quasardflash2nothinkrcdgx`, #1678); builds `quasar:70ef02f-gb10` locally from upstream `sgl-project/sglang @3f85a4d36a7c` + 31 Quasar patches + `sm_121a` `qfuse_ext.so` |
+| `~/miaai-glm53-single-spark` | `MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark` | tensorfold | `ccfc2be6` (`v1210`) | single- and dual-Spark GLM-5.3-Flash EXL3 + DFlash2 TensorFold Zig recipe (`glm53fexl325dflash2tfmiaaircdgx`, #1716, and TP=2 v2-4bpw #1718); builds `tensorfold-glm53-spark:d9244d16f2dc` locally from `ashhart/TensorFold @81de26f64967` + 96 patches |
 
 Notes:
 
