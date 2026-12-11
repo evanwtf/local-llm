@@ -6255,6 +6255,29 @@ recipe_dir = "~/quasar-eval"
 recipe_pin = "70ef02f"
 recipe_pin_reason = "operator-approved commit 70ef02f249 (#1678, 2026-12-08); later commits need a new approval"
 
+# #1716: GLM-5.3-Flash EXL3 2.5bpw + DFlash2 on ONE DGX Spark (head) using MiaAI-Lab 96-patch TensorFold Zig recipe.
+[backend.glm53fexl325dflash2tfmiaaircdgx]
+description = "#1716: GLM-5.3-Flash EXL3 2.5bpw (Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw @f286c77ace, mixed 2.56 bpw mul1 routed experts + native 5/6-bit EXL3 dense/attention/lm_head, 94.1 GiB weights, 100.27 GiB resident) + DFlash2 drafter (incoai/GLM-5.3-Flash-DFlash2 @bf582e4eac, 4-bit linears, 0.60 GiB) on ONE DGX Spark (head) via MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark @ccfc2be6 (image tensorfold-glm53-spark:d9244d16f2dc built locally from ashhart/TensorFold @81de26f64967 + 96 engine patches, Zig 0.17.0, sm_121). Serve flags: --name GLM-5.3-Flash --host 0.0.0.0 --port 8888 --context 262144 --parallel 4 --max-tokens 32768 --kv-cache fp8 --no-update-check --thinking --reasoning-effort low --vision --vision-max-images 50 --chat-template /templates/chat_template.jinja --drafter /dflash2 --drafter-bits 4 --prompt-cache-gib 1 (TF_KV_PAGES=on, TF_KV_SHARE=2, TF_GLM_L2PF=1, TF_GLM_L2PF_SITES=f, TF_GLM_ABSORB_MMA=1, TF_GLM_DENSE_BITS=8, TF_GLM_HEAD_BITS=8, TENSORFOLD_MEMORY_RESERVE_GIB=4.5; 1,126 shared FP8 KV pages = 3.74 GiB covering 2x 262K windows, 5.1 GiB MemAvailable, 64.4 tok/s live smoke at reasoning_effort=low). reasoning_effort low set server-side and sent per request by the client; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
+tier = "gb10-spark"
+base_url = "http://127.0.0.1:8888"
+auth_token = "local"
+engine = "tensorfold"
+# engine_runtime (#324): ~/miaai-glm53-single-spark/docker/Dockerfile builds tensorfold-native from source via Zig 0.17.0.
+engine_runtime = "source"
+model = "GLM-5.3-Flash"
+active_params_b = 18
+aider_model = "openai/GLM-5.3-Flash"
+opencode_model = "tfmia8888/GLM-5.3-Flash"
+client_effort = "low"
+context_tokens = 262144
+client_output_limit = 32768
+idle_floor_watts = 12.0
+topology = "remote"
+smoke_protocol = "openai"
+recipe_dir = "~/miaai-glm53-single-spark"
+recipe_pin = "ccfc2be"
+recipe_pin_reason = "operator-approved commit ccfc2be6 (#1716, 2026-12-11); later commits need a new approval"
+
 [backend.dsv41f1017sage162exl3rcdgx]
 description = "#1208: DeepSeek V4.1 Flash 1017 SAGE-EXL3 1.62 bpw (vcruz305/DSV4.1-Flash-1017-SAGE-EXL3-1.62bpw @c852150e06, 304.2 GiB incl. Engram tables) on ONE DGX Spark (the worker): vLLM TP=1 + ExLlamaV3 via vcruz305/DSV4.1-Flash-1017-EXL3-Spark-recipe @63220db (base dsv41-1017-ds41f:r6w and serving dsv41-1017-exl3:r6w built locally at 6bfd102; the image inputs are unchanged at 63220db; vllm-exl3 30e8b94, exllamav3 909ad85), cold-expert alias side file, DSpark speculation k=5, max-model-len 262144 (recipe default 524288), max-num-seqs 1, KV pool 512 MiB (KVB=536870912; recipe default 1 GiB; vLLM reports 398,458 tokens, 1.52x one 262144 request; the 1 GiB pool left ~0.7 GiB at ready and the recipe guard stopped the first trial at 465 MiB), server default sampling temperature 0.6 / top_p 0.95 and max_tokens 32768 for requests that send none (recipe 63220db), prefix caching on, reasoning off; worker earlyoom lowered to 0.3/0.2 GiB for the run (ready leaves ~0.6 GiB); REMOTE CLIENT"
 tier = "gb10-spark"
