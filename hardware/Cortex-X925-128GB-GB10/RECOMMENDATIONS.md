@@ -5,14 +5,13 @@ that runs on it, not in the cloud.** It names the model and server to run,
 gives the commands, and shows the tests behind each choice. With two Sparks,
 read [the two-Spark page](../Cortex-X925-128GB-GB10-x2/RECOMMENDATIONS.md).
 
-**The results are from 2026-09-11 to 2026-10-24, and they stop there.** We
-moved to two Sparks, and single-Spark testing stopped on 2026-10-23. Each row
-gives its own dates. Models and servers change every week, so treat every row
-here as a starting point, not a current measurement.
+**The results span 2026-09-11 to 2026-10-24 and a December 2026 refresh
+(2026-12-08 to 2026-12-11).** Each row gives its own dates and client version.
+Models and servers change every week, so treat older rows as a starting point.
 
-> **Review this agent's work.** On the long tasks below, no single-Spark setup
-> passed every hidden test on more than 1 of 21 tasks. The agents finish, but
-> their code often fits only the tests they could see.
+> **Review this agent's work.** Inkling 2 Mini + DFlash2 lifted single-Spark
+> hidden-test accuracy to 70.5% (5 of 21 hard tasks whole, up from 0 of 21 in
+> October), but single-Spark stacks still trail the two-Spark pick (97–99%).
 
 ---
 
@@ -63,27 +62,20 @@ these commits in training. The full method is in
 
 ---
 
-## 1. Run the fastest choice
+## 1. Run the best all-around and fastest choice
 
-**Qwen3.6-35B-A3B, NVFP4, on SGLang, with thinking off** ([#553], [#1087]).
+**Inkling 2 Mini NVFP4 + DFlash2 (`reasoning_effort=low`), on MiaAI-Lab's
+TensorFold Zig recipe** ([#1688], [#1711]).
 
-**On the Spark.** This is SGLang's official image, pinned by digest.
-`--moe-runner-backend flashinfer_cutlass` is required: the default runner
-refuses this model's format on the GB10.
+**On the Spark.** The recipe builds `tensorfold-native` (`sm_121a`) in Docker,
+downloads `thinkingmachines/Inkling-2-Mini` (~20.2 GB) and the Apache-2.0
+DFlash2 drafter (`incoai/Inkling-2-Mini-DFlash2`, ~0.92 GB), and serves FP8 KV
+at 262K context (~44.9 GiB resident):
 
 ```sh
-# SGLang nightly (nightly-cu134-20260909-708f51e) serving Qwen3.6-35B-A3B-NVFP4 (~22 GiB)
-docker run --rm --name a3b-sglang --gpus all --network host --ipc=host \
-  --user "$(id -u):$(id -g)" -e HOME=/tmp/home -e HF_HOME=/hf \
-  -v "$HOME/.cache/huggingface:/hf" \
-  lmsysorg/sglang@sha256:00205b89f74691f76a0ffbd6846376d9323971930a5d59bf63a65dadc7d67927 \
-  python3 -m sglang.launch_server \
-  --model-path nvidia/Qwen3.6-35B-A3B-NVFP4 --served-model-name qwen3.6-35b-a3b-nvfp4 \
-  --host 0.0.0.0 --port 8030 --context-length 262144 --kv-cache-dtype fp8_e4m3 \
-  --mem-fraction-static 0.60 --max-running-requests 8 \
-  --moe-runner-backend flashinfer_cutlass \
-  --reasoning-parser qwen3 --tool-call-parser qwen3_coder \
-  --default-chat-template-kwargs '{"enable_thinking":false}'
+git clone https://github.com/MiaAI-Lab/Inkling-2-Mini-DGX-Spark-TensorFold ~/miaai-inkling2-mini
+cd ~/miaai-inkling2-mini && git checkout e4e3193977
+PARALLEL=4 REASONING_EFFORT=low PORT=8888 ./start.sh   # stop: ./stop.sh
 ```
 
 **On the laptop.** Replace `SPARK-IP` with the Spark's address on your network:
@@ -94,13 +86,19 @@ mkdir -p ~/.config/opencode
 cat > ~/.config/opencode/opencode.json <<'JSON'
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "spark/qwen3.6-35b-a3b-nvfp4",
+  "model": "spark/Inkling-2-Mini",
   "provider": {
     "spark": {
       "name": "DGX Spark (LAN)",
       "npm": "@ai-sdk/openai-compatible",
-      "options": { "baseURL": "http://SPARK-IP:8030/v1", "apiKey": "local" },
-      "models": { "qwen3.6-35b-a3b-nvfp4": { "tool_call": true, "reasoning": false } }
+      "options": { "baseURL": "http://SPARK-IP:8888/v1", "apiKey": "local" },
+      "models": {
+        "Inkling-2-Mini": {
+          "tool_call": true,
+          "reasoning": true,
+          "limit": { "context": 262144, "output": 32768 }
+        }
+      }
     }
   }
 }
@@ -109,40 +107,38 @@ cd ~/some/project
 opencode run --standalone "add a --verbose flag to the CLI and a test for it"
 ```
 
-**Run it from the project directory, with `--standalone`.** OpenCode 2 works
-in the directory you launch it from; without `--standalone` it attaches to a
-background service that can hang the next run (#1086). OpenCode 1.x needs
-`--dir "$PWD"` instead, or it writes the files somewhere else. To run it without Docker, or from a single
-binary, see section 2 and [`howto.md`](howto.md).
+**Run it from the project directory, with `--standalone`.** Without
+`--standalone`, OpenCode 2 attaches to a background service that can hang the
+next run ([#1086]). Keep `REASONING_EFFORT=low`. For SGLang or a single binary
+without Docker, see section 2 and [`howto.md`](howto.md).
 
-**Why this one.** On 2026-10-20 it passed every visible test: standard 30/30,
-replay 21/21, hard 21/21. It was the fastest row in section 2 on every set.
-But it passed only 58.4% of the hidden tests, the lowest in that table. It is
-the fastest choice, not the most correct one.
+**Why this one.** On 2026-12-09 to 12-11 it ranked 1st on both the standard set
+(30/30, 214.8 s sum of medians) and replay + hard (39/42, 5,356.2 s sum),
+passing 249 of 353 hidden tests (70.5%; 5 of 21 hard tasks whole) at 18.5 W
+average GPU power.
 
 ---
 
 ## 2. Or choose by what you need
 
-These rows ran from the laptop, on OpenCode 2.0.29 to 2.1.1, with all three
-task sets. They compare with each other.
+These rows ran from the laptop across all three task sets (October rows on
+OpenCode 2.0.29–2.1.1; December row on OpenCode 2.5.0–2.5.1).
 
 | choose this if | model and server | tested | standard | replay | hard | hidden tests passed |
 |---|---|---|---|---|---|---|
-| **you want the fastest agent** | Qwen3.6-35B-A3B NVFP4, thinking off, on SGLang ([#1087]) | 2026-10-20 | 30/30, 34.8 s | **21/21**, 219.4 s | **21/21**, 377.2 s | 223 of 382 (58.4%); 0 of 21 tasks whole |
+| **you want the best all-around and fastest agent** | Inkling 2 Mini NVFP4 + DFlash2 (`reasoning_effort=low`), MiaAI TensorFold ([#1688], [#1711]) | 2026-12-09 to 12-11 | **30/30, 26.1 s** | 20/21, **114.2 s** | 19/21, **249.3 s** | **249 of 353 (70.5%); 5 of 21 tasks whole** |
+| **you want 100% visible completion on SGLang** | Qwen3.6-35B-A3B NVFP4, thinking off, on SGLang ([#1087]) | 2026-10-20 | 30/30, 34.8 s | **21/21**, 219.4 s | **21/21**, 377.2 s | 223 of 382 (58.4%); 0 of 21 tasks whole |
 | **you want an NVIDIA model that finishes long tasks** | Nemotron-3.5-Bolt-74B-A9B (IQ2 QAT GGUF), thinking off, on llama.cpp b11669 + LiLiCorr DFlash ([#1103]) | 2026-10-15 to 10-16 | 30/30, 85.7 s | 19/21, 435.5 s | 18/21, 780.1 s | 203 of 315 (64.4%); 0 of 21 |
 | **you want a dense model** | Qwen3.8-27B NVFP4, thinking off, on SGLang + DFlash2 ([#1091]) | 2026-10-20 | 30/30, 78.2 s | 20/21, 500.2 s | 16/21, 946.2 s | 172 of 266 (64.7%); 0 of 21 |
-| **you want the simplest server: one binary, no Python** | Qwen3.8-Flash-Next UD-Q3_K_XL, thinking off, on llama.cpp ([#1089]) | 2026-10-15 | 29/30, 70.5 s | 20/21, 413.0 s | 12/21, 823.4 s | 150 of 199 (75.4%); 1 of 21 |
+| **you want one binary, no Python** | Qwen3.8-Flash-Next UD-Q3_K_XL, thinking off, on llama.cpp ([#1089]) | 2026-10-15 | 29/30, 70.5 s | 20/21, 413.0 s | 12/21, 823.4 s | 150 of 199 (75.4%); 1 of 21 |
 
-"Tasks whole" counts hard tasks where every hidden test passed. A trial that
-times out gets no hidden result, so a setup that fails the long tasks is
-graded on fewer, shorter ones: its percentage looks better than it is. The
-"tasks whole" count has no such bias, and it is 0 or 1 for every row.
+"Tasks whole" counts hard tasks (out of 21) where every hidden test passed. A
+trial that times out gets no hidden score, so percentage alone favors setups
+that skip long tasks; "tasks whole" avoids that bias.
 
-**For a dense model, use NVIDIA's checkpoint.** On 2026-10-23 and 10-24,
-`nvidia/Qwen3.8-27B-NVFP4` (@`482ca0f3`) did at least as well as the build in
-the table: standard 30/30 against 29/30, replay + hard 37/42 against 34/41.
-It is 11 GB smaller ([#1220]).
+**For a dense model, use NVIDIA's checkpoint.** `nvidia/Qwen3.8-27B-NVFP4`
+(@`482ca0f3`) matched or beat the row above (replay + hard 37/42 vs. 34/41) and
+is 11 GB smaller ([#1220]).
 
 ---
 
@@ -150,47 +146,44 @@ It is 11 GB smaller ([#1220]).
 
 | model and server | tested | result | issue |
 |---|---|---|---|
-| Qwen3.6-35B-A3B NVFP4 on vLLM 0.32.0 | 2026-10-22 | replay + hard 41/42 at 105.3% of the fastest choice's time; hidden 192 of 361 (53.2%). No gain | [#1088] |
-| Flash-Next Q3 with a half-size (`q8_0`) KV cache, llama.cpp b11827 | 2026-10-23 | standard 30/30; replay + hard 17 of 26, all 9 failures 30-minute timeouts | [#1090] |
-| Nemotron-3.5-Bolt on TensorFold | 2026-10-18 | standard 29/30; replay 20/21; hard 15/21; hidden 156 of 222 (70.3%), 2 invalid | [#1127] |
-| Qwen3.8-Flash-Next FP4-Local on vLLM | 2026-10-17 | replay 16/20, hard 11/17; stopped for too many failures | [#1108] |
-| Qwen3.8-Flash-Next FP4-Local on TensorFold | 2026-10-21 | replay 11/14, hard 7/14; stopped for too many failures | [#1143] |
-| Flash-Next EXL3 on vllm-exl3 with MTP | September | corrupt output | [#434] |
-| GLM-5.3-Flash EXL3 K2 | September | fits, but leaves no memory for the agent | [#298] |
-| Ollama, `qwen3.6:27b-coding` | September | 59 of 70 (84%); its `nvfp4` and `mxfp8` tags need MLX and do not run here | [#293] |
+| Qwen4-35B-A3B-FP8 + DFlash2, thinking on (`low`), MiaAI TensorFold | 2026-12-08 to 12-11 | standard 30/30 (934.2 s sum); replay 21/21, hard 14/21 (**186 of 206, 90.3% hidden; 7 of 14 scored whole** on single-commit tasks), but 0/6 on multi-commit span tasks (30-min timeouts at 29,098 median reasoning tokens); screened out (35/42) | [#1685], [#1712] |
+| Qwen4-35B-A3B-FP8 + DFlash2, thinking off, MiaAI TensorFold | 2026-12-08 to 12-09 | standard 30/30 (225.9 s sum, rank 2); replay + hard 18/28 (64.3%), hidden 90 of 132 (68.2%), stopped early | [#1685], [#1701] |
+| Inkling 2 Mini NVFP4 + DSpark, stock TensorFold v1.4.0 | 2026-12-08 | standard 30/30, 432.3 s sum (201.3% of MiaAI DFlash2's 214.8 s) | [#1688] |
+| Qwen4-35B-A3B-FP8 + DFlash2, thinking off, Quasar v0.19.9 SGLang | 2026-12-09 | standard 30/30, 594.9 s sum (277.0% of Inkling 2 Mini's 214.8 s) | [#1678] |
+| Qwen3.6-35B-A3B NVFP4 on vLLM 0.32.0 | 2026-10-22 | replay + hard 41/42 (5,676.3 s sum); hidden 192 of 361 (53.2%). No gain | [#1088] |
+| Flash-Next Q3 with `q8_0` KV cache, llama.cpp b11827 | 2026-10-23 | standard 30/30; replay + hard 17/26, all 9 failures 30-min timeouts | [#1090] |
+| Nemotron-3.5-Bolt on TensorFold | 2026-10-18 | standard 29/30; replay 20/21; hard 15/21; hidden 156 of 222 (70.3%) | [#1127] |
+| Qwen3.8-Flash-Next FP4-Local on vLLM and TensorFold | 2026-10-17, 10-21 | stopped for too many failures (vLLM 27/37; TensorFold 18/28) | [#1108], [#1143] |
+| Flash-Next EXL3 (vllm-exl3 + MTP); GLM-5.3-Flash EXL3 K2 (vLLM); Ollama `qwen3.6:27b-coding` | September | corrupt output; out of memory beside agent; 59/70 (84%, no NVFP4/MXFP8) | [#434], [#298], [#293] |
 
 ---
 
 ## 4. Older results: the standard set only
 
-These rows ran before the laptop setup: from 2026-09-11 to 09-19 with the
-agent on the Spark itself (OpenCode 1.18), and the Lightning row on 2026-10-14
-from the laptop (OpenCode 1.19.0). They ran only the standard set, so they do
-not compare with section 2. "Worst" is the slowest passing task.
+Ran 2026-09-11 to 09-19 on the Spark (OpenCode 1.18) and 2026-10-14 from the
+laptop (OpenCode 1.19.0), standard set only. "Worst" is the slowest pass.
 
 | setup | tested | passed | median | worst | issue |
 |---|---|---|---|---|---|
-| Qwen3.6-35B-A3B NVFP4 on SGLang (the fastest choice) | 2026-09-19 | **90/90** | **28.5 s** | 136 s | [#553] |
-| the same model on vLLM 0.29.0: a pip install, and 452 tokens/s at 16 requests at once | 2026-09-14 to 09-19 | 379/402 (94%) | 35.3 s | 318 s | [#335], [#477] |
-| Flash-Next Q3 on llama.cpp (the simplest server) | 2026-09-12 to 09-19 | **331/331** | 67.3 s | 1,059 s | [#524] |
-| the same, with a half-size `q8_0` KV cache | 2026-09-12 to 09-14 | 90/90 | 61.4 s | 1,528 s | [#344] |
-| Qwen3.8-27B NVFP4 on SGLang + DFlash2 (the dense model) | 2026-09-18 to 09-19 | 90/90 | 44.2 s | 279 s | [#303], [#350] |
-| Flash-Next NVFP4 (NVIDIA) on vLLM with MTP-3, for 262K context | 2026-09-18 | 90/90 | 68.0 s | 1,115 s | [#493] |
-| Flash-Next Q3 on llama.cpp, thinking on, to show its reasoning | 2026-09-11 to 09-14 | 118/119 | 127.4 s | 394 s | [#333] |
-| Nemotron-3.5-Lightning-30B-A3B NVFP4 on TensorFold 1.0.11 | 2026-10-14 | 30/30 | 33.7 s | 236.5 s | [#1066], [#1093] |
+| Qwen3.6-35B-A3B NVFP4 on SGLang (October fastest) | 2026-09-19 | **90/90** | **28.5 s** | 136 s | [#553] |
+| Qwen3.6-35B-A3B NVFP4 on vLLM 0.29.0 (452 tok/s at 16 req) | 2026-09-14 to 09-19 | 379/402 (94%) | 35.3 s | 318 s | [#335], [#477] |
+| Flash-Next Q3 on llama.cpp (simplest server) | 2026-09-12 to 09-19 | **331/331** | 67.3 s | 1,059 s | [#524] |
+| Flash-Next Q3, `q8_0` KV cache | 2026-09-12 to 09-14 | 90/90 | 61.4 s | 1,528 s | [#344] |
+| Qwen3.8-27B NVFP4 on SGLang + DFlash2 (dense) | 2026-09-18 to 09-19 | 90/90 | 44.2 s | 279 s | [#303], [#350] |
+| Flash-Next NVFP4 (NVIDIA) on vLLM + MTP-3 (262K ctx) | 2026-09-18 | 90/90 | 68.0 s | 1,115 s | [#493] |
+| Flash-Next Q3 on llama.cpp, thinking on | 2026-09-11 to 09-14 | 118/119 | 127.4 s | 394 s | [#333] |
+| Nemotron-3.5-Lightning-30B-A3B NVFP4, TensorFold 1.0.11 | 2026-10-14 | 30/30 | 33.7 s | 236.5 s | [#1066], [#1093] |
 
-What these runs taught, and still holds:
+What still holds:
 
-- **Fast turns beat fast tokens.** The vLLM row took more turns than the Q3
-  row (11 against 9) in half the time, because each turn cost 2.8 s against
-  6.2 s. The Flash-Next NVFP4 setups had the highest token rate (39 to 50
-  tokens/s) and took 193% of the vLLM row's time ([#317], [#354]).
-- **Thinking on costs time and gains no passes.** The dense 27B with thinking
-  on went 89/90 at 157.4 s, 356% of its time with thinking off ([#303]). With
-  thinking on, give it a token budget: at `max_tokens` 256 or less, a short
-  prompt came back empty every time ([#349]).
-- **If the agent runs on the Spark too, leave memory for it** beside the
-  server ([#485]). llama.cpp has no FP8 KV cache type here ([#344]).
+- **Fast turns beat fast tokens.** vLLM took more turns than Q3 (11 vs. 9) in
+  half the time (2.8 s vs. 6.2 s/turn); Flash-Next NVFP4 had higher tok/s
+  (39–50) at 193% of vLLM's time ([#317], [#354]).
+- **Cap reasoning effort.** Uncapped thinking cost 356% time on Qwen3.8-27B
+  ([#303]) and caused 0/6 span timeouts on Qwen4-35B-A3B despite 90.3%
+  single-commit hidden accuracy ([#1712]). Keep `max_tokens` > 256 ([#349]).
+- **Leave memory for the agent** if running locally ([#485]); llama.cpp has no
+  FP8 KV here ([#344]).
 
 ---
 
@@ -226,6 +219,7 @@ fails CI past that, and its docstring says where new evidence goes.
 [#553]: https://github.com/evanwtf/local-llm/issues/553
 [#726]: https://github.com/evanwtf/local-llm/issues/726
 [#1066]: https://github.com/evanwtf/local-llm/issues/1066
+[#1086]: https://github.com/evanwtf/local-llm/issues/1086
 [#1087]: https://github.com/evanwtf/local-llm/issues/1087
 [#1088]: https://github.com/evanwtf/local-llm/issues/1088
 [#1089]: https://github.com/evanwtf/local-llm/issues/1089
@@ -237,3 +231,9 @@ fails CI past that, and its docstring says where new evidence goes.
 [#1127]: https://github.com/evanwtf/local-llm/issues/1127
 [#1143]: https://github.com/evanwtf/local-llm/issues/1143
 [#1220]: https://github.com/evanwtf/local-llm/issues/1220
+[#1678]: https://github.com/evanwtf/local-llm/issues/1678
+[#1685]: https://github.com/evanwtf/local-llm/issues/1685
+[#1688]: https://github.com/evanwtf/local-llm/issues/1688
+[#1701]: https://github.com/evanwtf/local-llm/issues/1701
+[#1711]: https://github.com/evanwtf/local-llm/issues/1711
+[#1712]: https://github.com/evanwtf/local-llm/issues/1712
