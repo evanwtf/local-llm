@@ -1226,9 +1226,11 @@ the turn with the chat heartbeat when it is due (§3a).
 - **Run another project's workload on the cluster only on the operator's
   word.** When the queue empties, say so; do not start other work there by
   default.
-- **Downloads on the DGX nodes.** A download needs a size of at most 200%
-  of memory, and with no approval 1.5 TB free on the node (`CONVENTIONS.md`);
-  with today's disks that rules out every unapproved download. On 2026-11-26 the operator approved downloads for that sweep's DGX leads (#1459, #1503, #1505, #1512) down to 300 GB free per node, recorded in an agent's words. Only #1512 is open, so 300 GB holds for its checkpoint only. Every other download keeps both nodes above 600 GB, and an unapproved download needs 1.5 TB free.
+- **Downloads on the DGX nodes.** Every artifact needs an approval row in
+  `docs/approved-sources.md` and the disk floor (`CONVENTIONS.md`). Free space
+  is never an approval. A download also needs a size of at most 200% of
+  memory. A "fine without asking" source also needs 1.5 TB free on the node.
+  On 2026-11-26 the operator approved downloads for that sweep's DGX leads (#1459, #1503, #1505, #1512) down to 300 GB free per node, recorded in an agent's words. Only #1512 is open, so 300 GB holds for its checkpoint only. Every other download keeps both nodes above 600 GB.
   A repo that `hf download` cannot
   fetch at a pinned revision ("File not found in repository" after a
   rename) can come down with `scripts/hf_pinned_fetch.py`, which verifies
