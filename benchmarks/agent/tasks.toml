@@ -5075,6 +5075,34 @@ topology = "remote"
 smoke_protocol = "openai"
 engine_tree = "~/tensorfold-native/tensorfold-1.4.0-linux-aarch64"
 
+# #1717 Arm 2: GLM-5.3-Flash EXL3 4bpw (Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold @76c0b517) + DFlash2
+# (incoai/GLM-5.3-Flash-DFlash2 @bf582e4e) on stock TensorFold native 1.4.2 across two DGX Sparks.
+# Zero new downloads (both weight checkpoints are resident on head and worker).
+# Launch: uv run python scripts/tensorfold_native_two_node.py start \
+#   --binary /home/evan/tensorfold-native/tensorfold-1.4.2-linux-aarch64/bin/tensorfold-native \
+#   --nccl-dir /home/evan/tensorfold-native/nccl \
+#   --model /home/evan/.cache/huggingface/hub/models--Mia-AiLab--GLM-5.3-Flash-EXL3-4bpw-TensorFold/snapshots/76c0b5173166d2795dd48860f45d8224817f894c \
+#   --name glm142 -- --port 8888 --name GLM-5.3-Flash-EXL3 --context 262144 --parallel 4 --kv-cache fp8 \
+#   --max-tokens 32768 --drafter /home/evan/models/glm-5.3-flash-dflash2 --reasoning-effort low --no-update-check
+[backend.glm53fexl3dflash2tfnative142dual2x]
+description = "#1717 Arm 2: GLM-5.3-Flash EXL3 4bpw TensorFold quant (Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold @76c0b517, 175.7 GB, 87.81 GiB/rank) + DFlash2 drafter (incoai/GLM-5.3-Flash-DFlash2 @bf582e4e, 4-bit linears, 0.57 GiB/rank) across TWO DGX Sparks on STOCK TensorFold native v1.4.2 (ashhart/TensorFold release tensorfold-1.4.2-linux-aarch64, 2026-12-09, sha256 checked; no MiaAI patches), launched by scripts/tensorfold_native_two_node.py: --tp 2 over ConnectX-7 RoCE all-gather (all four fabric paths, NCCL 2.30.7, TF_RANK_SECRET_FILE). Serve flags: --context 262144 --parallel 4 --kv-cache fp8 --max-tokens 32768 --drafter ~/models/glm-5.3-flash-dflash2 --reasoning-effort low --no-update-check (4 streams x 1.96 GiB FP8 KV, 4.3 GiB prompt cache, 17/19 GiB MemAvailable; DFlash2 + copies, TF_GLM_L2PF 150 GB/s; 51.7-60.1 tok/s live smoke); sampling engine default (temperature 1.0, top_p 0.95); reasoning_effort low set server-side and sent by the client. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
+tier = "gb10-spark-x2"
+base_url = "http://127.0.0.1:8888"
+auth_token = "local"
+engine = "tensorfold"
+# engine_runtime (#324): the linux-aarch64 release archive and its .sha256 in ~/tensorfold-native.
+engine_runtime = "prebuilt"
+model = "GLM-5.3-Flash-EXL3"
+active_params_b = 18
+aider_model = "openai/GLM-5.3-Flash-EXL3"
+opencode_model = "tfmia8888/GLM-5.3-Flash-EXL3"
+client_effort = "low"
+context_tokens = 262144
+client_output_limit = 32768
+topology = "remote"
+smoke_protocol = "openai"
+engine_tree = "~/tensorfold-native/tensorfold-1.4.2-linux-aarch64"
+
 # #1358 (operator-approved 2026-11-05): MiaAI's new 1104 recipe, the native Zig engine on the pick's own weights.
 # Its control is glm53fexl3tfqmiaai20261010dual2xrc (same weights, older Python-engine recipe, #1337 capped).
 [backend.glm53fexl3tfmiaai1104dual2x]
@@ -6208,6 +6236,28 @@ idle_floor_watts = 12.0
 topology = "remote"
 smoke_protocol = "openai"
 engine_tree = "~/tensorfold-native/tensorfold-1.4.0-linux-aarch64"
+
+# #1717 Arm 1: Inkling 2 Mini NVFP4 + DFlash2 drafter on ONE DGX Spark (head) using stock TensorFold v1.4.2.
+# Zero new downloads (uses existing thinkingmachines/Inkling-2-Mini @ed40e7da62 and incoai/Inkling-2-Mini-DFlash2 @4f9088ea66).
+[backend.inkling2mininvfp4dflash2tfnative142rcdgx]
+description = "#1717 Arm 1: Inkling 2 Mini NVFP4 (thinkingmachines/Inkling-2-Mini @ed40e7da62, 26B looped MoE, 3.5B active, ModelOpt NVFP4, 18.80 GiB weights) + DFlash2 drafter (incoai/Inkling-2-Mini-DFlash2 @4f9088ea66, 0.92 GiB, Apache-2.0, native inkling2 CUDA DFlash2 block=8, top_k=16, 29.88 GiB resident) on ONE DGX Spark (head) using STOCK TensorFold native v1.4.2 (ashhart/TensorFold release tensorfold-1.4.2-linux-aarch64, 2026-12-09, sha256 checked; no MiaAI patches). Serve flags: --backend cuda --context 262144 --parallel 4 --max-tokens 32768 --prompt-cache-gib 16 --drafter ~/models/incoai--Inkling-2-Mini-DFlash2-4f9088ea66 --thinking --reasoning-effort low --no-update-check (BF16 KV required by inkling2_loop CUDA family, 16 GiB in-RAM prompt cache, ~60 GiB MemAvailable; DFlash2 + copy drafts; text only; 45.9 tok/s cold smoke). reasoning_effort low set server-side and sent per request by the client; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
+tier = "gb10-spark"
+base_url = "http://127.0.0.1:8888"
+auth_token = "local"
+engine = "tensorfold"
+# engine_runtime (#324): the linux-aarch64 release archive and its .sha256 in ~/tensorfold-native.
+engine_runtime = "prebuilt"
+model = "Inkling-2-Mini"
+active_params_b = 3.5
+aider_model = "openai/Inkling-2-Mini"
+opencode_model = "tfmia8888/Inkling-2-Mini"
+client_effort = "low"
+context_tokens = 262144
+client_output_limit = 32768
+idle_floor_watts = 12.0
+topology = "remote"
+smoke_protocol = "openai"
+engine_tree = "~/tensorfold-native/tensorfold-1.4.2-linux-aarch64"
 
 # #1688 Arm 2: Inkling 2 Mini NVFP4 + DFlash2 drafter on ONE DGX Spark (head) using MiaAI-Lab TensorFold C4 recipe.
 [backend.inkling2mininvfp4dflash2tfmiaaircdgx]
