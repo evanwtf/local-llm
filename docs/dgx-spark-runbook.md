@@ -2,7 +2,7 @@
 
 The `m5max-runbook.md` analog for a DGX Spark: how to drive one without
 wasting its time or losing it to an OOM. It applies to each node of the
-two-Spark cluster. Node A also carries the single-Spark history
+two-Spark cluster. Node A also carries the single-Spark ledger
 ([`hardware/Cortex-X925-128GB-GB10/README.md`](../hardware/Cortex-X925-128GB-GB10/README.md)).
 For the fabric and two-node launches, read
 [`dgx-cluster-setup.md`](dgx-cluster-setup.md) and

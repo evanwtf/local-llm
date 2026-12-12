@@ -72,24 +72,28 @@ def test_nvidia_alone_is_not_a_finding():
     assert al.findings(issue(labels=("P2", "platform:Nvidia"))) == []
 
 
-def test_the_retired_spark_label_is_a_finding():
+def test_the_single_spark_label_is_live():
+    """Single-Spark testing is allowed again (operator, 2026-12-12), so one
+    Spark's label on open work is not a finding."""
     got = al.findings(
         issue(labels=("P2", "platform:Nvidia", "hardware:Cortex-X925-GB10"))
     )
-    want = "retired: hardware:Cortex-X925-GB10 on open work; use hardware:Cortex-X925-GB10-x2"
-    assert got == [want]
+    assert got == []
 
 
-def test_the_retired_label_is_a_finding_even_beside_x2():
-    """Every DGX test runs on the cluster from 2026-09-30 (operator), so the
-    old label has no job on open work, not even as a pointer to its ledger."""
+def test_the_single_spark_label_needs_nvidia():
+    got = al.findings(issue(labels=("P2", "bug", "hardware:Cortex-X925-GB10")))
+    assert got == ["hardware: hardware:Cortex-X925-GB10 without platform:Nvidia"]
+
+
+def test_both_spark_labels_together_are_not_a_finding():
     labels = (
         "P2",
         "platform:Nvidia",
         "hardware:Cortex-X925-GB10",
         "hardware:Cortex-X925-GB10-x2",
     )
-    assert len(al.findings(issue(labels=labels))) == 1
+    assert al.findings(issue(labels=labels)) == []
 
 
 def test_a_family_named_in_the_title_needs_its_label():

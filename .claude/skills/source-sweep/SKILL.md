@@ -356,8 +356,8 @@ Mac tiers:
   and single-stream tok/s quoted as the headline when the machine's job is
   concurrent serving.
 - **A lead, not noise** — a two-Spark result from another owner: it usually
-  transfers directly. A single-Spark result is not a lead: single-Spark testing
-  stopped on 2026-10-23.
+  transfers directly. A single-Spark result is a lead too: single-Spark
+  testing is allowed (operator, 2026-12-12).
 
 **Either way, a headline decode rate is a reason to test, not a result** — this
 project has measured three times that it does not predict agent wall time.
