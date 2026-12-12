@@ -5103,6 +5103,30 @@ topology = "remote"
 smoke_protocol = "openai"
 engine_tree = "~/tensorfold-native/tensorfold-1.4.2-linux-aarch64"
 
+# #1718: GLM-5.3-Flash EXL3 v2 4bpw (Mia-AiLab/GLM-5.3-Flash-EXL3-v2-4bpw @d07468e7a8) + DFlash2
+# (incoai/GLM-5.3-Flash-DFlash2 @bf582e4eac) across TWO DGX Sparks via MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark @ccfc2be6
+# (TP=2, QUANT=4bpw, WORKER_WEIGHTS=check after rsync over ConnectX-7, no NFS).
+[backend.glm53fexl3v2dflash2tfmiaaidual2x]
+description = "#1718: GLM-5.3-Flash EXL3 v2 4bpw (Mia-AiLab/GLM-5.3-Flash-EXL3-v2-4bpw @d07468e7a8, ~150 GiB) + DFlash2 drafter (incoai/GLM-5.3-Flash-DFlash2 @bf582e4eac, 4-bit linears, 0.57 GiB/rank) across TWO DGX Sparks via MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark @ccfc2be6 (image tensorfold-glm53-spark:d9244d16f2dc built locally from ashhart/TensorFold @81de26f64967 + 96 engine patches, Zig 0.17.0, sm_121; TP=2, ConnectX-7 RoCE all-gather, weights synced to worker via rsync — no NFS). Serve flags: --name GLM-5.3-Flash --host 0.0.0.0 --port 8888 --context 262144 --parallel 4 --max-tokens 32768 --kv-cache fp8 --no-update-check --thinking --reasoning-effort low --vision --vision-max-images 50 --chat-template /templates/chat_template.jinja --drafter /dflash2 --drafter-bits 4 --prompt-cache-gib 5 (TF_KV_PAGES=on, TF_PROMPT_CACHE_FIRST=1, TF_GLM_DENSE_BITS=8, TF_GLM_HEAD_BITS=16, TENSORFOLD_MEMORY_RESERVE_GIB=6.5, ROCE=on up to 4096 KiB). reasoning_effort low set server-side and sent per request by the client. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
+tier = "gb10-spark-x2"
+base_url = "http://127.0.0.1:8888"
+auth_token = "local"
+engine = "tensorfold"
+# engine_runtime (#324): ~/miaai-glm53-single-spark/docker/Dockerfile builds tensorfold-native from source via Zig 0.17.0.
+engine_runtime = "source"
+model = "GLM-5.3-Flash"
+active_params_b = 18
+aider_model = "openai/GLM-5.3-Flash"
+opencode_model = "tfmia8888/GLM-5.3-Flash"
+client_effort = "low"
+context_tokens = 262144
+client_output_limit = 32768
+topology = "remote"
+smoke_protocol = "openai"
+recipe_dir = "~/miaai-glm53-single-spark"
+recipe_pin = "ccfc2be"
+recipe_pin_reason = "operator-approved commit ccfc2be6 (#1716/#1718, 2026-12-11); later commits need a new approval"
+
 # #1358 (operator-approved 2026-11-05): MiaAI's new 1104 recipe, the native Zig engine on the pick's own weights.
 # Its control is glm53fexl3tfqmiaai20261010dual2xrc (same weights, older Python-engine recipe, #1337 capped).
 [backend.glm53fexl3tfmiaai1104dual2x]
