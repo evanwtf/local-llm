@@ -1,0 +1,33 @@
+{
+  "_about": "ACE Music V1 Flash screen cases (#1721). scripts/ace_music_trial.py batch runs them round-robin (a, b, c, then again) with one seed. Lyrics are written to a file and passed with --lyrics-file, byte for byte as on 2026-12-12.",
+  "seed": 42,
+  "cases": [
+    {
+      "name": "example-009",
+      "label": "(a) `--example 009`",
+      "args": [
+        "--example",
+        "009"
+      ]
+    },
+    {
+      "name": "instrumental-60",
+      "label": "(b) instrumental, 60 s",
+      "args": [
+        "Warm jazz piano trio, brushed drums, upright bass, relaxed late-night club, instrumental",
+        "--duration",
+        "60"
+      ]
+    },
+    {
+      "name": "lyrics-120",
+      "label": "(c) custom lyrics, 120 s",
+      "args": [
+        "Upbeat indie pop, bright female vocal, jangly guitars, 120 BPM",
+        "--duration",
+        "120"
+      ],
+      "lyrics": "[Verse]\nFans are humming in the quiet room\nTwo small boxes glowing through the gloom\nEvery token falls like summer rain\nRun the tests and try it all again\n\n[Chorus]\nGreen lights, green lights, carry me home\nLocal and steady, we run on our own\n\n[Verse]\nLogs are scrolling past the midnight hour\nNinety watts of borrowed power\nWhen the suite goes green we sing along\nEvery failure turns into a song\n\n[Chorus]\nGreen lights, green lights, carry me home\nLocal and steady, we run on our own\n"
+    }
+  ]
+}

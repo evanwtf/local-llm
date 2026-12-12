@@ -82,6 +82,7 @@ MAC = frozenset(
 #: Scripts that only run on the DGX Spark: vLLM / CUDA / the GB10 memory pool.
 NVIDIA = frozenset(
     {
+        "ace_music_trial.py",
         "gpu_utilization.py",
         "memory_gate.py",
         "videogen/a14b_ab.py",
