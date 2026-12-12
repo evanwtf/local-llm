@@ -444,6 +444,7 @@ FAST_MODULES = frozenset(
         "tests/test_no_media_files.py",  # no video or stray image bytes (#1404)
         "tests/test_videogen_guard.py",  # the video .gitignore and hook (#1404)
         "tests/test_two_node_gate.py",  # every two-node launcher reads the worker
+        "tests/test_agent_doc_symlinks.py",  # CLAUDE.md, GEMINI.md -> AGENTS.md
     }
 )
 

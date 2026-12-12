@@ -5,9 +5,9 @@ They serve models tensor-parallel across both nodes to an agent client on
 another machine. This directory holds the cluster's results, logs and notes.
 It is a **different machine** from the single DGX Spark in
 `hardware/Cortex-X925-128GB-GB10/`, and rows from the two are never pooled
-(#647 says why that needs machinery, not a convention). Node A was the single
-Spark; single-Spark testing stopped on 2026-10-23, and the cluster is the
-active DGX machine.
+(#647 says why that needs machinery, not a convention). Node A is the single
+Spark. Single-Spark testing is allowed (operator, 2026-12-12): a run on
+the head alone lands in that directory, a two-node run here.
 
 | document | holds |
 |---|---|

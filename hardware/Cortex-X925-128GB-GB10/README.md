@@ -3,9 +3,10 @@
 **An NVIDIA DGX Spark (GB10 Grace-Blackwell, 128 GB unified).** It took its
 first rows on 2026-09-11. It is now **node A, the head, of the two-Spark
 cluster** ([`../Cortex-X925-128GB-GB10-x2/`](../Cortex-X925-128GB-GB10-x2/README.md)).
-Single-Spark testing stopped on 2026-10-23. This directory keeps the
-single-Spark ledger and its results; the cluster docs are the current record
-for the box's versions, network and operation.
+Single-Spark testing is allowed (operator, 2026-12-12). This directory holds
+the single-Spark ledger: a run on the head alone lands here, with tier
+`gb10-spark`. The cluster docs are the current
+record for the box's versions, network and operation.
 
 | for | see |
 |---|---|

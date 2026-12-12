@@ -183,7 +183,7 @@ them, and the issue-sweep skill runs it.
 |---|---|---|
 | `P0`–`P3` | exactly one | the order in the queue |
 | `platform:macOS`, `platform:Nvidia` | one or both, when the work costs machine time | which machine's queue shows it |
-| `hardware:*` | one per machine the work runs on | which machine; the DGX lane is `hardware:Cortex-X925-GB10-x2` (the single-Spark label is retired) |
+| `hardware:*` | one per machine the work runs on | which machine; the DGX lane is `hardware:Cortex-X925-GB10-x2` (both Sparks) or `hardware:Cortex-X925-GB10` (one Spark, the head; operator, 2026-12-12) |
 | `bug`, `enhancement`, `documentation`, `question` | at least one, for repo work with no platform | what kind of work it is |
 | `model:*`, `engine:*` | any number; required when the title names one | the family, so one query finds a model's history (#465) |
 

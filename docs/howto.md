@@ -18,7 +18,7 @@ steps the repository does not record.
 |---|---|---|
 | Apple Silicon Mac, 128 GB (measured on an M5 Max MacBook Pro, macOS 27) | 6: Ollama ×2, mlx-serve, ds4 ×2, llama.cpp | [`hardware/MacBook-Pro-M5-Max-128GB-Z1MZ0002NLL_A/howto.md`](../hardware/MacBook-Pro-M5-Max-128GB-Z1MZ0002NLL_A/howto.md) |
 | Two DGX Sparks joined by ConnectX-7 | 4: vLLM ×2, TensorFold ×2 | [`hardware/Cortex-X925-128GB-GB10-x2/howto.md`](../hardware/Cortex-X925-128GB-GB10-x2/howto.md) |
-| One NVIDIA DGX Spark (GB10, 128 GB); testing stopped 2026-10-23 | 9: SGLang ×2, vLLM ×2, llama.cpp ×4, TensorFold | [`hardware/Cortex-X925-128GB-GB10/howto.md`](../hardware/Cortex-X925-128GB-GB10/howto.md) |
+| One NVIDIA DGX Spark (GB10, 128 GB), the cluster's head (operator, 2026-12-12) | 9: SGLang ×2, vLLM ×2, llama.cpp ×4, TensorFold | [`hardware/Cortex-X925-128GB-GB10/howto.md`](../hardware/Cortex-X925-128GB-GB10/howto.md) |
 
 The Ryzen 9 + RTX 3080 Ti desktop has no picks, so it has no procedure. Its
 engine setup is in

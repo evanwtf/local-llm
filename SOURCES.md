@@ -190,8 +190,9 @@ Where weights appear first.
 
 ## DGX Spark sources
 
-**The two-Spark cluster's lane (#307).** Single-Spark testing stopped on
-2026-10-23, so judge a lead by *would this change a number on two GB10 nodes?*
+**The two-Spark cluster's lane (#307).** Judge a lead by *would this change a
+number on one or two GB10 nodes?* Single-Spark testing is allowed (operator,
+2026-12-12).
 The cluster is a multipurpose LLM server and a coding backend served over the
 network, so this lane reads NVFP4/FP8 and EXL3 recipes, vLLM, TensorFold and
 SGLang serving, and aggregate multi-stream numbers that the Mac lane discards.

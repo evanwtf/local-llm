@@ -17,10 +17,9 @@ The rules, each one a finding when it fails:
   the M5 Max is `platform:macOS`; the GB10 and Ryzen are `platform:Nvidia`.
   `platform:macOS` alone names one machine, so its hardware label is due;
   an issue on both platforms is cross-machine and needs none.
-- **retired** -- `hardware:Cortex-X925-GB10` names the single Spark. From
-  2026-09-30 every DGX test runs on both Sparks as a cluster, a single-Spark
-  idea included (operator), so no open issue carries it, not even beside
-  `-x2`; closed issues keep it as history.
+  `hardware:Cortex-X925-GB10` names one Spark and `hardware:Cortex-X925-GB10-x2`
+  the pair; both are live (operator, 2026-12-12), so neither label is a
+  finding.
 - **family** -- a model or engine named in the title needs its label.
   Only the title is read: bodies quote every engine in passing, and a
   label from a quotation is noise.
@@ -50,11 +49,11 @@ PRIORITIES = ("P0", "P1", "P2", "P3")
 MAC = "platform:macOS"
 NVIDIA = "platform:Nvidia"
 M5 = "hardware:M5-Max-128GB"
-SPARK_OLD = "hardware:Cortex-X925-GB10"
+SPARK = "hardware:Cortex-X925-GB10"
 SPARK_X2 = "hardware:Cortex-X925-GB10-x2"
 RYZEN = "hardware:Ryzen9-7900X-RTX3080Ti"
 TYPES = {"bug", "enhancement", "documentation", "question"}
-HARDWARE_PLATFORM = {M5: MAC, SPARK_OLD: NVIDIA, SPARK_X2: NVIDIA, RYZEN: NVIDIA}
+HARDWARE_PLATFORM = {M5: MAC, SPARK: NVIDIA, SPARK_X2: NVIDIA, RYZEN: NVIDIA}
 
 # Title patterns for each family label. Word boundaries matter: "llama.cpp"
 # is an engine, not the Llama model family, and "ds4" is the engine while
@@ -103,8 +102,6 @@ def findings(issue: dict[str, Any]) -> list[str]:
             out.append(f"hardware: {hw} without {plat}")
     if platforms == {MAC} and M5 not in labels:
         out.append(f"hardware: {MAC} without {M5}")
-    if SPARK_OLD in labels:
-        out.append(f"retired: {SPARK_OLD} on open work; use {SPARK_X2}")
 
     # A title that quotes a label name ("model:qwen, engine:vllm") is about
     # the labels, not the family (#465).
