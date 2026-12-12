@@ -109,7 +109,8 @@ jobs:
       #
       # mypy reads its scope from [tool.mypy] in pyproject.toml. It runs here,
       # in the required job, so a type error blocks the merge the way a lint
-      # error does; `--strict` is the follow-up, not this gate.
+      # error does. Every non-test module is held at the `--strict` flags by a
+      # [[tool.mypy.overrides]] block (#947, #1674); the tests are not yet.
       - name: Check lint, formatting and types
         run: |
           status=0
