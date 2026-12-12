@@ -13,13 +13,13 @@ does not repeat them.
 
 The registry is [`hardware/MACHINES.md`](hardware/MACHINES.md), generated from
 `scripts/machines.py`. The active machines are the **M5 Max** and the
-**two-Spark cluster**.
+**two-Spark cluster**, whose head (node A) also takes one-node runs.
 
 | machine | `tier` | status | ledger |
 |---|---|---|---|
 | MacBook Pro, Apple **M5 Max, 128 GB** unified, macOS 26 | *(none)* | active; the primary coding-agent machine | [`hardware/MacBook-Pro-M5-Max-128GB-Z1MZ0002NLL_A/`](hardware/MacBook-Pro-M5-Max-128GB-Z1MZ0002NLL_A/RECOMMENDATIONS.md) |
 | **Two DGX Sparks** (2x GB10, 2x 128 GiB, 200 Gb/s RoCE), served to a remote OpenCode client | `gb10-spark-x2` | active | [`hardware/Cortex-X925-128GB-GB10-x2/`](hardware/Cortex-X925-128GB-GB10-x2/RECOMMENDATIONS.md) |
-| **One DGX Spark** (GB10, 128 GiB unified, CUDA `sm_121`) | `gb10-spark` | testing stopped 2026-10-23; rows kept | [`hardware/Cortex-X925-128GB-GB10/`](hardware/Cortex-X925-128GB-GB10/RECOMMENDATIONS.md) |
+| **One DGX Spark** (GB10, 128 GiB unified, CUDA `sm_121`) | `gb10-spark` | active (operator, 2026-12-12); the cluster's head, node A | [`hardware/Cortex-X925-128GB-GB10/`](hardware/Cortex-X925-128GB-GB10/RECOMMENDATIONS.md) |
 | Ryzen 9 7900X + **RTX 3080 Ti, 12 GiB** VRAM, 30 GiB RAM | `desktop-3080ti` | secondary, not always on | [`hardware/Ryzen9-7900X-32GB-RTX3080Ti-12GB/`](hardware/Ryzen9-7900X-32GB-RTX3080Ti-12GB/RESULTS.md) |
 
 **Each machine is its own baseline; rows are never pooled across them.** The
@@ -220,7 +220,7 @@ Every live backend in `tasks.toml`, by machine. A `retired` note in
 | `mimo26fdual2xrcthink` | the row above **with thinking on** (#672): the server-side `enable_thinking=false` default removed, nothing else changed | SGLang (MiaAI-Lab MiMo-V2.6-Flash-2x-DGX-Sparks @201be3e) | 161 GiB |
 | `ling30fdual2xrc` | **Ling-3.0-flash official FP8 across BOTH Sparks** (#752) — the first Ling (inclusionAI BailingMoeV3) model measured here: 124B total / 5.1B active, SGLang TP=2 over the fabric, built-in MTP, 262k context, thinking on, from a **remote client** | SGLang (lmsysorg/sglang nightly-dev-cu13-20260921-0f6761b5, mainline) | 119.6 GiB on each node |
 
-### One DGX Spark (`gb10-spark`): testing stopped 2026-10-23
+### One DGX Spark (`gb10-spark`): the cluster's head (operator, 2026-12-12)
 
 | backend | model | engine | size |
 |---|---|---|---|
