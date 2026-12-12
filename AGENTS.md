@@ -69,7 +69,7 @@ pins `3.13`). Engines and
 weights live outside this checkout ([`docs/external-repos.md`](docs/external-repos.md)).
 CI (`.github/workflows/test.yml`) runs on push to `main` and on every PR, on the
 self-hosted Linux runner: `pytest`, `scripts/validate_ledgers.py`,
-`ruff format --check`, `ruff check`, and `mypy` (`--strict` is not on yet).
+`ruff format --check`, `ruff check`, and `mypy` (`--strict` on non-test modules, #1674).
 **Do not run `pytest` or `ruff` on a machine while a benchmark holds its run
 lock.** A suite run voids the measurement; CI on another host covers the branch.
 
