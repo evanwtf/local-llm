@@ -171,7 +171,7 @@ the archive below.
 | every row, step by step from two clean Sparks | [`howto.md`](howto.md) |
 | the cluster: hardware, cable, RoCE, NCCL | [`README.md`](README.md) · [`docs/dgx-cluster-setup.md`](../../docs/dgx-cluster-setup.md) |
 | every trial, one JSON line each | [`results.jsonl`](results.jsonl) |
-| the numbers on this page, again | `uv run python scripts/screen_stacks.py --results hardware/Cortex-X925-128GB-GB10-x2/results.jsonl --since 2026-10-18T00:00:00-0400` (add `--standard` for the standard set) |
+| the numbers on this page, again | `uv run python scripts/screen_stacks.py --results hardware/Cortex-X925-128GB-GB10-x2/results.jsonl --since 2026-10-18T00:00:00-0400 --mix-client-versions` (`--standard`: the standard set). This page pools clients; without the flag, the script ranks per client |
 | what runs next | `uv run python scripts/make_next.py --platform nvidia` |
 
 This page stays at or under 2,000 words: `tests/test_recommendations_budget.py`

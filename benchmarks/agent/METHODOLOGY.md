@@ -611,6 +611,14 @@ screened out per stack, with its numbers:
 - **Rank** the rest by sum of per-task medians. Keep the fastest 3, and any
   stack within 25% of the third, up to 5. One run cannot separate stacks that
   close.
+- **Rank inside one client.** A client version change starts a new series,
+  and so does a new client image or client machine (#611, #968). The script
+  prints one table per client version and client identity, newest version
+  first, and every line names its version. `--client-version <v>` prints one
+  version. A stack with no comparator on its client gets one "unranked" line.
+  To rank it, rerun a comparator on the same client; for a labeled
+  cross-client view, use `--mix-client-versions`, which pools every client
+  and puts a warning on every line.
 
 **Stage 3: runs 2 and 3, for kept stacks only.** A stack that was cut or
 screened out gets one line in the machine's RECOMMENDATIONS saying why. On the
