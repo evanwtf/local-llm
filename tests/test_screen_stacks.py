@@ -248,3 +248,203 @@ def test_verdict_counts_files_restored_verbatim() -> None:
 def test_verbatim_is_unknown_when_no_row_records_recall() -> None:
     v = verdicts(batch_rows("b-glm", "glm53exl3", 1856.9))["b-glm"]
     assert (v.verbatim_files, v.recall_files) == (0, 0)
+
+
+# A client version change starts a new series (METHODOLOGY), and so does a new
+# client image (#611, #968). So the screen ranks inside one client unless told
+# otherwise. Fixture: on 1.18.34, alpha (1,000 s) leads beta (1,200 s); on
+# 2.5.1, delta (1,100 s) leads gamma (1,500 s). Pooled, alpha would be rank 1
+# over delta.
+def versioned_rows(batch, backend, total_secs, version, image=None):
+    rows = batch_rows(batch, backend, total_secs)
+    for r in rows:
+        r["client_version"] = version
+        r["env"] = {"opencode": version}
+        if image:
+            r["env"]["client_machine"] = {"client_image": image}
+    return rows
+
+
+TWO_VERSIONS = (
+    versioned_rows("b-alpha", "alpha", 1000.0, "1.18.34")
+    + versioned_rows("b-beta", "beta", 1200.0, "1.18.34")
+    + versioned_rows("b-gamma", "gamma", 1500.0, "opencode v2.5.1")
+    + versioned_rows("b-delta", "delta", 1100.0, "opencode v2.5.1")
+)
+
+BROKEN = "opencode=1.18.34 uv=0.12.23 python=3.14.8"  # no ripgrep: #968
+FIXED = "opencode=1.18.34 uv=0.12.23 python=3.14.8 ripgrep=15.2.0"
+
+
+def report_lines(caplog, rows, **kw):
+    import logging
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        status = ss.report(rows, label="ledger", suites={}, **kw)
+    return status, [rec.getMessage() for rec in caplog.records]
+
+
+def test_client_version_drops_the_tool_name_and_the_v() -> None:
+    assert ss.client_version_of({"client_version": "1.18.34"}) == "1.18.34"
+    assert ss.client_version_of({"client_version": "opencode v2.5.1"}) == "2.5.1"
+    assert ss.client_version_of({"env": {"opencode": "opencode v2.0.32"}}) == ("2.0.32")
+    assert ss.client_version_of({"client": "opencode"}) == "unrecorded"
+
+
+def test_a_pre_release_is_not_its_release() -> None:
+    assert ss.normalize_version("opencode v2.6.0-beta.1") == "2.6.0-beta.1"
+    assert ss.client_versions(
+        [{"client_version": "opencode v2.6.0-beta.1"}, {"client_version": "2.6.0"}]
+    ) == ["2.6.0", "2.6.0-beta.1"]
+
+
+def test_versions_sort_newest_first_as_numbers() -> None:
+    rows = [
+        {"client_version": v}
+        for v in ["1.18.34", "opencode v2.5.1", "opencode v2.10.0", "1.9.0"]
+    ] + [{}]
+    assert ss.client_versions(rows) == [
+        "2.10.0",
+        "2.5.1",
+        "1.18.34",
+        "1.9.0",
+        "unrecorded",
+    ]
+
+
+def test_default_report_ranks_inside_each_client_version(caplog) -> None:
+    status, lines = report_lines(caplog, TWO_VERSIONS)
+    assert status == 0
+    rank1 = [ln for ln in lines if "| rank 1 |" in ln]
+    assert len(rank1) == 2
+    # Newest version first; each rank line names its client version.
+    assert "`delta`" in rank1[0] and "| opencode 2.5.1 |" in rank1[0]
+    assert "`alpha`" in rank1[1] and "| opencode 1.18.34 |" in rank1[1]
+    assert not any("WARNING" in ln for ln in lines)
+    # The ranking is per version: gamma is rank 2 on 2.5.1, not rank 4 overall.
+    assert any("`gamma`" in ln and "| rank 2 |" in ln for ln in lines)
+    assert "ledger on opencode 2.5.1 on local: 7 tasks, 2 stacks ran all of them" in (
+        lines
+    )
+
+
+def test_two_spellings_of_one_version_rank_together(caplog) -> None:
+    rows = versioned_rows("b-a", "a", 1000.0, "2.5.1") + versioned_rows(
+        "b-b", "b", 1200.0, "opencode v2.5.1"
+    )
+    _, lines = report_lines(caplog, rows)
+    assert any("`a`" in ln and "| rank 1 |" in ln for ln in lines)
+    assert any("`b`" in ln and "| rank 2 |" in ln for ln in lines)
+    assert not any(ln.startswith("unranked") for ln in lines)
+
+
+def test_two_client_images_on_one_version_rank_apart(caplog) -> None:
+    # The #968 split: on 1.18.34 an image without ripgrep failed every grep and
+    # glob. fast-broken (900 s) would lead slow-fixed (1,300 s) if pooled.
+    rows = (
+        versioned_rows("b-fb", "fast-broken", 900.0, "1.18.34", BROKEN)
+        + versioned_rows("b-ob", "other-broken", 1000.0, "1.18.34", BROKEN)
+        + versioned_rows("b-sf", "slow-fixed", 1300.0, "1.18.34", FIXED)
+        + versioned_rows("b-of", "other-fixed", 1400.0, "1.18.34", FIXED)
+    )
+    _, lines = report_lines(caplog, rows)
+    headers = [ln for ln in lines if ln.startswith("ledger on ")]
+    head = "ledger on opencode 1.18.34 on client+image, image [uv=0.12.23 "
+    tail = ": 7 tasks, 2 stacks ran all of them"
+    assert headers == [
+        head + "python=3.14.8]" + tail,
+        head + "python=3.14.8 ripgrep=15.2.0]" + tail,
+    ]
+    rank1 = [ln for ln in lines if "| rank 1 |" in ln]
+    assert ["`fast-broken`" in rank1[0], "`slow-fixed`" in rank1[1]] == [True, True]
+
+
+def test_a_stack_alone_on_its_client_gets_an_unranked_line(caplog) -> None:
+    rows = TWO_VERSIONS + versioned_rows("b-solo", "solo", 800.0, "2.6.0")
+    _, lines = report_lines(caplog, rows)
+    assert (
+        "unranked: `solo`: no other stack ran its task set on opencode 2.6.0 on "
+        "local; rerun a comparator on the same client, or see "
+        "--mix-client-versions"
+    ) in lines
+    assert not any("`solo`" in ln and "| rank" in ln for ln in lines)
+
+
+def test_client_version_flag_ranks_one_version(caplog) -> None:
+    status, lines = report_lines(caplog, TWO_VERSIONS, client_version="1.18.34")
+    assert status == 0
+    ranked = [ln for ln in lines if "| rank " in ln]
+    assert [("`alpha`" in ln, "`beta`" in ln) for ln in ranked] == [
+        (True, False),
+        (False, True),
+    ]
+    assert all("| opencode 1.18.34 |" in ln for ln in ranked)
+
+
+def test_client_version_flag_accepts_the_tools_own_spelling(caplog) -> None:
+    status, lines = report_lines(caplog, TWO_VERSIONS, client_version="opencode v2.5.1")
+    assert status == 0
+    assert any("`delta`" in ln and "| rank 1 |" in ln for ln in lines)
+
+
+def test_an_unknown_client_version_is_refused_with_the_known_ones(caplog) -> None:
+    status, lines = report_lines(caplog, TWO_VERSIONS, client_version="9.9.9")
+    assert status == 2
+    assert any("no opencode rows on client version 9.9.9" in ln for ln in lines)
+    assert any("2.5.1, 1.18.34" in ln for ln in lines)
+
+
+def test_a_client_with_no_rows_says_so(caplog) -> None:
+    status, lines = report_lines(caplog, TWO_VERSIONS, client="aider")
+    assert status == 0
+    assert lines == ["no aider rows in ledger"]
+
+
+def test_mix_client_versions_warns_on_every_rank_line(caplog) -> None:
+    status, lines = report_lines(caplog, TWO_VERSIONS, mix_client_versions=True)
+    assert status == 0
+    ranked = [ln for ln in lines if "| rank " in ln]
+    assert len(ranked) == 4
+    # The old behavior: alpha is rank 1 over everything.
+    assert "`alpha`" in ranked[0] and "| rank 1 |" in ranked[0]
+    warning = (
+        "WARNING: this rank mixes client versions 2.5.1, 1.18.34; "
+        "it compares the client too"
+    )
+    assert all(warning in ln for ln in ranked)
+    assert any(
+        rec.levelname == "WARNING" and "`delta`" in rec.getMessage()
+        for rec in caplog.records
+    )
+
+
+def test_mix_on_one_version_with_two_images_still_warns(caplog) -> None:
+    rows = versioned_rows("b-a", "a", 900.0, "1.18.34", BROKEN) + versioned_rows(
+        "b-b", "b", 1000.0, "1.18.34", FIXED
+    )
+    _, lines = report_lines(caplog, rows, mix_client_versions=True)
+    warning = (
+        "WARNING: this rank mixes 2 client machines or images on version "
+        "1.18.34; it compares the client too"
+    )
+    assert all(warning in ln for ln in lines if "| rank " in ln)
+
+
+def test_mix_on_one_client_does_not_warn(caplog) -> None:
+    rows = [r for r in TWO_VERSIONS if r["client_version"] == "1.18.34"]
+    _, lines = report_lines(caplog, rows, mix_client_versions=True)
+    assert not any("WARNING" in ln for ln in lines)
+
+
+def test_mix_and_one_version_are_exclusive(caplog) -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="mix"):
+        ss.report(
+            TWO_VERSIONS,
+            label="ledger",
+            suites={},
+            client_version="1.18.34",
+            mix_client_versions=True,
+        )

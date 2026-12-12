@@ -25,6 +25,18 @@ its own.
 rows started before one. The cluster needs them: the #968 client fix splits its
 ledger at 2026-10-06 09:14 EDT, and runs on either side of that cut do not
 compare.
+
+**One ranking per client.** A client version change starts a new series
+(METHODOLOGY), and so does a new client image or client machine
+(``results.client_identity``, #611). So the screen groups rows by client
+version and client identity, and prints one table per group, newest version
+first. ``opencode v2.5.1`` and ``2.5.1`` read as one version; a pre-release
+suffix stays (``2.6.0-beta.1`` is not ``2.6.0``). Each table header names the
+version and the client; each line names the version. A stack with no
+comparator in its group gets one "unranked" line that says so.
+``--client-version <v>`` prints that version only. ``--mix-client-versions``
+pools every group, as before, and marks every line of a mixed table with a
+warning.
 """
 
 from __future__ import annotations
@@ -34,6 +46,7 @@ import dataclasses
 import datetime
 import logging
 import pathlib
+import re
 import statistics
 import sys
 import tomllib
@@ -47,6 +60,7 @@ import provenance
 import results
 import screening
 import sizing
+import staleness
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +91,8 @@ class Verdict:
     #: recall; this is the caveat beside the pass rate (#866).
     verbatim_files: int = 0
     recall_files: int = 0
+    #: The client versions of this stack's rows, newest first.
+    client_versions: tuple[str, ...] = ()
 
 
 def _instant(stamp: str) -> datetime.datetime | None:
@@ -114,6 +130,92 @@ def since(rows: Iterable[Row], bound: str) -> list[Row]:
 def before(rows: Iterable[Row], bound: str) -> list[Row]:
     """Rows started before ``bound``: the complement of ``since`` at one cut."""
     return _split(rows, bound, "--before")[0]
+
+
+UNRECORDED = "unrecorded"
+_VERSION = re.compile(r"v?(\d+(?:\.\d+)+[0-9A-Za-z.+\-]*)")
+
+
+def normalize_version(raw: str) -> str:
+    """``opencode v2.5.1`` -> ``2.5.1``; a pre-release suffix is kept.
+
+    OpenCode 1.x prints ``1.18.34`` and 2.x prints ``opencode v2.5.1``; both
+    are stored as printed (``results.client_version``). Only the tool name and
+    the ``v`` go: ``2.6.0-beta.1`` stays apart from ``2.6.0``. A string with
+    no version number stays as written.
+    """
+    found = _VERSION.search(raw)
+    return found.group(1) if found else raw.strip()
+
+
+def client_version_of(row: Row) -> str:
+    """The row's client version (``normalize_version``), or ``unrecorded``.
+
+    A row without ``client_version`` falls back to its ``env`` entry for the
+    client.
+    """
+    raw = row.get("client_version")
+    if not (isinstance(raw, str) and raw.strip()):
+        env = row.get("env")
+        raw = env.get(row.get("client", "opencode")) if isinstance(env, dict) else None
+    if not (isinstance(raw, str) and raw.strip()):
+        return UNRECORDED
+    return normalize_version(raw)
+
+
+def _version_key(version: str) -> tuple[int, tuple[int, ...], int, str]:
+    """Newest first after ``reverse``: numbers, then a release over its
+    pre-release, then the text. ``unrecorded`` and non-numbers sort last."""
+    parsed = staleness.parse(version) if version != UNRECORDED else None
+    if not parsed:
+        return (0, (), 0, version)
+    plain = ".".join(map(str, parsed)) == version
+    return (1, parsed, 1 if plain else 0, version)
+
+
+def client_versions(rows: Iterable[Row]) -> list[str]:
+    """Every client version in ``rows``, newest first; ``unrecorded`` last."""
+    found = {client_version_of(r) for r in rows}
+    numbered = sorted(
+        (v for v in found if _version_key(v)[0] == 1), key=_version_key, reverse=True
+    )
+    return numbered + sorted(v for v in found if _version_key(v)[0] == 0)
+
+
+#: (client version, results.client_identity): the rows of one series.
+ClientKey = tuple[str, tuple[str, ...]]
+
+
+def client_key(row: Row) -> ClientKey:
+    """The full client a row ran on: version, machine, image, memory cap."""
+    return client_version_of(row), results.client_identity(row)
+
+
+def client_name(row: Row) -> str:
+    """A short name for ``client_key``: the machine label and the image tools.
+
+    The image string names OpenCode's version first, which the version already
+    says, so it is dropped: ``uv=0.12.23 python=3.14.8 ripgrep=15.2.0``.
+    """
+    label = results.client_label(row)
+    image = screening._row_image(row)
+    if not image:
+        return label if label == "local" else f"{label}, no image"
+    tools = " ".join(t for t in image.split() if not t.startswith("opencode="))
+    return f"{label}, image [{tools or image}]"
+
+
+def mix_warning(versions: Sequence[str], clients: int = 1) -> str:
+    """The text on every line of a table that pools clients."""
+    if len(versions) > 1:
+        return (
+            f"WARNING: this rank mixes client versions {', '.join(versions)}; "
+            "it compares the client too"
+        )
+    return (
+        f"WARNING: this rank mixes {clients} client machines or images on "
+        f"version {', '.join(versions)}; it compares the client too"
+    )
 
 
 def _batches(
@@ -194,8 +296,10 @@ def screen(
     stats = []
     reasoning: dict[str, float | None] = {}
     recall: dict[str, tuple[int, int]] = {}
+    versions: dict[str, tuple[str, ...]] = {}
     for backend, stack_runs in by_stack.items():
         rs = [r for _, run_rows in stack_runs for r in run_rows]
+        versions[backend] = tuple(client_versions(rs))
         reasoning[backend] = _reasoning_median(rs)
         recall[backend] = _recall(rs)
         label = stack_runs[0][0] if len(stack_runs) == 1 else f"{len(stack_runs)} runs"
@@ -302,6 +406,7 @@ def screen(
                 overlaps_leader=low <= lead_high and lead_low <= high,
                 verbatim_files=recall[v.backend][0],
                 recall_files=recall[v.backend][1],
+                client_versions=versions[v.backend],
             )
         )
     return done
@@ -341,6 +446,17 @@ def main() -> int:
         "--before",
         help="ISO timestamp with an offset; only rows started before it",
     )
+    p.add_argument(
+        "--client-version",
+        help="rank only this client version (1.18.34 or 'opencode v2.5.1'); "
+        "default: one ranking per version, newest first",
+    )
+    p.add_argument(
+        "--mix-client-versions",
+        action="store_true",
+        help="pool every client version in one ranking, with a warning on each "
+        "line: a rank across versions also compares the client",
+    )
     args = p.parse_args()
 
     provenance.configure()
@@ -350,55 +466,179 @@ def main() -> int:
     if args.before:
         rows = before(rows, args.before)
     suites = screening.suite_map(tomllib.loads(args.tasks_file.read_text()))
-    names = {
-        r["task"] for r in rows if r.get("client") == args.client and r.get("task")
-    }
-    if args.standard:
+    if args.client_version and args.mix_client_versions:
+        p.error("--client-version and --mix-client-versions are exclusive")
+    return report(
+        rows,
+        label=str(args.results),
+        suites=suites,
+        client=args.client,
+        tasks_prefix=args.tasks,
+        standard=args.standard,
+        client_version=args.client_version,
+        mix_client_versions=args.mix_client_versions,
+        timeout=args.timeout,
+        gate=args.gate,
+        time_multiple=args.time_multiple,
+        keep_min=args.keep_min,
+        keep_max=args.keep_max,
+        band=args.band,
+    )
+
+
+def report(
+    rows: Sequence[Row],
+    *,
+    label: str,
+    suites: dict[str, str],
+    client: str = "opencode",
+    tasks_prefix: str = "replay-",
+    standard: bool = False,
+    client_version: str | None = None,
+    mix_client_versions: bool = False,
+    **screen_kw: Any,
+) -> int:
+    """Log the screen tables for ``rows``: one per client (``client_key``).
+
+    Returns 0, or 2 when ``client_version`` names a version with no rows.
+    """
+    if client_version and mix_client_versions:
+        raise ValueError("choose one client version or mix them, not both")
+    mine = [r for r in rows if r.get("client") == client]
+    if not mine:
+        logger.info("no %s rows in %s", client, label)
+        return 0
+    known = client_versions(mine)
+    groups: list[tuple[str, list[Row]]] = []
+    if mix_client_versions:
+        clients = {client_key(r) for r in mine}
+        versions = client_versions(mine)
+        name = f"{client} {', '.join(versions)}, every client pooled"
+        warning = mix_warning(versions, len(clients)) if len(clients) > 1 else ""
+        _report_one(
+            mine,
+            name,
+            warning,
+            label=label,
+            suites=suites,
+            tasks_prefix=tasks_prefix,
+            standard=standard,
+            client=client,
+            **screen_kw,
+        )
+        return 0
+    wanted = known
+    if client_version:
+        one = normalize_version(client_version)
+        if one not in known:
+            logger.error(
+                "no %s rows on client version %s in %s; it has %s",
+                client,
+                one,
+                label,
+                ", ".join(known),
+            )
+            return 2
+        wanted = [one]
+    by_key: dict[ClientKey, list[Row]] = {}
+    for r in mine:
+        by_key.setdefault(client_key(r), []).append(r)
+    for version in wanted:
+        keys = sorted(
+            (k for k in by_key if k[0] == version),
+            key=lambda k: -len(by_key[k]),
+        )
+        for key in keys:
+            group = by_key[key]
+            groups.append((f"{client} {version} on {client_name(group[0])}", group))
+    for name, group in groups:
+        _report_one(
+            group,
+            name,
+            "",
+            label=label,
+            suites=suites,
+            tasks_prefix=tasks_prefix,
+            standard=standard,
+            client=client,
+            **screen_kw,
+        )
+    return 0
+
+
+def _unranked(backend: str, named: str) -> str:
+    return (
+        f"unranked: `{backend}`: no other stack ran its task set on {named}; "
+        "rerun a comparator on the same client, or see --mix-client-versions"
+    )
+
+
+def _report_one(
+    rows: Sequence[Row],
+    named: str,
+    warning: str,
+    *,
+    label: str,
+    suites: dict[str, str],
+    tasks_prefix: str,
+    standard: bool,
+    client: str,
+    **screen_kw: Any,
+) -> None:
+    """One client's tables, then one "unranked" line per stack left out.
+
+    ``warning`` is empty for one client; a pooled table puts it on every line.
+    """
+    names = {r["task"] for r in rows if r.get("task")}
+    if standard:
         tasks = sorted(t for t in names if not t.startswith("replay-"))
     else:
-        tasks = sorted(t for t in names if t.startswith(args.tasks))
+        tasks = sorted(t for t in names if t.startswith(tasks_prefix))
     # One table per task set that two or more runs share. A lane's runs do not
     # all use one set: the DGX cluster ran 7 replay tasks, then 14.
-    pool = [r for r in rows if r.get("client") == args.client and r["task"] in tasks]
+    pool = [r for r in rows if r.get("task") in tasks]
     sets: dict[frozenset[str], int] = {}
+    backends: dict[frozenset[str], set[str]] = {}
     for rs in screening.runs(pool, suites).values():
         key = frozenset(r["task"] for r in rs)
         sets[key] = sets.get(key, 0) + 1
+        backends.setdefault(key, set()).add(str(rs[0].get("backend", "?")))
     shared = sorted((s for s, n in sets.items() if n >= 2), key=len, reverse=True)
-    if not shared:
-        logger.info("no two runs in %s share a task set", args.results)
-        return 0
+    level = logging.WARNING if warning else logging.INFO
+    shown: set[str] = set()
     for task_set in shared:
-        verdicts = screen(
-            rows,
-            sorted(task_set),
-            args.client,
-            timeout=args.timeout,
-            gate=args.gate,
-            time_multiple=args.time_multiple,
-            keep_min=args.keep_min,
-            keep_max=args.keep_max,
-            band=args.band,
-            suites=suites,
-        )
+        verdicts = screen(rows, sorted(task_set), client, suites=suites, **screen_kw)
+        if len({v.backend for v in verdicts}) < 2:
+            continue  # two runs of one stack: nothing to rank it against
         logger.info(
-            "%s: %d tasks, %d stacks ran all of them on %s",
-            args.results,
+            "%s on %s: %d tasks, %d stacks ran all of them",
+            label,
+            named,
             len(task_set),
             len(verdicts),
-            args.client,
+        )
+        if warning:
+            logger.warning("%s", warning)
+        logger.info(
+            "| result | backend | client | runs | first started | passed | 95%% CI "
+            "| CI overlaps the leader's | sum of medians | median reasoning tokens "
+            "| replay files restored verbatim | why |%s",
+            " warning |" if warning else "",
         )
         logger.info(
-            "| result | backend | runs | first started | passed | 95% CI "
-            "| CI overlaps the leader's | sum of medians | median reasoning tokens "
-            "| replay files restored verbatim | why |"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|%s",
+            "---|" if warning else "",
         )
-        logger.info("|---|---|---|---|---|---|---|---|---|---|---|")
         for v in verdicts:
-            logger.info(
-                "| %s | `%s` | %s | %s | %d/%d | %.1f–%.1f%% | %s | %.1f s | %s | %s | %s |",
+            shown.add(v.backend)
+            logger.log(
+                level,
+                "| %s | `%s` | %s %s | %s | %s | %d/%d | %.1f–%.1f%% | %s | %.1f s "
+                "| %s | %s | %s |%s",
                 v.result,
                 v.backend,
+                client,
+                "+".join(v.client_versions) or UNRECORDED,
                 f"1 (`{v.batch}`)" if v.runs == 1 else str(v.runs),
                 v.started[:10],
                 v.passes,
@@ -410,8 +650,13 @@ def main() -> int:
                 "—" if v.reasoning_median is None else f"{v.reasoning_median:,.1f}",
                 f"{v.verbatim_files}/{v.recall_files}" if v.recall_files else "—",
                 v.reason,
+                f" {warning} |" if warning else "",
             )
-    return 0
+    # Every stack gets one line saying why (#762): a stack alone on its client
+    # is not ranked, and it must not vanish from the output either.
+    ran = {b for bs in backends.values() for b in bs}
+    for backend in sorted(ran - shown):
+        logger.log(level, "%s", _unranked(backend, named))
 
 
 if __name__ == "__main__":

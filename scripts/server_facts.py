@@ -8,6 +8,11 @@ launch argv for the #213 pooling guard, which the client cannot read from its
 own process table. It refuses to write facts without that argv for an engine
 whose argv it can read, unless `--no-argv-reason` says why (#213).
 
+The facts also name the engine's version when nothing else does
+(`fill_engine_version`): `git describe` of a source tree, or the package
+version inside a container image. A version it cannot read is written as
+`unknown (<reason>)`, with a warning.
+
     uv run python scripts/server_facts.py --backend <name> --out /tmp/server-facts.json
 """
 
@@ -17,7 +22,9 @@ import argparse
 import json
 import logging
 import pathlib
+import subprocess
 import sys
+from collections.abc import Callable
 from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -298,6 +305,191 @@ def enrich_autotune_cache_digests(
             cache["rank1_digest"] = rank1
 
 
+#: Runs one command; returns (exit status, stdout). -1 when it cannot start.
+Runner = Callable[[list[str]], tuple[int, str]]
+
+
+def _run_cmd(cmd: list[str]) -> tuple[int, str]:
+    try:
+        done = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("cannot run %s: %s", cmd[0], exc)
+        return -1, ""
+    return done.returncode, done.stdout
+
+
+def _recorded(backend: str, engine: str, env: dict[str, Any]) -> bool:
+    """The `run.engine_provenance` test: does `env` name the engine's build?
+
+    Any truthy key of `run.ENGINE_VERSION_KEYS` counts (an image tag
+    included), and so does `servers[backend].engine_version`. A llama.cpp
+    server with a sha in its servers entry is recorded, so it must not get
+    "unknown (...)". A value starting "unknown" is a gap, not a record.
+    """
+    import run
+
+    def real(value: Any) -> bool:
+        return bool(value) and not str(value).startswith("unknown")
+
+    keys = (*run.ENGINE_VERSION_KEYS.get(engine, (engine,)), f"{engine}_version")
+    if any(real(env.get(k)) for k in keys):
+        return True
+    servers = env.get("servers") or {}
+    entry = servers.get(backend) if isinstance(servers, dict) else None
+    return isinstance(entry, dict) and real(entry.get("engine_version"))
+
+
+def _tree(backend: str, engine: str, spec: dict[str, Any], env: dict[str, Any]) -> str:
+    """The engine tree as configured: the spec, the servers entry, the default."""
+    if spec.get("engine_tree"):
+        return str(spec["engine_tree"])
+    servers = env.get("servers") or {}
+    entry = servers.get(backend) if isinstance(servers, dict) else None
+    if isinstance(entry, dict) and entry.get("engine_tree"):
+        return str(entry["engine_tree"])
+    import engine_identity
+
+    default = engine_identity._default_tree(engine)
+    return str(default) if default else ""
+
+
+def _interpreter(env: dict[str, Any]) -> str:
+    """The Python the server launched with, else `python3`.
+
+    The Quasar image runs `/opt/quasar/.venv/bin/python -m sglang...`; a bare
+    `python3` there need not see the same packages.
+    """
+    argv = str(env.get("server_argv") or "").split()
+    if argv and pathlib.PurePosixPath(argv[0]).name.startswith("python"):
+        return argv[0]
+    return "python3"
+
+
+def _image_version(
+    engine: str, image: str, env: dict[str, Any], run: Runner
+) -> tuple[str, str] | str:
+    """(version, source) for an engine in a container image, or the reason.
+
+    In order: the engine's package metadata, read in a throwaway container
+    (no pull, no network); a label that names the engine and a version; the
+    image tag and digest. A generic `org.opencontainers.image.version` label
+    is not used: on the Quasar image it is the Ubuntu base, "24.04".
+    """
+    code, out = run(["docker", "image", "inspect", "--format", "{{json .}}", image])
+    try:
+        info = json.loads(out) if code == 0 else None
+    except ValueError:
+        info = None
+    if not isinstance(info, dict):
+        return f"docker image inspect failed for {image}"
+    snippet = f"import importlib.metadata as m; print(m.version({engine!r}))"
+    code, out = run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--entrypoint",
+            _interpreter(env),
+            image,
+            "-c",
+            snippet,
+        ]
+    )
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    if code == 0 and lines:
+        return lines[-1], f"{engine} package metadata inside image {image}"
+    labels = (info.get("Config") or {}).get("Labels") or {}
+    for key, value in sorted(labels.items()):
+        low = str(key).lower()
+        if engine in low and low.endswith("version") and str(value).strip():
+            return str(value).strip(), f"label {key} of image {image}"
+    digests = info.get("RepoDigests") or []
+    digest = str(digests[0]).split("@")[-1] if digests else str(info.get("Id", ""))
+    return f"image {image} {digest[:19]}".strip(), "image tag and digest"
+
+
+def fill_engine_version(
+    backend: str,
+    spec: dict[str, Any],
+    env: dict[str, Any],
+    run: Runner = _run_cmd,
+) -> str | None:
+    """Write `<engine>_version` into `env` when the build is not recorded.
+
+    Why: the client cannot see the server's engine, so it stamps
+    `<engine>_version: unknown` (run.engine_provenance, #320). `remote.stamp`
+    lets the server's facts replace that value, but rows from a Hyperflare
+    tree and from the Quasar SGLang image kept "unknown": the facts named no
+    version. A source tree gives `git describe --tags --always --dirty`; a
+    container image gives `_image_version`. A gap is written as
+    `unknown (<reason>)` with a warning, never a bare "unknown".
+
+    "Recorded" is `_recorded`, the same test as run.engine_provenance: an
+    image tag, a head sha, or a sha in the backend's servers entry. A
+    recorded build still gets `<engine>_version` when the probe reads a real
+    one, because `remote.stamp` replaces the client's "unknown" only from
+    that key or `<engine>`. A failed probe on a recorded build writes
+    nothing: never "unknown (...)" beside a sha, and never the tag twice.
+
+    Returns the value written, or None. `<engine>_version_source` says where
+    the value came from.
+    """
+    engine = str(spec.get("engine") or "").lower()
+    if not engine:
+        return None
+    key = f"{engine}_version"
+    have = env.get(key)
+    if env.get(engine) or (have and not str(have).startswith("unknown")):
+        return None
+    image = env.get(f"{engine}_image") or spec.get("image")
+    tree = _tree(backend, engine, spec, env)
+    got: tuple[str, str] | str
+    if image:
+        got = _image_version(engine, str(image), env, run)
+    elif tree:
+        path = pathlib.Path(tree).expanduser()
+        code, out = run(
+            ["git", "-C", str(path), "describe", "--tags", "--always", "--dirty"]
+        )
+        described = out.strip()
+        got = (
+            (described, "git describe of the engine tree")
+            if code == 0 and described
+            else f"git describe failed in {tree}"
+        )
+    else:
+        got = "the backend names no engine_tree or image"
+    if _recorded(backend, engine, env):
+        # Another key already names the build: add a real version or nothing.
+        if isinstance(got, str) or got[1] == "image tag and digest":
+            return None
+    elif isinstance(got, str):
+        env[key] = f"unknown ({got})"
+        logger.warning("%s: %s is unknown: %s", backend, key, got)
+        return str(env[key])
+    if got[1] == "image tag and digest":
+        logger.warning(
+            "%s: could not read the %s package version inside %s; recording the "
+            "image tag and digest",
+            backend,
+            engine,
+            image,
+        )
+    env[key], env[f"{key}_source"] = got
+    return str(env[key])
+
+
 def collect(
     backend: str,
     tasks_file: pathlib.Path,
@@ -370,6 +562,7 @@ def collect(
     engine = str(spec.get("engine", "")).lower()
     if why := argv_gap(backend, engine, env, no_argv_reason):
         raise SystemExit(why)
+    fill_engine_version(backend, spec, env)
     if instance["kind"] == "none":
         # #948: copied onto every row by remote.stamp, so a row never lacks
         # the restart check silently.
