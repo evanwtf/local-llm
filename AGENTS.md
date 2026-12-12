@@ -19,10 +19,18 @@ implement-test-verify loop to a green suite. A proprietary client fails with
 its vendor, so **OpenCode is the primary harness**. Claude Code and Codex stay
 only as reference points for a task's ceiling.
 
-**Out of scope, and say so when a task drifts toward them:** interactive chat;
-vendor leaderboard scores; vision, RAG, embeddings, creative writing; and raw
-tokens/sec, which barely affects agent wall time because re-prefill and context
-handling dominate it.
+**Other use cases, only on the operator's word.** Video (#1559, #1592)
+and music generation (#1721) are the operator's choices. Do not start,
+or open an issue for, another use case yourself; suggest it to the operator in
+chat. A new one needs the operator's words, quoted with the date, on its
+issue. Report each on its own issue and in its own files, never in a
+`results.jsonl` ledger, the coding-agent rankings or a `RECOMMENDATIONS.md`
+pick.
+
+**Out of scope unless the operator names it (above), and say so when a task
+drifts toward them:** interactive chat; vendor leaderboard scores; vision,
+RAG, embeddings, creative writing; and raw tokens/sec, which barely affects
+agent wall time because re-prefill and context handling dominate it.
 
 The machines are registered in [`hardware/MACHINES.md`](hardware/MACHINES.md).
 The active ones are the **M5 Max MacBook Pro** (128 GB, macOS 27) and the
