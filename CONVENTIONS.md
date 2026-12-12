@@ -60,10 +60,17 @@ download fills the disk with weights nobody can use. Record a lead like that
 (for example `nvidia/DeepSeek-V4.1-Flash-NVFP4`, ~492 GiB) on its issue with the
 size; do not download it and do not queue a test.
 
-**A download with no approval also needs 1.5 TB free** on the target disk
-(operator; the opener states it per machine). On the DGX pair keep both nodes
-above 600 GB free; an approval can set a lower floor for its own artifact
-only (opener §10).
+**Every third-party artifact needs an approval row and the disk floor.** Both
+conditions apply; one never replaces the other. Before a download, find the
+row for that artifact at that revision in
+[`docs/approved-sources.md`](docs/approved-sources.md). The only exceptions
+are the sources that file lists as "fine without asking". With no row, ask
+the operator; free disk space is not an approval. On the DGX pair keep both
+nodes above 600 GB free; a row can set a lower floor for its own artifact
+only (opener §10). **A download that the operator did not approve by name**
+(a "fine without asking" source) **also needs 1.5 TB free** on the target
+disk (operator; the opener states it per machine). The 1.5 TB floor is an
+extra condition. It is not a substitute for a row.
 
 The cap applies before a download. It is not a reason to delete weights already
 on disk.
