@@ -6,7 +6,7 @@ It names the model and server to run, gives the commands, and shows the tests
 behind each choice. With one Spark, read
 [the single-Spark page](../Cortex-X925-128GB-GB10/RECOMMENDATIONS.md).
 
-**The results span 2026-10-19 to 2026-12-09**, with the 1,900 MHz clock cap
+**The results span 2026-10-19 to 2026-12-12**, with the 1,900 MHz clock cap
 active since 2026-10-31. Each row gives its own dates; models and servers move
 fast, so older rows are starting points.
 
@@ -102,7 +102,7 @@ choice.
 | choose this if | model and server | tested | replay + hard | hidden tests passed | standard set | standard set at 1,900 MHz |
 |---|---|---|---|---|---|---|
 | **you want the best all-around agent** | DeepSeek-V4.1-Flash-1017, EXL3 2.7 bpw ([0xSero][w-sero1017]), on vLLM + ExLlamaV3 ([sudoingX recipe][r-sudoingx] @`cc59c360`) · [#1160][i1160] | 2026-10-19 to 10-26, 3 runs | **41/41**, 4,782.4 s | **369 of 380 (97.1%)**; 17 of 20 tasks whole | 30/30, 504.4 s | 10/10, 545.1 s, stopped early |
-| **you want the fastest agent, and your tests cover the job** | GLM-5.3-Flash, EXL3 4 bpw ([Mia-AiLab][w-tfq]), on TensorFold v0.6.0 ([MiaAI-Lab recipe][r-tf-mia] @`3906ac6`) · [#1095][i1095], [#1465][i1465] | 2026-10-19 to 11-22 | 41/42, **4,048.3 s** (84.7%; pinned `3fd60df`: 82/84, 4,227.4 s) | 289 of 390 (74.1%); 4 of 21 tasks whole | 90/90, **245.7 s** (`3fd60df`: 261.9 s) | 30/30, **256.6 s** |
+| **you want the fastest agent (and vision), and your tests cover the job** | GLM-5.3-Flash, EXL3 v2 4 bpw ([Mia-AiLab][w-tfqv2]), on TensorFold Zig ([MiaAI-Lab recipe][r-glm-zig] @`ccfc2be6`, `--vision`) · [#1718][i1718] | 2026-12-12 | 41/42, **3,993.1 s** (83.5%; passing-only 4,008.1 s) | 290 of 390 (74.4%); 1 of 21 tasks whole | 30/30, **271.7 s** | 30/30, **271.7 s** |
 | **hidden tests matter most, and you can retry a stalled task** | DeepSeek-V4.1-Flash-1017, EXL3-EAQ-v1 2.9 bpw ([Mia-AiLab][w-eaq1017]), on TensorFold ([MiaAI-Lab recipe][r-dsv41-1017-mia]) · [#1168][i1168] | 2026-10-19; again 2026-10-25 | 38/42, 6,226.4 s (130.2%) | **361 of 361 (100.0%)**; 19 of 21 tasks whole | 10/10, 660.4 s, stopped early | 10/10, 641.6 s, stopped early |
 | **you need image input** | DeepSeek-V4-Flash-Vision-Exp on vLLM ([MiaAI-Lab recipe][r-dsv4v]) · [#1097][i1097] | 2026-10-24 | not run | — | 10/10, 871.2 s (332.0% of GLM's 262.4 s that day), stopped early | 10/10, 970.0 s, stopped early |
 | **you have one Spark** | [the single-Spark page](../Cortex-X925-128GB-GB10/RECOMMENDATIONS.md) | | | | | |
@@ -110,7 +110,7 @@ choice.
 "Tasks whole" counts hard tasks where every hidden test passed. **Context:**
 the best all-around choice serves 262,144 tokens. DeepSeek on TensorFold
 serves up to 1,048,576, but the agent sent at most 262,144, so we have not
-measured long context. Only the vision row takes images.
+measured long context. The GLM-5.3-Flash Zig row (`--vision`) and the DeepSeek vision row take images.
 
 **The 1,900 MHz cap.** Both Sparks cap the GPU clock at 1,900 MHz since
 2026-10-31 ([#1319][i1319]). Standard-set re-runs on 2026-11-01 ([#1334][i1334])
@@ -127,7 +127,7 @@ passed every trial in the same order: GLM held steady, DeepSeek-1017 ran up to
 Rule: pure correctness wins, while cutting ~50% of time is also valuable.
 
 - **Hidden tests separate the leaders.** Visible rates overlap (41/41, 42/42,
-  38/42), while hidden tests split DeepSeek (97.1%–100.0%) from GLM (72.8%–74.1%).
+  38/42), while hidden tests split DeepSeek (97.1%–100.0%) from GLM (72.8%–74.4%).
 - **Why not the 100% row?** It stalled in 4/42 trials (two empty first turns
   [#1177][i1177], one timeout, one `touched_tests`) and repeated 35/39 visible
   ([#1246][i1246]). The pick passed 161/161 across four runs (4,098.8–4,782.4 s;
@@ -147,7 +147,8 @@ Rule: pure correctness wins, while cutting ~50% of time is also valuable.
 |---|---|---|---|
 | Inkling 2 Mini NVFP4 on vLLM (TP=2, main / DSpark) | 2026-11-21 to 11-22 | fastest standard (90/90, 210.5 s / 212.5 s); replay + hard 42/42, 4,303.5 s, hidden 279/390 (71.5%, 5/21 whole); runs almost as fast on one Spark | [#1438][i1438], [#1448][i1448], [#1458][i1458] |
 | Inkling 2 Small EXL3 2.55 bpw, MiaAI TensorFold v1.2 | 2026-12-08 to 12-09 | standard 30/30 (283.9 s); replay + hard 38/42, 5,356.9 s (126.7% of rank 3), hidden 214/274 (78.1%, 3/17 scored whole), cut; older evanguo build 100/100 at 526.2 s | [#1687][i1687], [#1700][i1700], [#1435][i1435] |
-| GLM-5.3-Flash NVFP4, stock TensorFold v1.4.0 (+ DFlash2) and Hyperflare v0.7.1 | 2026-12-08 | standard 30/30 at 308.5 s and 323.1 s (both cut behind rank 3's 245.7 s) | [#1684][i1684], [#1548][i1548] |
+| GLM-5.3-Flash EXL3 4 bpw, legacy Python TF v0.6.0 (`3906ac6`/`3fd60df`); stock TF v1.4.2 (+ DFlash2) | 2026-10-19 to 12-12 | legacy `3906ac6` 41/42 at 4,048.3 s (74.1% hidden, 245.7 s std; superseded by native Zig + vision [#1718][i1718]); stock TF v1.4.2 30/30 at 332.1 s (cut) | [#1095][i1095], [#1465][i1465], [#1717][i1717] |
+| GLM-5.3-Flash NVFP4, stock TensorFold v1.4.0 (+ DFlash2) and Hyperflare v0.7.1 | 2026-12-08 | standard 30/30 at 308.5 s and 323.1 s (both cut behind GLM EXL3) | [#1684][i1684], [#1548][i1548] |
 | DeepSeek-1017, sudoingX v2.0 (2.8 bpw) | 2026-10-25 | 41/41, 5,348.7 s; hidden 345/380 (90.8%), so section 1 pins `cc59c360` | [#1244][i1244] |
 | DeepSeek-1017, EXL3 2.5 bpw (bertholomus TensorFold TP2) | 2026-10-27 to 10-28 | 118/119 (3 runs, 4,153.4 s); hidden 94.9%, 95.2%, 93.3% (below pick) | [#930][i930] |
 | DeepSeek-1017, jayleaton EXL3 2.8 bpw; MiaAI EAQ v1.1 `c7f2b85` | 2026-10-18, 11-21 | jayleaton crashed (`PoolExhausted` at 5 h 7 min); EAQ v1.1 stopped at 201%–203% of GLM | [#1142][i1142], [#1168][i1168] |
@@ -177,11 +178,13 @@ fails CI past that, and its docstring says where new evidence goes.
 
 [r-sudoingx]: https://github.com/sudoingX/dgx-spark-deepseek-v41
 [r-tf-mia]: https://github.com/MiaAI-Lab/GLM-5.3-Flash-EXL3-2x-DGX-Sparks-TensorFold
+[r-glm-zig]: https://github.com/MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark
 [r-dsv41-1017-mia]: https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks
 [r-dsv4v]: https://github.com/MiaAI-Lab/DeepSeek-v4-Flash-DSpark-2x-DGX-Spark
 [w-sero1017]: https://huggingface.co/0xSero/DeepSeek-V4.1-Flash-1017-EXL3-2.7bpw
 [w-eaq1017]: https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw
 [w-tfq]: https://huggingface.co/Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold
+[w-tfqv2]: https://huggingface.co/Mia-AiLab/GLM-5.3-Flash-EXL3-v2-4bpw
 [i726]: https://github.com/evanwtf/local-llm/issues/726
 [i840]: https://github.com/evanwtf/local-llm/issues/840
 [i865]: https://github.com/evanwtf/local-llm/issues/865
@@ -222,3 +225,5 @@ fails CI past that, and its docstring says where new evidence goes.
 [i1684]: https://github.com/evanwtf/local-llm/issues/1684
 [i1687]: https://github.com/evanwtf/local-llm/issues/1687
 [i1700]: https://github.com/evanwtf/local-llm/issues/1700
+[i1717]: https://github.com/evanwtf/local-llm/issues/1717
+[i1718]: https://github.com/evanwtf/local-llm/issues/1718
