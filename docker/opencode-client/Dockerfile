@@ -23,10 +23,10 @@ FROM ubuntu:26.04
 
 # Pins. Every one of these is a variable a row would otherwise carry silently.
 ARG OPENCODE_VERSION=2.5.1
-ARG UV_VERSION=0.13.14
+ARG UV_VERSION=0.13.15
 # The interpreter uv hands the trial's venv. Pinned so the same target commit
 # resolves the same Python on every client.
-ARG PYTHON_VERSION=3.14.10
+ARG PYTHON_VERSION=3.14.11
 # The `rg` OpenCode's grep and glob tools run (#968). See the RUN below.
 ARG RIPGREP_VERSION=16.0.0
 
