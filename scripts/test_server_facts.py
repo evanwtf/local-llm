@@ -776,3 +776,259 @@ def test_collect_records_header_facts_for_remote_ledger(
     )
     data = server_facts.collect("pair", tasks, cluster_peer="peer")
     assert data["header_facts"] == expected
+
+
+# The engine's version, read on the server. Rows from a Hyperflare tree and
+# from the Quasar SGLang image said `hyperflare_version: unknown` and
+# `sglang_version: unknown`: the client stamps "unknown" for an engine it
+# cannot see, and the server's facts named no version to replace it.
+class FakeRun:
+    """Answers each command by its first words; records what ran."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.calls = []
+
+    def __call__(self, cmd):
+        self.calls.append(cmd)
+        for prefix, answer in self.answers.items():
+            if " ".join(cmd).startswith(prefix):
+                return answer
+        return (1, "")
+
+
+INSPECT = json.dumps(
+    {
+        "Id": "sha256:9f4c456092fbe202d4d418b6ac2a7f65864c56ca1f08e7d11c0cfb5d46178a27",
+        "RepoDigests": [],
+        # A base image's OCI version label is the OS release, not the engine.
+        "Config": {"Labels": {"org.opencontainers.image.version": "24.04"}},
+    }
+)
+
+
+def test_a_source_tree_engine_records_git_describe(tmp_path):
+    tree = tmp_path / "hyperflare"
+    fake = FakeRun({f"git -C {tree} describe": (0, "v0.7.1-1-gf95c6d6f\n")})
+    env = {"hyperflare_version": "unknown"}
+    got = server_facts.fill_engine_version(
+        "hf", {"engine": "hyperflare", "engine_tree": str(tree)}, env, run=fake
+    )
+    assert got == "v0.7.1-1-gf95c6d6f"
+    assert env["hyperflare_version"] == "v0.7.1-1-gf95c6d6f"
+    assert env["hyperflare_version_source"] == "git describe of the engine tree"
+    assert fake.calls == [
+        ["git", "-C", str(tree), "describe", "--tags", "--always", "--dirty"]
+    ]
+
+
+def test_a_tree_path_with_a_tilde_is_expanded(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fake = FakeRun({f"git -C {tmp_path}/hf describe": (0, "v0.3.2-1-gd4a30dc0")})
+    env: dict = {}
+    server_facts.fill_engine_version(
+        "hf", {"engine": "hyperflare", "engine_tree": "~/hf"}, env, run=fake
+    )
+    assert env["hyperflare_version"] == "v0.3.2-1-gd4a30dc0"
+
+
+def test_a_container_engine_reads_the_package_inside_the_image():
+    fake = FakeRun(
+        {
+            "docker image inspect": (0, INSPECT),
+            "docker run": (0, "0.5.4.post2\n"),
+        }
+    )
+    env = {
+        "sglang_image": "quasar:70ef02f-gb10",
+        "server_argv": "/opt/quasar/.venv/bin/python -m sglang.launch_server --port 8888",
+    }
+    got = server_facts.fill_engine_version("q", {"engine": "sglang"}, env, run=fake)
+    assert got == "0.5.4.post2"
+    assert env["sglang_version"] == "0.5.4.post2"
+    assert env["sglang_version_source"] == (
+        "sglang package metadata inside image quasar:70ef02f-gb10"
+    )
+    # No pull, no network, and the interpreter the server launched with.
+    assert fake.calls[1] == [
+        "docker",
+        "run",
+        "--rm",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--entrypoint",
+        "/opt/quasar/.venv/bin/python",
+        "quasar:70ef02f-gb10",
+        "-c",
+        "import importlib.metadata as m; print(m.version('sglang'))",
+    ]
+
+
+def test_an_engine_version_label_is_the_fallback_to_the_package():
+    inspect = json.dumps(
+        {
+            "Id": "sha256:" + "a" * 64,
+            "RepoDigests": [],
+            "Config": {"Labels": {"org.sglang.version": "0.5.5"}},
+        }
+    )
+    fake = FakeRun({"docker image inspect": (0, inspect), "docker run": (1, "")})
+    env: dict = {}
+    got = server_facts.fill_engine_version(
+        "q", {"engine": "sglang", "image": "lmsys/sglang:v0.5.5"}, env, run=fake
+    )
+    assert got == "0.5.5"
+    assert env["sglang_version_source"] == (
+        "label org.sglang.version of image lmsys/sglang:v0.5.5"
+    )
+    assert [c[:2] for c in fake.calls] == [["docker", "image"], ["docker", "run"]]
+
+
+def test_a_container_engine_falls_back_to_the_tag_and_digest(caplog):
+    fake = FakeRun({"docker image inspect": (0, INSPECT), "docker run": (1, "")})
+    env: dict = {}
+    with caplog.at_level("WARNING"):
+        got = server_facts.fill_engine_version(
+            "q", {"engine": "sglang", "image": "quasar:70ef02f-gb10"}, env, run=fake
+        )
+    assert got == "image quasar:70ef02f-gb10 sha256:9f4c456092fb"
+    assert env["sglang_version_source"] == "image tag and digest"
+    assert "sglang package version" in caplog.text
+
+
+def test_a_recorded_image_tag_gets_no_digest_and_no_unknown():
+    """`sglang_image` already records the build: a failed package read adds
+    nothing, rather than an "unknown" or a second copy of the tag."""
+    fake = FakeRun({"docker image inspect": (0, INSPECT), "docker run": (1, "")})
+    env = {"sglang_image": "quasar:70ef02f-gb10"}
+    assert (
+        server_facts.fill_engine_version("q", {"engine": "sglang"}, env, run=fake)
+        is None
+    )
+    assert env == {"sglang_image": "quasar:70ef02f-gb10"}
+
+
+def test_a_server_entry_with_a_sha_is_recorded_and_nothing_is_written():
+    """The qwen38fnq3nothinkkv8rcdgx shape: llama.cpp, no engine_tree in the
+    spec, and the servers entry holds the sha and the tree."""
+    fake = FakeRun({})
+    env = {
+        "servers": {
+            "qwen38fnq3nothinkkv8rcdgx": {
+                "engine_name": "llama.cpp",
+                "engine_version": "d3f3811",
+                "engine_tree": "/srv/llama.cpp",
+            }
+        }
+    }
+    spec = {"engine": "llama.cpp", "base_url": "http://127.0.0.1:8022"}
+    assert (
+        server_facts.fill_engine_version(
+            "qwen38fnq3nothinkkv8rcdgx", spec, env, run=fake
+        )
+        is None
+    )
+    assert "llama.cpp_version" not in env
+    # The probe used the servers entry's tree; it failed, so nothing is written.
+    assert fake.calls == [
+        ["git", "-C", "/srv/llama.cpp", "describe", "--tags", "--always", "--dirty"]
+    ]
+
+
+def test_a_recorded_build_still_gets_a_real_version():
+    """remote.stamp drops the client's "unknown" only for `<engine>` or
+    `<engine>_version`, so a sha in the servers entry alone left the
+    Hyperflare rows saying `hyperflare_version: unknown`."""
+    fake = FakeRun({"git -C /srv/hf describe": (0, "v0.7.1-1-gf95c6d6f")})
+    env = {"servers": {"hf": {"engine_version": "f95c6d6f", "engine_tree": "/srv/hf"}}}
+    got = server_facts.fill_engine_version(
+        "hf", {"engine": "hyperflare"}, env, run=fake
+    )
+    assert got == "v0.7.1-1-gf95c6d6f"
+
+
+def test_the_tree_comes_from_the_servers_entry_when_the_spec_has_none():
+    fake = FakeRun({"git -C /srv/hf describe": (0, "v0.7.1")})
+    env = {"servers": {"hf": {"engine_tree": "/srv/hf"}}}
+    got = server_facts.fill_engine_version(
+        "hf", {"engine": "hyperflare"}, env, run=fake
+    )
+    assert got == "v0.7.1"
+
+
+def test_the_tree_falls_back_to_the_engine_default(monkeypatch):
+    monkeypatch.setenv("LLAMACPP_ROOT", "/srv/llama.cpp")
+    fake = FakeRun({"git -C /srv/llama.cpp describe": (0, "b5000-3-gd3f3811")})
+    env: dict = {}
+    got = server_facts.fill_engine_version("l", {"engine": "llama.cpp"}, env, run=fake)
+    assert got == "b5000-3-gd3f3811"
+
+
+def test_an_unreadable_engine_says_unknown_with_the_reason(caplog, tmp_path):
+    tree = tmp_path / "gone"
+    fake = FakeRun({})
+    env: dict = {}
+    with caplog.at_level("WARNING"):
+        got = server_facts.fill_engine_version(
+            "hf", {"engine": "hyperflare", "engine_tree": str(tree)}, env, run=fake
+        )
+    assert got == f"unknown (git describe failed in {tree})"
+    assert env["hyperflare_version"] == got
+    assert "hf: hyperflare_version is unknown" in caplog.text
+
+
+def test_an_engine_with_no_tree_or_image_says_why(caplog):
+    env: dict = {}
+    with caplog.at_level("WARNING"):
+        got = server_facts.fill_engine_version(
+            "x", {"engine": "atlas"}, env, run=FakeRun({})
+        )
+    assert got == "unknown (the backend names no engine_tree or image)"
+    assert "x: atlas_version is unknown" in caplog.text
+
+
+def test_an_image_that_cannot_be_inspected_says_why():
+    env: dict = {}
+    got = server_facts.fill_engine_version(
+        "q", {"engine": "sglang", "image": "gone:1"}, env, run=FakeRun({})
+    )
+    assert got == "unknown (docker image inspect failed for gone:1)"
+
+
+def test_a_recorded_version_is_kept_and_nothing_runs():
+    fake = FakeRun({})
+    env = {"sglang": "0.5.4", "sglang_image": "lmsys/sglang:v0.5.4"}
+    assert (
+        server_facts.fill_engine_version("q", {"engine": "sglang"}, env, run=fake)
+        is None
+    )
+    assert "sglang_version" not in env
+    assert fake.calls == []
+
+
+def test_collect_records_the_engine_version(tasks, monkeypatch):
+    """The facts file carries the version, so remote.stamp replaces the
+    client's plain "unknown" on every row."""
+    import remote
+
+    monkeypatch.setattr(remote, "_fetch", lambda url, timeout, token=None: "{}")
+    seen = []
+
+    def fake(backend, spec, env, run=None):
+        seen.append(backend)
+        env["atlas_version"] = "unknown (test)"
+        return env["atlas_version"]
+
+    monkeypatch.setattr(server_facts, "fill_engine_version", fake)
+    monkeypatch.setattr(
+        remote,
+        "read_instance",
+        lambda *a, **k: {"engine": "atlas", "kind": "none", "reason": "r"},
+    )
+    got = server_facts.collect("atlas", tasks, cluster_peer="peer")
+    assert seen == ["atlas"]
+    assert got["env"]["atlas_version"] == "unknown (test)"
+    out = remote.stamp({"atlas_version": "unknown"}, got)
+    assert out["atlas_version"] == "unknown (test)"
