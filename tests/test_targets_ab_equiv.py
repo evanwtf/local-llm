@@ -175,9 +175,15 @@ def _own_server_barrier(out: pathlib.Path, arm: str):
         want = seen + 1
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            got = sum(
-                1 for i in equiv.load(out) if i.program == "ds4-server" and i.arm == arm
-            )
+            try:
+                invs = equiv.load(out)
+            except json.JSONDecodeError:
+                # A shim subprocess appends to `out` while this polls. A poll
+                # that lands mid-write reads a partial last line; that means
+                # "not ready yet", so poll again (#1727, a red main in CI).
+                time.sleep(0.02)
+                continue
+            got = sum(1 for i in invs if i.program == "ds4-server" and i.arm == arm)
             if got >= want:
                 seen = got
                 return True
@@ -188,6 +194,33 @@ def _own_server_barrier(out: pathlib.Path, arm: str):
         )
 
     return ready
+
+
+def test_barrier_waits_through_a_half_written_line(tmp_path: pathlib.Path) -> None:
+    """A poll that reads a partial last line must poll again, not raise (#1727).
+
+    CI read `{"program":"ds4-se` while a shim was mid-append, and six tests
+    errored with JSONDecodeError on a green commit.
+    """
+    import threading
+
+    out = tmp_path / "rec.jsonl"
+    full = json.dumps(
+        {"program": "ds4-server", "arm": "A", "argv": [], "env": {}},
+        separators=(",", ":"),
+    )
+    out.write_text(full[:20])  # the poll sees half a line first
+
+    def finish() -> None:
+        time.sleep(0.2)
+        out.write_text(full + "\n")
+
+    writer = threading.Thread(target=finish)
+    writer.start()
+    try:
+        assert _own_server_barrier(out, "A")() is True
+    finally:
+        writer.join()
 
 
 def _paths(tmp_path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
