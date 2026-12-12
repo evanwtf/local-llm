@@ -14,6 +14,7 @@ record for the box's versions, network and operation.
 | the first rows (2026-09-11) and what they support | [`RESULTS-agent.md`](RESULTS-agent.md) |
 | firmware and versions on 2026-09-11 | [`VERSIONS.md`](VERSIONS.md) |
 | MiniMax-H3 video generation | [`H3-VIDEO-GEN.md`](H3-VIDEO-GEN.md) |
+| ACE Music V1 Flash text-to-music (#1721) | [`MUSIC-GEN.md`](MUSIC-GEN.md) |
 | current kernel, driver and firmware | [the cluster README](../Cortex-X925-128GB-GB10-x2/README.md) |
 | operating the box | [`docs/dgx-spark-runbook.md`](../../docs/dgx-spark-runbook.md) |
 
