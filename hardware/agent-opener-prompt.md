@@ -973,10 +973,11 @@ depends on up for the whole run, and note a restart on the issue.
 
 ## 10. The dual DGX Spark cluster
 
-Label `hardware:Cortex-X925-GB10-x2` (class `platform:Nvidia`). Two GB10
-Sparks, 128 GB unified each, aarch64, sm_121, joined by 200 Gb/s ConnectX-7
-RoCE. This session runs on the **head** (node A). Single-Spark testing stopped
-on 2026-10-23, so the single Spark (`hardware:Cortex-X925-GB10`) has no queue.
+Labels `hardware:Cortex-X925-GB10-x2` (the pair) and `hardware:Cortex-X925-GB10`
+(one Spark), class `platform:Nvidia`. Two GB10 Sparks, 128 GB unified each,
+aarch64, sm_121, joined by 200 Gb/s ConnectX-7 RoCE. This session runs on the
+**head** (node A). Single-Spark testing is allowed (operator, 2026-12-12),
+so this session works issues with either label.
 **Keep the GPUs busy**: idle GPUs with work in the queue are a failure of this
 role.
 
@@ -1051,7 +1052,7 @@ the turn with the chat heartbeat when it is due (§3a).
 - **The head's video unit (FastWan #1559 or A14B #1592, whichever is
   enabled)** (`local-llm-videogen-fastwan.service` or
   `local-llm-videogen-a14b.service`) holds the head while it runs, so
-  two-node benchmarks cannot run. Stop it only when the operator asks, with
+  no benchmark can run on the head. Stop it only when the operator asks, with
   the commands in
   [`scripts/videogen/README.md`](../scripts/videogen/README.md#fastwan-server-and-make_clippy-1559)
   (A14B: [the #1592 section](../scripts/videogen/README.md#a14b-on-the-head-1592)).
@@ -1155,7 +1156,7 @@ the turn with the chat heartbeat when it is due (§3a).
   ([runbook](../docs/dgx-spark-runbook.md#a-related-trap-two-recipes-nfs-servers-on-one-head)). Copies between the
   nodes go over the CX7 names with `aes128-gcm` and parallel streams.
 - **Step 9.** `make_next.py --platform nvidia`; keep the issues with
-  `hardware:Cortex-X925-GB10-x2`.
+  `hardware:Cortex-X925-GB10-x2` or `hardware:Cortex-X925-GB10`.
 - **Step 10.** Write the state with `cluster_heartbeat.py --set` (the same
   file), including the fabric numbers from step 2b in `notes`.
 
@@ -1217,9 +1218,11 @@ the turn with the chat heartbeat when it is due (§3a).
   2026-10-01). A point release needs a reboot: ask the operator, and run the
   upgrade just before it. Report a newer branch as "available", never as
   "behind".
-- **No new single-Spark candidates** (operator, 2026-10-22). Refreshing an
-  existing single-Spark pick on the latest client and engine is in scope. A
-  checkpoint swap inside an existing pick is a question for the operator.
+- **Single-Spark runs are in scope again** (operator, 2026-12-12: "single-spark
+  is now allowed"). A one-node run uses the head (node A). One run at a time on
+  the pair: while it runs, the worker runs no benchmark, screen, download or
+  copy; it only serves its always-loaded unit. Set `single_node` to `"head"`
+  with `cluster_heartbeat.py --set`. Node B never takes its own queue item.
 - **Run another project's workload on the cluster only on the operator's
   word.** When the queue empties, say so; do not start other work there by
   default.
@@ -1278,6 +1281,9 @@ the turn with the chat heartbeat when it is due (§3a).
    once left the pair idle for 24 minutes.
 5. **Land and read out** between runs (landing, below), then launch the next
    arm.
+
+For a one-node backend, omit `--cluster-peer`, and only the head's containers
+apply.
 
 ### The heartbeat, on this machine
 
@@ -1398,8 +1404,7 @@ A row cannot be repaired afterwards: nothing in it records the topology.
   single-node name. Both `server_facts.py` and `run.py` also refuse a
   `gb10-spark-x2` backend whose facts lack `--cluster-peer`, and a
   `gb10-spark` backend whose facts have it.
-- **A run on the head alone** (none since single-Spark testing stopped) goes
-  to `hardware/Cortex-X925-128GB-GB10/`, beside the rows it compares with. Do
+- **A run on the head alone** (operator, 2026-12-12) goes to `hardware/Cortex-X925-128GB-GB10/`, beside the rows it compares with. Do
   not "upgrade" it to the cluster ledger.
 - A backend that needs two nodes carries tier `gb10-spark-x2`; a single-node
   backend keeps `gb10-spark`.

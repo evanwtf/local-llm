@@ -7,7 +7,6 @@ are this page's own. Each section is a numbered procedure for one NVIDIA DGX
 Spark (GB10, 128 GB). The shared steps are in
 [`docs/howto.md`](../../docs/howto.md).
 
-Single-Spark testing stopped on 2026-10-23, so these rows are not re-measured.
 For two Sparks, use [the two-Spark how-to](../Cortex-X925-128GB-GB10-x2/howto.md);
 it reuses steps 1 to 6 of [On the Spark](#on-the-spark).
 

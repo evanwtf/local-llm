@@ -19,17 +19,28 @@ implement-test-verify loop to a green suite. A proprietary client fails with
 its vendor, so **OpenCode is the primary harness**. Claude Code and Codex stay
 only as reference points for a task's ceiling.
 
-**Out of scope, and say so when a task drifts toward them:** interactive chat;
-vendor leaderboard scores; vision, RAG, embeddings, creative writing; and raw
-tokens/sec, which barely affects agent wall time because re-prefill and context
-handling dominate it.
+**Other use cases, only on the operator's word.** Video (#1559, #1592)
+and music generation (#1721) are the operator's choices. Do not start,
+or open an issue for, another use case yourself; suggest it to the operator in
+chat. A new one needs the operator's words, quoted with the date, on its
+issue. Report each on its own issue and in its own files, never in a
+`results.jsonl` ledger, the coding-agent rankings or a `RECOMMENDATIONS.md`
+pick.
+
+**Out of scope unless the operator names it (above), and say so when a task
+drifts toward them:** interactive chat; vendor leaderboard scores; vision,
+RAG, embeddings, creative writing; and raw tokens/sec, which barely affects
+agent wall time because re-prefill and context handling dominate it.
 
 The machines are registered in [`hardware/MACHINES.md`](hardware/MACHINES.md).
 The active ones are the **M5 Max MacBook Pro** (128 GB, macOS 27) and the
 **two-node DGX Spark cluster** (2 × GB10). Single-Spark testing stopped on
-2026-10-23, and the `hardware:Cortex-X925-GB10` label is retired; every DGX
-test runs on both Sparks. Every published number belongs to the machine that
-produced it (`docs/results.md` splits its tables per machine). The root
+2026-10-23. From 2026-12-08 the operator approved single-Spark screens one
+issue at a time (#1685, #1688). On 2026-12-12 the operator allowed it in
+general. A one-node run uses the head and carries `hardware:Cortex-X925-GB10`;
+a two-node run carries `hardware:Cortex-X925-GB10-x2`. The DGX queue holds
+both. Every published number belongs to the machine that produced it
+(`docs/results.md` splits its tables per machine). The root
 `RECOMMENDATIONS.md` is a map; each machine's picks are in its `hardware/`
 directory. Confirm you are on a managed machine before you compare a result
 (`uv run python scripts/machines.py --check`). **Name the machine in the third
@@ -168,5 +179,5 @@ from one machine's point of view (#373).
 **Maintaining these docs:** update the authoritative section in place. Put a
 long explanation or incident narrative in the topic doc that owns it, not here.
 Keep this file at **2,000–3,000 words, 4,000 max** (`wc -w`), including any
-companion every task must read. `CLAUDE.md` is a relative symlink to this file,
-so keep the guidance tool-neutral.
+companion every task must read. `CLAUDE.md` and `GEMINI.md` are relative
+symlinks to this file, so keep the guidance tool-neutral.

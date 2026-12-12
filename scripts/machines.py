@@ -88,16 +88,17 @@ MACHINES: tuple[Machine, ...] = (
     Machine(
         slug="Cortex-X925-GB10",
         directory="Cortex-X925-128GB-GB10",
-        # Retired as a lane: single-Spark testing stopped 2026-10-23 and the
-        # label is closed-issues-only. The box is node A of the -x2 cluster.
-        name="the single DGX Spark (GB10, 128 GB; retired, now cluster node A)",
+        # A live lane: single-Spark testing is allowed (operator, 2026-12-12).
+        # The box is node A, the head, of the -x2 cluster; one session drives
+        # both nodes.
+        name="one DGX Spark (GB10, 128 GB; cluster node A)",
         os="Linux",
         arch="aarch64",
         accelerator="NVIDIA GB10 Grace Blackwell GPU",
         memory="128 GiB unified",
         tier="gb10-spark",
         classes=("platform:Nvidia",),
-        note="DGX Spark; unified memory, so a VRAM-based judgement does not apply. Now node A of the dual-Spark cluster: its single-node ledger is closed: from 2026-09-30 every DGX test, a single-Spark idea included, runs on both Sparks as the Cortex-X925-GB10-x2 cluster (operator; #646)",
+        note="DGX Spark; unified memory, so a VRAM-based judgement does not apply. Node A of the dual-Spark cluster. One-node runs record to this ledger (tier gb10-spark); two-node runs go to Cortex-X925-GB10-x2. Single-Spark testing is allowed (operator, 2026-12-12)",
     ),
     Machine(
         slug="Cortex-X925-GB10-x2",
@@ -112,7 +113,7 @@ MACHINES: tuple[Machine, ...] = (
         # native on one. Neither inherits from the other (#345, #647).
         tier="gb10-spark-x2",
         classes=("platform:Nvidia",),
-        note="two DGX Sparks cabled directly over 200 Gb/s ConnectX-7 RoCE; every byte is on one side of the link. This pair IS the DGX lane -- it replaced the single Spark, which is its node A; single-node runs still record to that machine's ledger (#646)",
+        note="two DGX Sparks cabled directly over 200 Gb/s ConnectX-7 RoCE; every byte is on one side of the link. Its node A is the single Spark; two-node runs record here, one-node runs to that machine's ledger (#646)",
     ),
     Machine(
         slug="Ryzen9-7900X-RTX3080Ti",

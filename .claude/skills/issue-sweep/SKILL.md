@@ -91,7 +91,8 @@ work**:
 | the work | platform | machine label |
 |---|---|---|
 | Metal / MLX / oMLX / ds4-metal, M5 Max thermals | `platform:macOS` | `hardware:M5-Max-128GB` |
-| CUDA / vLLM / TRT-LLM / SGLang / NVFP4, GB10 ops, the DGX's OOM layers | `platform:Nvidia` | `hardware:Cortex-X925-GB10-x2` (the cluster) |
+| CUDA / vLLM / TRT-LLM / SGLang / NVFP4, GB10 ops, the DGX's OOM layers, on both Sparks | `platform:Nvidia` | `hardware:Cortex-X925-GB10-x2` (the cluster) |
+| the same work on one Spark, the head (operator, 2026-12-12) | `platform:Nvidia` | `hardware:Cortex-X925-GB10` |
 | the Ryzen / RTX 3080 Ti desktop | `platform:Nvidia` | that machine's `hardware:` slug (`hardware/MACHINES.md`) |
 | genuinely both (a model to measure on each, a cross-machine doc) | both platform labels | both machine labels |
 | repo, CI, harness code that runs anywhere | none | none — a type label instead |
@@ -125,8 +126,6 @@ Its findings, and what to do with each:
   cross-machine work, otherwise pick the machine.
 - **Platform but no hardware label** — the class label names a vendor, not the
   box.
-- **Retired** — `hardware:Cortex-X925-GB10` (the single Spark) on open work.
-  Every DGX test runs on both Sparks (#646); use `hardware:Cortex-X925-GB10-x2`.
 - **Family** — the title names a model or engine and the `model:*` or
   `engine:*` label is missing (#465). Add it; the family labels are how a
   person or a script finds a model's history.
