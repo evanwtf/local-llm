@@ -126,7 +126,8 @@ OpenCode 2.0.29–2.1.1; December row on OpenCode 2.5.0–2.5.1).
 
 | choose this if | model and server | tested | standard | replay | hard | hidden tests passed |
 |---|---|---|---|---|---|---|
-| **you want the best all-around and fastest agent** | Inkling 2 Mini NVFP4 + DFlash2 (`reasoning_effort=low`), MiaAI TensorFold ([#1688], [#1711]) | 2026-12-09 to 12-11 | **30/30, 26.1 s** | 20/21, **114.2 s** | 19/21, **249.3 s** | **249 of 353 (70.5%); 5 of 21 tasks whole** |
+| **you want the best all-around and fastest agent** | Inkling 2 Mini NVFP4 + DFlash2 (`reasoning_effort=low`), MiaAI TensorFold ([#1688], [#1711]) | 2026-12-09 to 12-11 | **30/30, 26.1 s** | 20/21, **114.2 s** | 19/21, **249.3 s** | 249 of 353 (70.5%); **5 of 21 tasks whole** |
+| **you want GLM-5.3-Flash on one Spark** | GLM-5.3-Flash EXL3 2.5bpw + DFlash2 (`reasoning_effort=low`), MiaAI TensorFold ([#1716]) | 2026-12-11 | 30/30, 38.4 s | **21/21**, 192.7 s | 19/21, 366.4 s | **266 of 361 (73.7%)**; 1 of 21 tasks whole |
 | **you want 100% visible completion on SGLang** | Qwen3.6-35B-A3B NVFP4, thinking off, on SGLang ([#1087]) | 2026-10-20 | 30/30, 34.8 s | **21/21**, 219.4 s | **21/21**, 377.2 s | 223 of 382 (58.4%); 0 of 21 tasks whole |
 | **you want an NVIDIA model that finishes long tasks** | Nemotron-3.5-Bolt-74B-A9B (IQ2 QAT GGUF), thinking off, on llama.cpp b11669 + LiLiCorr DFlash ([#1103]) | 2026-10-15 to 10-16 | 30/30, 85.7 s | 19/21, 435.5 s | 18/21, 780.1 s | 203 of 315 (64.4%); 0 of 21 |
 | **you want a dense model** | Qwen3.8-27B NVFP4, thinking off, on SGLang + DFlash2 ([#1091]) | 2026-10-20 | 30/30, 78.2 s | 20/21, 500.2 s | 16/21, 946.2 s | 172 of 266 (64.7%); 0 of 21 |
@@ -237,3 +238,4 @@ fails CI past that, and its docstring says where new evidence goes.
 [#1701]: https://github.com/evanwtf/local-llm/issues/1701
 [#1711]: https://github.com/evanwtf/local-llm/issues/1711
 [#1712]: https://github.com/evanwtf/local-llm/issues/1712
+[#1716]: https://github.com/evanwtf/local-llm/issues/1716
