@@ -746,17 +746,55 @@ def test_compact_load_reads_idle_below_the_floor(
     assert "- **Load:** n/a (GPU power not read)" in body
 
 
-def test_compact_flags_a_disk_under_the_download_floor(
+def test_compact_disk_names_the_floor_and_flags_only_the_critical_line(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The Ryzen's 1.8 TB disk is under the 1.5 TB floor most days: the floor
+    is on the Disk line, and the ⚠ waits for the critical line."""
     body = _gather(monkeypatch, BUSY | TIMED, free_b=1.2e12)
-    assert "- **Disk:** 1,200 GB (30% free)" in body
+    assert "- **Disk:** 1,200 GB (30% free), under the 1,500 GB download floor" in body
+    assert "⚠" not in body
+    # 4 TB: 10% is 400 GB, above the 200 GB minimum.
+    body = _gather(monkeypatch, BUSY | TIMED, free_b=3.5e11)
     assert (
-        "- ⚠ **Disk low:** 1,200 GB free, under the 1,500 GB download floor."
-        " No downloads (opener §2)."
+        "- ⚠ **Disk critical:** 350 GB free, under the 400 GB critical line."
     ) in body
-    full = _gather(monkeypatch, BUSY | TIMED, free_b=1.2e12, full=True)
-    assert "under the 1,500 GB download floor" in full
+    full = _gather(monkeypatch, BUSY | TIMED, free_b=3.5e11, full=True)
+    assert "under the 1,500 GB download floor **(CRITICAL)**" in full
+
+
+def test_the_critical_line_is_10_percent_or_200_gb() -> None:
+    assert hb.critical_gb(4e12) == 400
+    assert hb.critical_gb(1.8e12) == 200  # the Ryzen: 180 GB is under the minimum
+    assert hb.critical_gb(None) == 200
+
+
+def test_compact_flags_a_pr_that_needs_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    pr = {
+        "number": 9,
+        "title": "t",
+        "mergeStateStatus": "BEHIND",
+        "statusCheckRollup": [],
+    }
+    monkeypatch.setattr(hb, "read_prs", lambda: [pr])
+    import collections
+    import shutil
+
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(hb, "read_nvidia", lambda: hb.Sensors(gpu_w=41.0))
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: usage(4e12, 0, 2e12))
+    body, _ = hb.gather("nvidia", BUSY | TIMED, NOW)
+    assert "- ⚠ **PR needs work:** #9 t: BEHIND." in body
+    assert hb.pr_flags(None) == []  # gh failed: no flag, no block
+
+
+def test_an_unparseable_eta_or_start_counts_as_missing() -> None:
+    for bad in (
+        {"started_at": "2026-09-30T05:07:00", "eta": ago(-60)},  # no offset
+        {"started_at": ago(30), "eta": "tomorrow"},
+    ):
+        got = hb.flags(BUSY | bad, NOW, gpu_idle=False, log_age_min=None)
+        assert any(f.startswith("**No ETA:**") for f in got), bad
 
 
 @pytest.mark.parametrize(
@@ -782,8 +820,12 @@ def test_compact_keeps_every_flag_of_the_long_form(
 
 
 def test_running_and_eta_carry_the_weekday_or_date() -> None:
-    state = {"started_at": ago(26 * 60 + 3), "eta": "2026-10-01T06:30:00-04:00"}
+    state = BUSY | {"started_at": ago(26 * 60 + 3), "eta": "2026-10-01T06:30:00-04:00"}
     assert hb.format_running(state, NOW) == " · running 26h 3m · ETA Thu 06:30"
+    idle = {"task": "idle: x", "started_at": ago(70)}
+    assert hb.format_running(idle, NOW) == " · idle for 1h 10m"
+    soon = BUSY | {"started_at": ago(-15)}
+    assert hb.format_running(soon, NOW) == " · starts in 15m"
     far = {"eta": "2026-10-20T06:30:00-04:00"}
     assert hb.format_running(far, NOW) == " · ETA 2026-10-20 06:30"
     assert hb.format_running({}, NOW) == ""

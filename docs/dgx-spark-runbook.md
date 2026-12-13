@@ -287,7 +287,7 @@ scheduler does not fire ticks while the session sits idle in the background.
 The operator reported this upstream.
 
 *Prevention:* partial. `local-llm-cluster-heartbeat.timer` runs
-`scripts/cluster_heartbeat.py --full` at :07 and :37. It records fresh readings from
+`scripts/cluster_heartbeat.py` at :07 and :37 (the long form: no `--dry-run`). It records fresh readings from
 both nodes in `~/.local-llm-bench/heartbeat.json` and the journal, and it
 posts nowhere. The heartbeat that the operator sees still depends on the
 session: a `/loop 10m` job, which is the same `CronCreate` mechanism that

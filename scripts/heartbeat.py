@@ -328,10 +328,15 @@ def flags(
             " task gives no reason. Launch the next task, ask the operator, or"
             ' write why (task: "idle: <reason, until when>").'
         )
-    if not state.get("started_at") or not state.get("eta"):
+    # A value that does not parse (no UTC offset, say) is as good as none.
+    if (
+        minutes_since(state.get("started_at"), now) is None
+        or minutes_since(state.get("eta"), now) is None
+    ):
         out.append(
-            "**No ETA:** the task has no `started_at` or no `eta`. Set both with"
-            " --set: when this task started, and when it should finish."
+            "**No ETA:** the task has no `started_at` or no `eta` (or one does"
+            " not parse: ISO 8601 with a UTC offset). Set both with --set: when"
+            " this task started, and when it should finish."
         )
     past = minutes_since(state.get("eta"), now)
     if past is not None and past > 0:
@@ -422,22 +427,42 @@ def format_load(kind: str, s: Sensors) -> str:
 def compact_disk(
     free_b: float | None, total_b: float | None, floor_gb: float = DOWNLOAD_FLOOR_GB
 ) -> str:
-    """Free GB; the percentage only under `floor_gb` (operator, 2026-12-12)."""
+    """Free GB. Under `floor_gb`, the percentage and the floor too, as the
+    long form's Disk line says it (operator, 2026-12-12)."""
     if free_b is None:
         return "n/a"
-    low = bool(total_b) and free_b / 1e9 < floor_gb
-    pct = f" ({100 * free_b / total_b:.0f}% free)" if low and total_b else ""
-    return f"{free_b / 1e9:,.0f} GB{pct}"
+    if free_b / 1e9 >= floor_gb:
+        return f"{free_b / 1e9:,.0f} GB"
+    pct = f" ({100 * free_b / total_b:.0f}% free)" if total_b else ""
+    return f"{free_b / 1e9:,.0f} GB{pct}, under the {floor_gb:,.0f} GB download floor"
 
 
-def disk_flag(free_b: float | None, floor_gb: float = DOWNLOAD_FLOOR_GB) -> str | None:
-    """The compact form's flag for free space under the download floor. The
-    long form says it on its Disk line."""
-    if free_b is None or free_b / 1e9 >= floor_gb:
+#: The critical line on the M5 Max and the Ryzen, in decimal GB: the larger of
+#: DISK_CRITICAL_PCT of the disk and DISK_CRITICAL_MIN_GB. No doc sets one
+#: for them (CONVENTIONS.md gives only the 1.5 TB download floor), and the
+#: Ryzen's 1.8 TB disk sits under that floor most of the time: a flag at the
+#: floor would show on every tick and teach the reader to skip flags. The DGX
+#: line is 600 GB (cluster_heartbeat.DISK_CRITICAL_GB, operator 2026-09-24).
+DISK_CRITICAL_PCT = 10
+DISK_CRITICAL_MIN_GB = 200
+
+
+def critical_gb(total_b: float | None) -> float:
+    """The critical line for a disk of `total_b` bytes, in decimal GB."""
+    pct = 0.0 if not total_b else total_b / 1e9 * DISK_CRITICAL_PCT / 100
+    return max(pct, DISK_CRITICAL_MIN_GB)
+
+
+def disk_flag(free_b: float | None, total_b: float | None) -> str | None:
+    """A flag for free space under the critical line (`critical_gb`). The
+    download floor alone is not a flag: the Disk line says it."""
+    line = critical_gb(total_b)
+    if free_b is None or free_b / 1e9 >= line:
         return None
     return (
-        f"**Disk low:** {free_b / 1e9:,.0f} GB free, under the {floor_gb:,.0f} GB"
-        " download floor. No downloads (opener §2)."
+        f"**Disk critical:** {free_b / 1e9:,.0f} GB free, under the"
+        f" {line:,.0f} GB critical line. Free space before the next download or"
+        " run."
     )
 
 
@@ -517,6 +542,28 @@ def format_prs(prs: list[dict[str, Any]] | None, now: dt.datetime | None = None)
         label = f"[{num}]({pr['url']})" if pr.get("url") else num
         out.append(f"{label} {pr.get('title', '')} [{', '.join(tags)}]")
     return "; ".join(out)
+
+
+def pr_flags(
+    prs: list[dict[str, Any]] | None, now: dt.datetime | None = None
+) -> list[str]:
+    """One flag per open PR whose CI failed or that is BEHIND (auto-merge
+    stalls). None (gh failed) gives no flag: the heartbeat never blocks."""
+    out = []
+    for pr in sorted(prs or [], key=lambda p: int(p["number"])):
+        why = []
+        ci = ci_state(pr.get("statusCheckRollup"), now)
+        if ci and ci.startswith("CI failed"):
+            why.append(ci)
+        if str(pr.get("mergeStateStatus") or "").upper() == "BEHIND":
+            why.append("BEHIND")
+        if why:
+            num = f"#{pr['number']}"
+            label = f"[{num}]({pr['url']})" if pr.get("url") else num
+            out.append(
+                f"**PR needs work:** {label} {pr.get('title', '')}: {', '.join(why)}."
+            )
+    return out
 
 
 def parse_top_cpu(text: str) -> float | None:
@@ -728,11 +775,14 @@ def _when(stamp: str | None, now: dt.datetime) -> str | None:
 
 def format_running(state: dict[str, Any], now: dt.datetime) -> str:
     """' · running 5h 14m · ETA Sun 06:30', or '' when neither is recorded.
-    A missing or passed ETA is a flag, so this part says nothing about it."""
+    An idle task says 'idle for', and a start in the future 'starts in'. A
+    missing or passed ETA is a flag, so this part says nothing about it."""
     parts = []
     ago = minutes_since(state.get("started_at"), now)
-    if ago is not None:
-        parts.append(f"running {_hm(ago)}")
+    if ago is not None and ago < 0:
+        parts.append(f"starts in {_hm(ago)}")
+    elif ago is not None:
+        parts.append(f"{'running' if is_busy(state) else 'idle for'} {_hm(ago)}")
     eta = _when(state.get("eta"), now)
     if eta is not None:
         parts.append(f"ETA {eta}")
@@ -905,23 +955,25 @@ def gather(
     where = disk_path(kind)
     usage = shutil.disk_usage(where)
     alerts = flags(merged, now, gpu_idle=gpu_idle, log_age_min=log_age(state, now))
+    low = disk_flag(usage.free, usage.total)
+    prs = read_prs()
     if not full:
-        low = disk_flag(usage.free)
         return render_compact(
             now,
             MACHINE_NAMES[kind],
             merged,
             load=format_load(kind, s),
             disk=compact_disk(usage.free, usage.total),
-            alerts=alerts + ([low] if low else []),
+            alerts=alerts + ([low] if low else []) + pr_flags(prs, now),
         ), book
     body = render(
         now,
         MACHINE_NAMES[kind],
         merged,
         sensors=[format_sensors(s)],
-        disk=format_disk(usage.free, usage.total, str(where)),
-        prs=format_prs(read_prs(), now),
+        disk=format_disk(usage.free, usage.total, str(where))
+        + (" **(CRITICAL)**" if low else ""),
+        prs=format_prs(prs, now),
         alerts=alerts,
     )
     return body, book

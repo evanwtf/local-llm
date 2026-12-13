@@ -97,9 +97,9 @@ gh run list --limit 10 --json conclusion,status,headBranch,displayTitle
 ```
 
 In Claude Code, also run `CronList`, `TaskList`, and `ListAgents`, and
-`uv run python scripts/heartbeat.py --dry-run` (the DGX:
-`scripts/cluster_heartbeat.py --dry-run`) for the state the next session will
-read. Print the queue with this machine's queue command.
+`uv run python scripts/heartbeat.py --dry-run --full` (the DGX:
+`scripts/cluster_heartbeat.py --dry-run --full`) for the state the next
+session will read, with its notes and next. Print the queue with this machine's queue command.
 
 Then go back through this conversation. List every item that is not finished:
 

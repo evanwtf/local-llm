@@ -415,8 +415,10 @@ A red `main` or a PR left BEHIND gets fixed as on any tick (§3c).
    state.
 3. **Start the first piece of work now**, in this turn (§3, step 5). Do not
    end the opening tick with the machine idle and a plan to start later.
-4. End the turn with the first heartbeat (§3a). Put one note per step in
-   `notes`: what it found and what you fixed. If there was a closer log, name
+4. End the turn with the first heartbeat (§3a) in the long form, so that
+   `notes` and `next` show: `heartbeat.py --full` (M5 Max, Ryzen), or
+   `cluster_heartbeat.py --dry-run --full` (the DGX cluster). Put one note
+   per step in `notes`: what it found and what you fixed. If there was a closer log, name
    it, and say which items you took up, which were already done, and which you
    dropped and why.
 
@@ -614,7 +616,7 @@ The heartbeat flags, and what each tick does about them:
 | **Loop expiring** | the loop job is six days old | arm a new `/loop`, then delete the old job |
 | **Unit down** (the DGX cluster) | an always-loaded unit (the head's video unit (FastWan #1559 or A14B #1592, whichever is enabled), and the rewrite LLM on the worker; `cluster_heartbeat.current`) is not off (see **Off on purpose** in the next column) and is failed, inactive or not installed; or it is `activating` and is in auto-restart, has restarted automatically, or has been activating for over 15 minutes. An `active` unit never warns here (see **Unit not answering**); the **Units:** line shows its restarts | read its journal; tell the operator; start it only on the operator's word (`scripts/videogen/README.md`). **Both video units enabled** is its own warning (#1592): tell the operator. **Off on purpose (#1620):** a unit whose `UnitFileState` is `disabled`, `masked` or `masked-runtime`, and whose `ActiveState` is `inactive` or `deactivating`, is off: no warning, and the power reason leaves it out. The **Units:** line shows its `UnitFileState`: "worker rewrite LLM (#1566) off (disabled)", and with no video unit enabled, "head FastWan (#1559) and A14B (#1592) off (disabled)". Off takes precedence over the operator stop below. Any other `UnitFileState` (`static`, `bad`, ...) and any other `ActiveState` reads and warns as usual, so a disabled unit that is `failed` warns. Take a unit off with `systemctl --user disable --now <unit>`; if it then reads `failed`, run `systemctl --user reset-failed <unit>`. A deleted unit file warns as "not installed" (with no video unit enabled, one warning per video unit). **Exception (#1574):** an `inactive` unit does not warn while a holder other than the unit has its node's claim (`machine_claim.py status --json` reads `held`, and the lock's `service` is not the unit) and the claim's `started` is less than 24 h old. The **Units:** line then reads "stopped (node held 3 h 20 min by <what>)". A two-node batch holds the claims only while its trials run, so the warning still shows from the stop through the server load, between batches, and after the last batch. Past 24 h a **Unit stopped** warning asks you to check that the run is alive. A `failed` unit always warns, and names the other holder: after a power loss the claims outlive the run and refuse the unit's start. A free node, a stale lock, the unit's own claim, a claim with no `started`, or a claim the heartbeat could not read still warns. **Operator stop (#1579):** while the `units_stopped` state key names an `inactive` unit and its `until` has not passed, the unit reads "stopped by the operator: <reason>, until <HH:MM>" (with the weekday when another New York day) with no ⚠; this takes precedence over the claim text. Set the key only on the operator's word, with the reason quoting it (the `--set` line is in "The heartbeat, on this machine"). Past `until`, a short **Operator stop ended** warning asks you to start the unit or extend the stop. The key never covers a `failed` unit, a unit that stopped with an error, or a unit that started again after the key was set |
 | **Unit not answering** (the DGX cluster) | an always-loaded unit is `active`, it became active more than 20 minutes ago (`ActiveEnterTimestamp`), and its server did not answer this tick. Answering means `GET http://127.0.0.1:<port>/v1/models` returns HTTP 200 and lists the unit's model, and `GET /health` returns HTTP 200 (the head's video unit (FastWan #1559 or A14B #1592, whichever is enabled): its arm block's port and `served_model_name`, FastWan :8040 from `fastwan-t2v`, A14B :8041 from `wan-t2v-4step`; the rewrite LLM: :8030, `qwen3.6-35b-a3b-nvfp4`). Answering does not prove the engine can generate: no request runs the model. The warning names why: no reply in 3 s, no connection, an HTTP code, another model on the port, or a failed health check. Inside the 20 minutes the server may still load the model (the #1566 unit took 537 s), and the **Units:** line reads "not answering yet (3 min)" with no ⚠. A read that is missing or garbled, a unit with no `ActiveEnterTimestamp`, or an arms file that cannot be read is "readiness unknown": one bad tick never alarms, but consecutive unknown reads for 1 h (6 ticks, tracked in `readiness_unknown`) raise **Readiness probe unknown** (#1588) | read its journal; check `nvidia-smi` and the port; tell the operator; restart it only on the operator's word (`scripts/videogen/README.md`) |
-| **Node unreachable**, **Link down**, **Link slow**, **Inlet sensor**, **earlyoom down** (the DGX cluster); **Disk low** (M5 Max, Ryzen) | a fault that the long form shows only in a sensor or disk line. The compact form drops those lines, so it flags the fault (operator, 2026-12-12) | read `--full`; fix it, or tell the operator |
+| **Node unreachable**, **Link down**, **Link slow**, **Inlet sensor**, **Asymmetric**, **earlyoom down** (the DGX cluster); **Disk critical** (M5 Max, Ryzen: under 10% free or 200 GB, the larger); **PR needs work** (CI failed, or BEHIND) | a fault that the long form shows only in a sensor, disk or PR line. The compact form drops those lines, so it flags the fault (operator, 2026-12-12) | read `--dry-run --full`; fix it, or tell the operator |
 | **Rewrites failing** (the DGX cluster) | the latest make_clip rewrite in `clips.jsonl` failed, and at least 2 of the last 6 in 24 h did, so those clips used the raw prompt. One good rewrite clears it | check the rewrite unit, the fabric link, and `rewrite_reason` |
 
 "Idle power" does not use GPU utilization. Utilization reads 96% while a model
@@ -659,9 +661,10 @@ uv run python scripts/heartbeat.py            # M5 Max and Ryzen: renders, and r
 uv run python scripts/heartbeat.py --tick && uv run python scripts/cluster_heartbeat.py --dry-run   # the DGX cluster
 ```
 
-Add `--full` to either command for the long form (below).
+Add `--full` to either command for the long form (below). The cluster
+timer's own run (no `--dry-run`) is always the long form, for the journal.
 
-The script reads every field fresh. **The default is compact** (operator,
+The script reads every field fresh. **The chat heartbeat is compact** (operator,
 2026-12-12: "Current task, how long it's been running, and only sensors that
 indicate 'idle' 'in use', and disk space. In general I'd just like it to be
 shorter."). Its fields, in this order:
@@ -681,8 +684,9 @@ shorter."). Its fields, in this order:
 5. **Flags**, one line each, with a ⚠. The compact form shows every flag of
    the long form. It also flags a fault that the long form shows only in a
    sensor line: an unreachable node, a link down or slow, a silent inlet
-   sensor, a disk under its threshold, earlyoom down. A missing or passed ETA
-   is a flag. No flag, no line.
+   sensor, a disk under its critical line, earlyoom down, an asymmetric pair,
+   a PR whose CI failed or that is BEHIND. A missing, unparseable or passed
+   ETA is a flag. No flag, no line.
 6. **Needs you:** each action the operator takes outside chat (a gate, a
    token, a `sudo` step), numbered, with its issue. Only when there is one.
    Keep these out of `next` (#1614).
@@ -1029,9 +1033,10 @@ NCCL, Ray and engine configuration must name **all** the fabric interfaces and
 ### Step 0, on this machine: the timer and the tick
 
 **A `systemd --user` timer keeps the sensor book fresh; it posts nowhere.**
-`local-llm-cluster-heartbeat.timer` runs `scripts/cluster_heartbeat.py --full` at
+`local-llm-cluster-heartbeat.timer` runs `scripts/cluster_heartbeat.py` at
 :07 and :37. It reads every field fresh on both nodes and records the readings
-in `~/.local-llm-bench/heartbeat.json`. The journal keeps the full form.
+in `~/.local-llm-bench/heartbeat.json`. With no `--dry-run` the script renders
+the long form, so the journal keeps the full sensor book.
 
 ```sh
 systemctl --user is-enabled local-llm-cluster-heartbeat.timer   # install steps are in the unit file
@@ -1308,8 +1313,8 @@ apply.
 
 ### The heartbeat, on this machine
 
-`cluster_heartbeat.py` renders the compact §3a fields for both nodes by
-default: **Load** from each Spark's outlet 30-min peak against the 90 W
+`cluster_heartbeat.py --dry-run` renders the compact §3a fields for both
+nodes: **Load** from each Spark's outlet 30-min peak against the 90 W
 `OUTLET_IDLE_W` line (GPU watts where a plug gives no reading), free disk
 per node, and every flag. `--full` has the sensor book: GPU watts, °C,
 fan RPM and `MemAvailable` per node; the outlet watts for each Spark and the
@@ -1387,7 +1392,7 @@ a `failed` unit, a unit whose `Result` is not `success`, or a unit that
 started again after `set_at`: each warns as before. A unit the key does
 not name warns as before. When every named unit that the heartbeat reports
 is `active` and became active after `set_at`, the timer run drops the key
-and says so once in `notes` (**Changed** in `--full`). To end the stop early:
+and says so once under **Changed** in that run. To end the stop early:
 `--set '{"units_stopped": null}'`.
 **Asymmetry between the nodes is a finding**: one GPU busy while the other
 idles means the split is not doing what you think. A node that serves an

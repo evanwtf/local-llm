@@ -30,8 +30,10 @@ it with `--set`):
 
 Format: §3a of hardware/agent-opener-prompt.md -- the same field order and the
 same stall flags as the single-node `scripts/heartbeat.py`, with both nodes in
-the load and disk fields. The default is compact (operator, 2026-12-12:
-"In general I'd just like it to be shorter"); `--full` adds every sensor. The peer's address is taken from the command line
+the load and disk fields. `--dry-run`, the chat heartbeat, is compact
+(operator, 2026-12-12: "In general I'd just like it to be shorter");
+`--dry-run --full` adds every sensor. The timer's run (no `--dry-run`) is
+always the long form, so the journal keeps the sensor book. The peer's address is taken from the command line
 and never printed: the repo is public, and the text once went to a public issue.
 """
 
@@ -1844,36 +1846,54 @@ def sensor_flags(
     return out
 
 
+def in_use(n: Node, peak_w: float | None) -> bool | None:
+    """The node works: its outlet 30-min peak above OUTLET_IDLE_W where its
+    plug reads (operator, 2026-10-22), else its GPU watts at or above the
+    idle floor. None when unreachable or not read."""
+    if not n.reachable:
+        return None
+    if peak_w is not None:
+        return peak_w > OUTLET_IDLE_W
+    return None if n.power_w is None else not _idle(n.power_w)
+
+
 def node_load(name: str, n: Node, peak_w: float | None) -> str:
-    """'head in use (136 W)': the node's outlet 30-min peak against
-    OUTLET_IDLE_W where its plug reads (operator, 2026-10-22), else its GPU
-    watts against the idle floor."""
+    """'head in use (136 W 30-min peak)', or '... (GPU 5 W)' with no plug."""
     if not n.reachable:
         return f"{name} unreachable"
+    working = in_use(n, peak_w)
+    if working is None:
+        return f"{name} n/a"
+    word = "in use" if working else "idle"
     if peak_w is not None:
-        return (
-            f"{name} {'idle' if peak_w <= OUTLET_IDLE_W else 'in use'} ({peak_w:.0f} W)"
-        )
-    if n.power_w is not None:
-        word = "idle" if _idle(n.power_w) else "in use"
-        return f"{name} {word} (GPU {n.power_w:.0f} W)"
-    return f"{name} n/a"
+        return f"{name} {word} ({peak_w:.0f} W 30-min peak)"
+    return f"{name} {word} (GPU {n.power_w:.0f} W)"
 
 
 def load_line(
     head: Node,
     worker: Node,
     outlet: Mapping[str, float | None],
-    single: object = None,
+    state: Mapping[str, Any] | None = None,
 ) -> str:
-    """The compact **Load:** field: each node idle or in use."""
-    line = " · ".join(
-        (
-            node_load("head", head, outlet.get("wall_peak_w")),
-            node_load("worker", worker, outlet.get("worker_wall_peak_w")),
-        )
-    )
-    return line + (" (single-Spark task)" if single else "")
+    """The compact **Load:** field: each node idle or in use. It names a
+    single-Spark task only when the task is busy and its node is the one in
+    use."""
+    peaks = {
+        "head": outlet.get("wall_peak_w"),
+        "worker": outlet.get("worker_wall_peak_w"),
+    }
+    nodes = _nodes(head, worker)
+    line = " · ".join(node_load(k, nodes[k], peaks[k]) for k in ("head", "worker"))
+    state = state or {}
+    single = state.get("single_node")
+    if (
+        hb.is_busy(dict(state))
+        and single in nodes
+        and in_use(nodes[str(single)], peaks[str(single)])
+    ):
+        line += f" (single-Spark task on the {single})"
+    return line
 
 
 def compact_disk(name: str, n: Node) -> str:
@@ -1902,9 +1922,11 @@ def render_compact(
     ambient_f: float | None = None,
     rewrites: RewriteShare | None = None,
     ambient_at: dt.datetime | None = None,
+    pr_alerts: Sequence[str] = (),
 ) -> str:
-    """The compact body, the default (operator, 2026-12-12). Pure. It takes
-    `render`'s arguments; it shows no serving metrics and no PRs.
+    """The compact body of `--dry-run` (operator, 2026-12-12). Pure. It takes
+    `render`'s arguments; it shows no serving metrics and lists no PRs, but
+    `pr_alerts` (heartbeat.pr_flags) flags a PR that needs work.
 
     Every ⚠ of the long form, and every warning on its Safety, NVMe and
     disk lines, is a flag here, and so is each fault the long form shows only
@@ -1925,11 +1947,12 @@ def render_compact(
     alerts += sensor_flags(
         now, head, worker, rtt_ms, occupant, state, ambient_f, ambient_at
     )
+    alerts += list(pr_alerts)
     return hb.render_compact(
         now,
         "DGX cluster",
         state,
-        load=load_line(head, worker, outlet, state.get("single_node")),
+        load=load_line(head, worker, outlet, state),
         disk=" · ".join(compact_disk(n, x) for n, x in _pair(head, worker)),
         alerts=alerts,
     )
@@ -2107,21 +2130,18 @@ def gather(
             ),
         ]
         book_keys.append("units_stopped")
-    body = (render if full else render_compact)(
-        now,
-        head,
-        worker,
-        rtt,
-        outlet,
-        occupant,
-        merged,
-        serving,
-        prs=hb.format_prs(hb.read_prs(), now) if full else "n/a",
-        log_age_min=hb.log_age(state, now),  # a log on the head; not the client's
-        ambient_f=ambient_f,
-        ambient_at=ambient_at,
-        rewrites=read_rewrite_share(CLIPS_LOG, now),
-    )
+    args = (now, head, worker, rtt, outlet, occupant, merged, serving)
+    common: dict[str, Any] = {
+        "log_age_min": hb.log_age(state, now),  # a log on the head; not the client's
+        "ambient_f": ambient_f,
+        "ambient_at": ambient_at,
+        "rewrites": read_rewrite_share(CLIPS_LOG, now),
+    }
+    prs = hb.read_prs()  # one gh call; None when gh fails, and nothing blocks
+    if full:
+        body = render(*args, prs=hb.format_prs(prs, now), **common)
+    else:
+        body = render_compact(*args, pr_alerts=hb.pr_flags(prs, now), **common)
     return body, {k: merged.get(k) for k in book_keys}
 
 
@@ -2136,7 +2156,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--state", type=pathlib.Path, default=STATE_PATH)
     ap.add_argument("--dry-run", action="store_true", help="print; record nothing")
     ap.add_argument(
-        "--full", action="store_true", help="the long form, with every sensor"
+        "--full",
+        action="store_true",
+        help="the long form with --dry-run (the timer's run is always long)",
     )
     ap.add_argument(
         "--set",
@@ -2169,7 +2191,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     state = read_state(args.state)
-    body, book = gather(args.peer, args.rtt_target, state, args.dry_run, args.full)
+    # The timer (no --dry-run) renders the long form: its journal is the only
+    # long-term record of the sensor book, and the installed unit needs no
+    # new flag for it. The chat path, --dry-run, is compact unless --full.
+    full = args.full or not args.dry_run
+    body, book = gather(args.peer, args.rtt_target, state, args.dry_run, full)
     if not args.dry_run:
         now = dt.datetime.now().astimezone()
         # Compare and drop inside write_state's lock (#1595): a --set made

@@ -2859,8 +2859,9 @@ def both(
     h = head or node(59)
     w = worker or node(5)
     common = (NOW, h, w, args.pop("rtt_ms"), args.pop("outlet"), args.pop("occupant"))
+    pr_alerts = args.pop("pr_alerts", ())
     full = hb.render(*common, state, None, **args)
-    compact = hb.render_compact(*common, state, None, **args)
+    compact = hb.render_compact(*common, state, None, pr_alerts=pr_alerts, **args)
     return full, compact
 
 
@@ -2871,7 +2872,8 @@ def test_compact_a_busy_single_spark_task():
         "\n"
         "- **Task:** S1 (#1711) Inkling 2 Mini, head: rh-r1 41/42"
         " · running 5h 14m · ETA Fri 06:30\n"
-        "- **Load:** head in use (136 W) · worker idle (62 W) (single-Spark task)\n"
+        "- **Load:** head in use (136 W 30-min peak) · worker idle (62 W 30-min peak)"
+        " (single-Spark task on the head)\n"
         "- **Disk:** head 1,267 GB · worker 1,267 GB"
     )
 
@@ -2882,8 +2884,8 @@ def test_compact_both_nodes_idle_with_a_reason():
         "**2026-09-24 09:40** — DGX cluster\n"
         "\n"
         "- **Task:** idle: queue empty until the 11:00 queue check"
-        " · running 40m · ETA 11:00\n"
-        "- **Load:** head idle (54 W) · worker idle (50 W)\n"
+        " · idle for 40m · ETA 11:00\n"
+        "- **Load:** head idle (54 W 30-min peak) · worker idle (50 W 30-min peak)\n"
         "- **Disk:** head 1,267 GB · worker 1,267 GB"
     )
 
@@ -2940,7 +2942,7 @@ def test_compact_is_short_and_signed():
 def test_compact_load_falls_back_to_gpu_watts_per_node():
     outlet: dict[str, float | None] = {"wall_peak_w": 136.0}
     _, body = both(IDLE_REASON, node(59), node(5), outlet)
-    assert "- **Load:** head in use (136 W) · worker idle (GPU 5 W)" in body
+    assert "- **Load:** head in use (136 W 30-min peak) · worker idle (GPU 5 W)" in body
     _, body = both(IDLE_REASON, node(59), hb.Node(reachable=False), {})
     assert "- **Load:** head in use (GPU 59 W) · worker unreachable" in body
 
@@ -2978,6 +2980,20 @@ def _readiness_unknown() -> tuple[str, str]:
         "readiness_unknown": {REWRITE: {"count": 6, "since": at(-60)}}
     }
     return both(state, head_up(), worker)
+
+
+#: An open PR whose pytest failed: the long form says so on its PRs line.
+FAILED_PR = [
+    {
+        "number": 1740,
+        "title": "compact heartbeat",
+        "url": "https://github.com/evanwtf/local-llm/pull/1740",
+        "mergeStateStatus": "BLOCKED",
+        "statusCheckRollup": [
+            {"name": "pytest", "status": "COMPLETED", "conclusion": "FAILURE"}
+        ],
+    }
+]
 
 
 #: Every flag, the reading that raises it, and the long form's text for it.
@@ -3091,14 +3107,13 @@ FLAG_CASES: dict[str, tuple[Callable[[], tuple[str, str]], str]] = {
         lambda: both(BUSY_SINGLE, ambient_f=None, ambient_at=None),
         "**inlet** n/a",
     ),
-    # heartbeat.py's own disk flag: the M5 Max and the Ryzen
-    # (tests/test_heartbeat.py renders it through gather).
-    "Disk low": (
-        lambda: (
-            heartbeat_mod.format_disk(1.2e12, 4e12, "/models"),
-            "- ⚠ " + str(heartbeat_mod.disk_flag(1.2e12)),
+    "PR needs work": (
+        lambda: both(
+            BUSY_SINGLE,
+            pr_alerts=heartbeat_mod.pr_flags(FAILED_PR, NOW),
+            prs=heartbeat_mod.format_prs(FAILED_PR, NOW),
         ),
-        "under the 1,500 GB download floor",
+        "CI failed: pytest",
     ),
 }
 
@@ -3114,8 +3129,14 @@ FIELD_LABELS = {
     "Serving",
     "Units",
     "Safety",
-    "*",  # numbered_field's f"**{label}:**"
 }
+#: The one dynamic field label: numbered_field's f"**{label}:**", in
+#: heartbeat.py, and how often it appears there. Any other `{...}` in a label
+#: is scanned as a flag ("Unit stopped *").
+NUMBERED_LABEL = ("heartbeat.py", "{label}", 3)
+#: Inline warnings in the long form that are not a `**Label:**`. When the
+#: long form shows one, the compact form must show a ⚠.
+INLINE_MARKERS = ("**(CRITICAL)**", "**DOWN", "UNREACHABLE")
 
 
 def test_every_flag_in_the_scripts_has_a_case():
@@ -3124,8 +3145,11 @@ def test_every_flag_in_the_scripts_has_a_case():
     found = set()
     for name in ("heartbeat.py", "cluster_heartbeat.py"):
         text = (SCRIPTS / name).read_text()
-        for label in re.findall(r"\*\*([A-Za-z{][^*\n]*?):\*\*", text):
-            found.add(re.sub(r"\{[^}]*\}", "*", label))
+        labels = re.findall(r"\*\*([A-Za-z{][^*\n]*?):\*\*", text)
+        if name == NUMBERED_LABEL[0]:
+            assert labels.count(NUMBERED_LABEL[1]) == NUMBERED_LABEL[2]
+            labels = [x for x in labels if x != NUMBERED_LABEL[1]]
+        found |= {re.sub(r"\{[^}]*\}", "*", x) for x in labels}
     assert found - FIELD_LABELS == set(FLAG_CASES)
 
 
@@ -3142,11 +3166,42 @@ def test_every_flag_of_the_long_form_is_in_the_compact_form(label):
             assert line in compact.splitlines()
 
 
-def test_the_timer_keeps_the_full_form_in_the_journal():
-    """The chat heartbeat is compact; the timer's journal is the only
-    long-term record of the sensor book, so it runs with --full."""
+@pytest.mark.parametrize("label", sorted(FLAG_CASES))
+def test_an_inline_warning_of_the_long_form_is_a_compact_flag(label):
+    """`**(CRITICAL)**`, `**DOWN ...**`, `UNREACHABLE` and a bold state on
+    the Units line are warnings with no `**Label:**`."""
+    full, compact = FLAG_CASES[label][0]()
+    units = [ln for ln in full.splitlines() if ln.startswith("- **Units:**")]
+    bold_unit = any("**" in ln.removeprefix("- **Units:**") for ln in units)
+    if bold_unit or any(m in full for m in INLINE_MARKERS):
+        assert "- ⚠ " in compact
+
+
+def test_the_single_spark_note_needs_a_busy_task_on_that_node():
+    _, body = both(BUSY_SINGLE | {"single_node": "worker"})
+    assert "single-Spark" not in body  # the worker is not the node in use
+    _, body = both(IDLE_REASON | {"single_node": "head"})
+    assert "single-Spark" not in body  # an idle task
+
+
+def test_the_timer_run_renders_the_long_form(monkeypatch, tmp_path):
+    """The timer runs the script with no flag: the installed unit must work
+    with an old or a new checkout. A run with no --dry-run renders the long
+    form, so its journal keeps the sensor book; --dry-run (the chat) is
+    compact unless --full."""
     unit = (
         SCRIPTS.parent / "systemd" / "local-llm-cluster-heartbeat.service"
     ).read_text()
     [start] = [ln for ln in unit.splitlines() if ln.startswith("ExecStart=")]
-    assert start.endswith("scripts/cluster_heartbeat.py --full")
+    assert start.endswith("python scripts/cluster_heartbeat.py")
+    seen = []
+
+    def fake_gather(peer, rtt, state, dry_run=False, full=False):
+        seen.append((dry_run, full))
+        return "**2026-09-24 09:40** — DGX cluster", {}
+
+    monkeypatch.setattr(hb, "gather", fake_gather)
+    state = str(tmp_path / "hb.json")
+    for argv in ([], ["--dry-run"], ["--dry-run", "--full"]):
+        assert hb.main(["--state", state, *argv]) == 0
+    assert seen == [(False, True), (True, False), (True, True)]
