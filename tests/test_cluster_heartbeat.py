@@ -11,6 +11,7 @@ import datetime as dt
 import pathlib
 import platform
 import sys
+from collections.abc import Callable
 
 import pytest
 
@@ -1049,7 +1050,7 @@ def test_gather_survives_a_naive_clips_row(tmp_path, monkeypatch):
     fake.wall_power = boom  # type: ignore[attr-defined]
     fake.inlet_air = boom  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
-    body, _ = hb.gather("peer", "rtt", {"issue": 1})
+    body, _ = hb.gather("peer", "rtt", {"issue": 1}, full=True)
     assert "**Units:**" in body and "Rewrites failing" not in body
 
 
@@ -1515,7 +1516,7 @@ def test_gather_wires_both_claims_into_the_units_line(monkeypatch, tmp_path):
     fake.wall_power = boom  # type: ignore[attr-defined]
     fake.inlet_air = boom  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
-    body, _ = hb.gather("peer", "rtt", {"issue": 1})
+    body, _ = hb.gather("peer", "rtt", {"issue": 1}, full=True)
     assert len(seen) == 2 and all("machine_claim.py status --json" in c for c in seen)
     assert "head FastWan (#1559) stopped (node held" in body
     assert "worker rewrite LLM (#1566) stopped (node held" in body
@@ -1960,7 +1961,7 @@ def test_gather_wires_both_ready_reads_into_the_units_line(monkeypatch, tmp_path
     fake.wall_power = boom  # type: ignore[attr-defined]
     fake.inlet_air = boom  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
-    body, _ = hb.gather("peer", "rtt", {"issue": 1})
+    body, _ = hb.gather("peer", "rtt", {"issue": 1}, full=True)
     port, _model = clip_log.fastwan_server()
     assert f"127.0.0.1:{port}/v1/models" in seen["head"]
     assert ":8030/" not in seen["head"]
@@ -2347,10 +2348,10 @@ def test_gather_drops_a_stop_once_every_named_unit_is_active(monkeypatch, tmp_pa
     }
     started = int(real_now.timestamp()) - 600
     state = {"issue": 1, "units_stopped": key}
-    _body, book = hb.gather("peer", "rtt", state, dry_run=True)
+    _body, book = hb.gather("peer", "rtt", state, dry_run=True, full=True)
     assert "the timer clears units_stopped at its next run." in _body
     assert "the heartbeat cleared" not in _body
-    body, book = hb.gather("peer", "rtt", state)
+    body, book = hb.gather("peer", "rtt", state, full=True)
     assert book["units_stopped"] is None
     assert (
         "- **Changed:** Operator stop over: worker rewrite LLM (#1566)"
@@ -2358,7 +2359,7 @@ def test_gather_drops_a_stop_once_every_named_unit_is_active(monkeypatch, tmp_pa
     )
     assert REWRITE not in body
     # No stop set: the book does not touch the key.
-    _body, book = hb.gather("peer", "rtt", {"issue": 1})
+    _body, book = hb.gather("peer", "rtt", {"issue": 1}, full=True)
     assert "units_stopped" not in book
 
 
@@ -2395,7 +2396,7 @@ def test_gather_with_live_stop_and_inactive_unit_does_not_touch_key(
         "until": (real_now + dt.timedelta(hours=2)).isoformat(),
         "set_at": (real_now - dt.timedelta(hours=1)).isoformat(),
     }
-    body, book = hb.gather("peer", "rtt", {"issue": 1, "units_stopped": key})
+    body, book = hb.gather("peer", "rtt", {"issue": 1, "units_stopped": key}, full=True)
     assert "units_stopped" not in book
     assert "stopped by the operator: operator: batch" in body
     assert "Operator stop over:" not in body
@@ -2432,7 +2433,7 @@ def test_gather_drop_note_omits_disabled_fastwan_and_uses_labels(monkeypatch, tm
         "until": (real_now + dt.timedelta(hours=2)).isoformat(),
         "set_at": (real_now - dt.timedelta(hours=1)).isoformat(),
     }
-    body, book = hb.gather("peer", "rtt", {"issue": 1, "units_stopped": key})
+    body, book = hb.gather("peer", "rtt", {"issue": 1, "units_stopped": key}, full=True)
     assert book["units_stopped"] is None
     assert (
         "- **Changed:** Operator stop over: worker rewrite LLM (#1566)"
@@ -2463,7 +2464,7 @@ def test_main_drop_does_not_erase_a_stop_set_during_gather(monkeypatch, tmp_path
     state_path = tmp_path / "hb.json"
     hb.write_state(state_path, {"issue": 1, "units_stopped": old_stop}, real_now)
 
-    def racing_gather(peer, rtt, state, dry_run=False):
+    def racing_gather(peer, rtt, state, dry_run=False, full=False):
         # Simulate --set landing while gather's probes are in flight.
         hb.write_state(state_path, {"units_stopped": new_stop}, real_now)
         return "**2026-09-24 09:40** — DGX cluster", {"units_stopped": None}
@@ -2478,7 +2479,7 @@ def test_main_drop_does_not_erase_a_stop_set_during_gather(monkeypatch, tmp_path
     monkeypatch.setattr(
         hb,
         "gather",
-        lambda peer, rtt, state, dry_run=False: (
+        lambda peer, rtt, state, dry_run=False, full=False: (
             "**2026-09-24 09:40** — DGX cluster",
             {"units_stopped": None},
         ),
@@ -2546,7 +2547,7 @@ def test_gather_surfaces_a_failed_daily_preflight(monkeypatch, tmp_path):
     fake.inlet_air = lambda: None  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "dgx_metrics", fake)
 
-    body, _book = hb.gather("peer", "rtt", {"issue": 1}, dry_run=True)
+    body, _book = hb.gather("peer", "rtt", {"issue": 1}, dry_run=True, full=True)
     assert seen_head_cmd and hb.PREFLIGHT_UNIT in seen_head_cmd[0]
     assert "**Daily preflight failed:**" in body
 
@@ -2798,3 +2799,344 @@ def test_a14b_has_zero_readiness_grace_while_fastwan_keeps_twenty_min():
     )
     assert "not answering yet (1 min)" in hb.units_line(head_fastwan, worker, NOW)
     assert hb.unit_alerts(head_fastwan, worker, NOW) == []
+
+
+# --- the compact heartbeat, the default (operator, 2026-12-12) -----------------
+
+#: Outlet 30-min peaks: the head works, the worker idles (S1, 2026-12-12).
+SINGLE_OUTLET: dict[str, float | None] = {
+    "wall_w": 106.0,
+    "worker_wall_w": 48.0,
+    "wall_peak_w": 136.0,
+    "worker_wall_peak_w": 62.0,
+}
+IDLE_OUTLET: dict[str, float | None] = {
+    "wall_w": 50.0,
+    "worker_wall_w": 47.0,
+    "wall_peak_w": 54.0,
+    "worker_wall_peak_w": 50.0,
+}
+
+
+def at(minutes: float) -> str:
+    """NOW plus `minutes`, as the state file writes it."""
+    return (NOW + dt.timedelta(minutes=minutes)).isoformat(timespec="seconds")
+
+
+BUSY_SINGLE = {
+    "issue": 1711,
+    "task": "S1 (#1711) Inkling 2 Mini, head: rh-r1 41/42",
+    "single_node": "head",
+    "started_at": at(-314),
+    "eta": "2026-09-25T06:30:00-04:00",
+    "updated": at(-5),
+    "notes": ["trial 3 timed out"],
+    "next": ["land S1 rows"],
+}
+IDLE_REASON = {
+    "task": "idle: queue empty until the 11:00 queue check",
+    "started_at": at(-40),
+    "eta": at(80),
+    "updated": at(-5),
+}
+
+
+def both(
+    state: dict,
+    head: hb.Node | None = None,
+    worker: hb.Node | None = None,
+    outlet: dict[str, float | None] | None = None,
+    **kw: object,
+) -> tuple[str, str]:
+    """(the long form, the compact form) of one reading."""
+    args: dict = {
+        "rtt_ms": 0.43,
+        "outlet": SINGLE_OUTLET if outlet is None else outlet,
+        "occupant": "vllm pid 12, 104 GiB",
+        "ambient_f": 70.5,
+        "ambient_at": NOW,
+    } | kw
+    h = head or node(59)
+    w = worker or node(5)
+    common = (NOW, h, w, args.pop("rtt_ms"), args.pop("outlet"), args.pop("occupant"))
+    full = hb.render(*common, state, None, **args)
+    compact = hb.render_compact(*common, state, None, **args)
+    return full, compact
+
+
+def test_compact_a_busy_single_spark_task():
+    _, body = both(BUSY_SINGLE)
+    assert body == (
+        "**2026-09-24 09:40** — DGX cluster\n"
+        "\n"
+        "- **Task:** S1 (#1711) Inkling 2 Mini, head: rh-r1 41/42"
+        " · running 5h 14m · ETA Fri 06:30\n"
+        "- **Load:** head in use (136 W) · worker idle (62 W) (single-Spark task)\n"
+        "- **Disk:** head 1,267 GB · worker 1,267 GB"
+    )
+
+
+def test_compact_both_nodes_idle_with_a_reason():
+    _, body = both(IDLE_REASON, node(4), node(5), IDLE_OUTLET)
+    assert body == (
+        "**2026-09-24 09:40** — DGX cluster\n"
+        "\n"
+        "- **Task:** idle: queue empty until the 11:00 queue check"
+        " · running 40m · ETA 11:00\n"
+        "- **Load:** head idle (54 W) · worker idle (50 W)\n"
+        "- **Disk:** head 1,267 GB · worker 1,267 GB"
+    )
+
+
+def test_compact_one_flag():
+    _, body = both(BUSY_SINGLE | {"updated": at(-90)})
+    assert body.splitlines()[5:] == [
+        (
+            "- ⚠ **Stale state:** the session last updated its task 90 min ago."
+            " It may be stuck."
+        )
+    ]
+
+
+def test_compact_needs_you_and_questions_only_when_there_are_any():
+    asks = {"needs_you": ["#1412: accept the Hugging Face gate"]}
+    _, body = both(IDLE_REASON | asks, node(4), node(5), IDLE_OUTLET)
+    assert body.splitlines()[5:] == [
+        "- **Needs you:**",
+        "  1. #1412: accept the Hugging Face gate",
+    ]
+    _, body = both(
+        IDLE_REASON | {"questions": ["#451: approve the 115 GB download?"]},
+        node(4),
+        node(5),
+        IDLE_OUTLET,
+    )
+    assert body.splitlines()[5:] == [
+        "- **Questions:**",
+        "  1. #451: approve the 115 GB download?",
+    ]
+    _, body = both(IDLE_REASON | {"needs_you": [], "questions": [""]})
+    assert "Needs you" not in body and "Questions" not in body
+
+
+def test_compact_is_short_and_signed():
+    """At most 6 lines with no flag and no ask; the Stop hook verifies both
+    forms (heartbeat_gate.py calls heartbeat.verify)."""
+    full, compact = both(BUSY_SINGLE)
+    signed = heartbeat_mod.sign(compact, "scripts/cluster_heartbeat.py")
+    assert len([ln for ln in signed.splitlines() if ln.strip()]) <= 6
+    assert heartbeat_mod.verify(signed) is None
+    assert heartbeat_mod.verify(heartbeat_mod.sign(full, "x")) is not None  # no script
+    assert (
+        heartbeat_mod.verify(heartbeat_mod.sign(full, "scripts/cluster_heartbeat.py"))
+        is None
+    )
+    # What the compact form drops stays in the long form.
+    for gone in ("Changed", "Timing", "PRs", "Next", "Units", "Safety", "Sensors"):
+        assert f"**{gone}:**" not in compact
+        assert f"**{gone}:**" in full
+
+
+def test_compact_load_falls_back_to_gpu_watts_per_node():
+    outlet: dict[str, float | None] = {"wall_peak_w": 136.0}
+    _, body = both(IDLE_REASON, node(59), node(5), outlet)
+    assert "- **Load:** head in use (136 W) · worker idle (GPU 5 W)" in body
+    _, body = both(IDLE_REASON, node(59), hb.Node(reachable=False), {})
+    assert "- **Load:** head in use (GPU 59 W) · worker unreachable" in body
+
+
+def test_compact_disk_gives_the_percentage_only_under_the_threshold():
+    w = node(5)
+    w.disk_free_gb = 598.0
+    _, body = both(BUSY_SINGLE, worker=w)
+    assert "- **Disk:** head 1,267 GB · worker 598 GB (30% free)" in body
+
+
+def _worker(**over: object) -> hb.Node:
+    n = node(5)
+    for k, v in over.items():
+        setattr(n, k, v)
+    return n
+
+
+def _head(**over: object) -> hb.Node:
+    n = node(59)
+    for k, v in over.items():
+        setattr(n, k, v)
+    return n
+
+
+def _rewrites_failing() -> hb.RewriteShare:
+    t = [NOW - dt.timedelta(minutes=m) for m in (30, 20, 10)]
+    recent = [hb.Attempt(t[0], True), hb.Attempt(t[1], False, "server_down")]
+    return hb.RewriteShare(1, 2, [*recent, hb.Attempt(t[2], False, "server_down")])
+
+
+def _readiness_unknown() -> tuple[str, str]:
+    worker = with_unit(node(5), ready_unit(REWRITE, None))
+    state = BUSY_SINGLE | {
+        "readiness_unknown": {REWRITE: {"count": 6, "since": at(-60)}}
+    }
+    return both(state, head_up(), worker)
+
+
+#: Every flag, the reading that raises it, and the long form's text for it.
+#: Each `**<label>:**` in heartbeat.py and cluster_heartbeat.py that is not a
+#: field must be here, so a new flag cannot reach the long form only.
+FLAG_CASES: dict[str, tuple[Callable[[], tuple[str, str]], str]] = {
+    "Idle power, busy task": (
+        lambda: both(BUSY_SINGLE | {"idle_power_since": at(-30)}, outlet=IDLE_OUTLET),
+        "⚠ **Idle power, busy task:**",
+    ),
+    "Overdue": (
+        lambda: both(BUSY_SINGLE | {"expect_by": at(-10)}),
+        "⚠ **Overdue:**",
+    ),
+    "Quiet log": (lambda: both(BUSY_SINGLE, log_age_min=30), "⚠ **Quiet log:**"),
+    "No state": (
+        lambda: both({k: v for k, v in BUSY_SINGLE.items() if k != "updated"}),
+        "⚠ **No state:**",
+    ),
+    "Stale state": (
+        lambda: both(BUSY_SINGLE | {"updated": at(-90)}),
+        "⚠ **Stale state:**",
+    ),
+    "Idle, no reason": (
+        lambda: both(BUSY_SINGLE | {"task": "idle"}),
+        "⚠ **Idle, no reason:**",
+    ),
+    "No ETA": (lambda: both(BUSY_SINGLE | {"eta": None}), "⚠ **No ETA:**"),
+    "Past ETA": (lambda: both(BUSY_SINGLE | {"eta": at(-10)}), "⚠ **Past ETA:**"),
+    "Loop expiring": (
+        lambda: both(BUSY_SINGLE | {"loop_armed_at": at(-6.5 * 1440)}),
+        "⚠ **Loop expiring:**",
+    ),
+    "Both video units enabled on the head": (
+        lambda: both(
+            BUSY_SINGLE,
+            video_head(("active", "enabled"), ("failed", "enabled")),
+            with_unit(node(5), unit_probe(REWRITE, "active")),
+        ),
+        "⚠ **Both video units enabled on the head:**",
+    ),
+    "Readiness probe unknown": (
+        _readiness_unknown,
+        "⚠ **Readiness probe unknown:**",
+    ),
+    "Unit not answering": (
+        lambda: both(BUSY_SINGLE, *ready_pair(READY_HUNG, active_min=21)),
+        "⚠ **Unit not answering:**",
+    ),
+    "Operator stop ended": (
+        lambda: both(
+            BUSY_SINGLE
+            | {"units_stopped": STOPPED | {"until": "2026-09-24T09:00:00-04:00"}},
+            head_up(),
+            stopped_worker(None),
+        ),
+        "⚠ **Operator stop ended:**",
+    ),
+    "Unit stopped *": (
+        lambda: both(
+            BUSY_SINGLE,
+            head_up(),
+            stopped_worker(
+                held_by(dict(BATCH_LOCK, started="2026-09-23T07:40:00-0400"))
+            ),
+        ),
+        "⚠ **Unit stopped 26 h:**",
+    ),
+    "Unit down": (
+        lambda: both(
+            BUSY_SINGLE,
+            head_up(),
+            with_unit(node(5), unit_probe(REWRITE, "failed", "failed")),
+        ),
+        "⚠ **Unit down:**",
+    ),
+    "Rewrites failing": (
+        lambda: both(BUSY_SINGLE, rewrites=_rewrites_failing()),
+        "⚠ **Rewrites failing:**",
+    ),
+    "Daily preflight failed": (
+        lambda: both(BUSY_SINGLE, _head(preflight="failed")),
+        "⚠ **Daily preflight failed:**",
+    ),
+    "Asymmetric": (
+        lambda: both(BUSY_SINGLE | {"single_node": None}, node(45), node(4), {}),
+        "**Asymmetric:**",
+    ),
+    "NVMe coalescing ON": (
+        lambda: both(BUSY_SINGLE, _head(nvme_coalescing=0x107)),
+        "**NVMe coalescing ON:** head (0x107)",
+    ),
+    "Disk critical": (
+        lambda: both(BUSY_SINGLE, worker=_worker(disk_free_gb=598.0)),
+        "**Disk critical:** worker below 600 GB free",
+    ),
+    "earlyoom down": (
+        lambda: both(BUSY_SINGLE, worker=_worker(earlyoom="inactive")),
+        "worker inactive — **DOWN, fix before the next launch**",
+    ),
+    "Node unreachable": (
+        lambda: both(BUSY_SINGLE, worker=hb.Node(reachable=False)),
+        "**worker** UNREACHABLE",
+    ),
+    "Link down": (
+        lambda: both(BUSY_SINGLE, _head(links_up=3, roce_active=3)),
+        "**link** 3/4 of 4 up (head/worker), RoCE 3/4 ACTIVE",
+    ),
+    "Link slow": (lambda: both(BUSY_SINGLE, rtt_ms=2.5), "RTT 2.50 ms"),
+    "Inlet sensor": (
+        lambda: both(BUSY_SINGLE, ambient_f=None, ambient_at=None),
+        "**inlet** n/a",
+    ),
+    # heartbeat.py's own disk flag: the M5 Max and the Ryzen
+    # (tests/test_heartbeat.py renders it through gather).
+    "Disk low": (
+        lambda: (
+            heartbeat_mod.format_disk(1.2e12, 4e12, "/models"),
+            "- ⚠ " + str(heartbeat_mod.disk_flag(1.2e12)),
+        ),
+        "under the 1,500 GB download floor",
+    ),
+}
+
+#: Labels that are fields, not flags.
+FIELD_LABELS = {
+    "Task",
+    "Timing",
+    "Changed",
+    "Sensors",
+    "Load",
+    "Disk",
+    "PRs",
+    "Serving",
+    "Units",
+    "Safety",
+    "*",  # numbered_field's f"**{label}:**"
+}
+
+
+def test_every_flag_in_the_scripts_has_a_case():
+    import re
+
+    found = set()
+    for name in ("heartbeat.py", "cluster_heartbeat.py"):
+        text = (SCRIPTS / name).read_text()
+        for label in re.findall(r"\*\*([A-Za-z{][^*\n]*?):\*\*", text):
+            found.add(re.sub(r"\{[^}]*\}", "*", label))
+    assert found - FIELD_LABELS == set(FLAG_CASES)
+
+
+@pytest.mark.parametrize("label", sorted(FLAG_CASES))
+def test_every_flag_of_the_long_form_is_in_the_compact_form(label):
+    build, in_full = FLAG_CASES[label]
+    full, compact = build()
+    assert in_full in full
+    head = label.removesuffix(" *")
+    assert f"- ⚠ **{head}" in compact
+    # Each ⚠ line of the long form is in the compact form, word for word.
+    for line in full.splitlines():
+        if line.startswith("- ⚠ "):
+            assert line in compact.splitlines()

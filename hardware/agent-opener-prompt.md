@@ -614,6 +614,7 @@ The heartbeat flags, and what each tick does about them:
 | **Loop expiring** | the loop job is six days old | arm a new `/loop`, then delete the old job |
 | **Unit down** (the DGX cluster) | an always-loaded unit (the head's video unit (FastWan #1559 or A14B #1592, whichever is enabled), and the rewrite LLM on the worker; `cluster_heartbeat.current`) is not off (see **Off on purpose** in the next column) and is failed, inactive or not installed; or it is `activating` and is in auto-restart, has restarted automatically, or has been activating for over 15 minutes. An `active` unit never warns here (see **Unit not answering**); the **Units:** line shows its restarts | read its journal; tell the operator; start it only on the operator's word (`scripts/videogen/README.md`). **Both video units enabled** is its own warning (#1592): tell the operator. **Off on purpose (#1620):** a unit whose `UnitFileState` is `disabled`, `masked` or `masked-runtime`, and whose `ActiveState` is `inactive` or `deactivating`, is off: no warning, and the power reason leaves it out. The **Units:** line shows its `UnitFileState`: "worker rewrite LLM (#1566) off (disabled)", and with no video unit enabled, "head FastWan (#1559) and A14B (#1592) off (disabled)". Off takes precedence over the operator stop below. Any other `UnitFileState` (`static`, `bad`, ...) and any other `ActiveState` reads and warns as usual, so a disabled unit that is `failed` warns. Take a unit off with `systemctl --user disable --now <unit>`; if it then reads `failed`, run `systemctl --user reset-failed <unit>`. A deleted unit file warns as "not installed" (with no video unit enabled, one warning per video unit). **Exception (#1574):** an `inactive` unit does not warn while a holder other than the unit has its node's claim (`machine_claim.py status --json` reads `held`, and the lock's `service` is not the unit) and the claim's `started` is less than 24 h old. The **Units:** line then reads "stopped (node held 3 h 20 min by <what>)". A two-node batch holds the claims only while its trials run, so the warning still shows from the stop through the server load, between batches, and after the last batch. Past 24 h a **Unit stopped** warning asks you to check that the run is alive. A `failed` unit always warns, and names the other holder: after a power loss the claims outlive the run and refuse the unit's start. A free node, a stale lock, the unit's own claim, a claim with no `started`, or a claim the heartbeat could not read still warns. **Operator stop (#1579):** while the `units_stopped` state key names an `inactive` unit and its `until` has not passed, the unit reads "stopped by the operator: <reason>, until <HH:MM>" (with the weekday when another New York day) with no ⚠; this takes precedence over the claim text. Set the key only on the operator's word, with the reason quoting it (the `--set` line is in "The heartbeat, on this machine"). Past `until`, a short **Operator stop ended** warning asks you to start the unit or extend the stop. The key never covers a `failed` unit, a unit that stopped with an error, or a unit that started again after the key was set |
 | **Unit not answering** (the DGX cluster) | an always-loaded unit is `active`, it became active more than 20 minutes ago (`ActiveEnterTimestamp`), and its server did not answer this tick. Answering means `GET http://127.0.0.1:<port>/v1/models` returns HTTP 200 and lists the unit's model, and `GET /health` returns HTTP 200 (the head's video unit (FastWan #1559 or A14B #1592, whichever is enabled): its arm block's port and `served_model_name`, FastWan :8040 from `fastwan-t2v`, A14B :8041 from `wan-t2v-4step`; the rewrite LLM: :8030, `qwen3.6-35b-a3b-nvfp4`). Answering does not prove the engine can generate: no request runs the model. The warning names why: no reply in 3 s, no connection, an HTTP code, another model on the port, or a failed health check. Inside the 20 minutes the server may still load the model (the #1566 unit took 537 s), and the **Units:** line reads "not answering yet (3 min)" with no ⚠. A read that is missing or garbled, a unit with no `ActiveEnterTimestamp`, or an arms file that cannot be read is "readiness unknown": one bad tick never alarms, but consecutive unknown reads for 1 h (6 ticks, tracked in `readiness_unknown`) raise **Readiness probe unknown** (#1588) | read its journal; check `nvidia-smi` and the port; tell the operator; restart it only on the operator's word (`scripts/videogen/README.md`) |
+| **Node unreachable**, **Link down**, **Link slow**, **Inlet sensor**, **earlyoom down** (the DGX cluster); **Disk low** (M5 Max, Ryzen) | a fault that the long form shows only in a sensor or disk line. The compact form drops those lines, so it flags the fault (operator, 2026-12-12) | read `--full`; fix it, or tell the operator |
 | **Rewrites failing** (the DGX cluster) | the latest make_clip rewrite in `clips.jsonl` failed, and at least 2 of the last 6 in 24 h did, so those clips used the raw prompt. One good rewrite clears it | check the rewrite unit, the fabric link, and `rewrite_reason` |
 
 "Idle power" does not use GPU utilization. Utilization reads 96% while a model
@@ -658,29 +659,45 @@ uv run python scripts/heartbeat.py            # M5 Max and Ryzen: renders, and r
 uv run python scripts/heartbeat.py --tick && uv run python scripts/cluster_heartbeat.py --dry-run   # the DGX cluster
 ```
 
-The script reads every field fresh and puts them in the operator's order:
+Add `--full` to either command for the long form (below).
+
+The script reads every field fresh. **The default is compact** (operator,
+2026-12-12: "Current task, how long it's been running, and only sensors that
+indicate 'idle' 'in use', and disk space. In general I'd just like it to be
+shorter."). Its fields, in this order:
 
 1. **The time**, bold, `YYYY-MM-DD HH:MM`, from this machine's `date`, with
    the machine's name.
-2. **Task:** the current task (issue, model slug, progress) and what is on
-   the GPU, or `idle: <reason>`. **Timing** follows it: when the task started
-   and its ETA, from `started_at` and `eta`. Any flag follows at once; a
-   missing or passed ETA is a flag.
-3. **Sensors:** power in watts (the GPU or SoC, and the outlet or input where
-   the machine has one), temperature, fans, and CPU busy. **No GPU
-   utilization.** On the DGX cluster the wall-outlet reading is the most
-   accurate measure of load, so it is always in the heartbeat when it can be
-   read.
-4. **Disk:** free space in GB and as a percentage, and the machine's
-   threshold.
-5. **PRs:** every open PR, with its merge state and auto-merge.
-6. **Next:** the next task, and why it is next. Write `next` as a list when
-   it holds more than one item; the script numbers it.
-7. **Needs you:** each action the operator takes outside chat (a gate, a
-   token, a `sudo` step), numbered, with its issue; or "none". Keep
-   these out of `next` (#1614).
-8. **Questions for you:** each decision the operator answers in chat (a
-   download, a GPU go), numbered, with its issue; or "none".
+2. **Task:** the current task (issue, model slug, progress), or
+   `idle: <reason>`. On the same line: how long it has run (from
+   `started_at`) and its ETA (from `eta`), with the weekday when the ETA is
+   not today.
+3. **Load:** each node idle or in use, with the one number that decides it:
+   the outlet's 30-min peak where a plug reads (the DGX cluster), else the
+   GPU or SoC watts. A single-Spark task (`single_node`) says so. **No GPU
+   utilization.**
+4. **Disk:** free space in GB per node. The percentage shows only under the
+   machine's threshold.
+5. **Flags**, one line each, with a ⚠. The compact form shows every flag of
+   the long form. It also flags a fault that the long form shows only in a
+   sensor line: an unreachable node, a link down or slow, a silent inlet
+   sensor, a disk under its threshold, earlyoom down. A missing or passed ETA
+   is a flag. No flag, no line.
+6. **Needs you:** each action the operator takes outside chat (a gate, a
+   token, a `sudo` step), numbered, with its issue. Only when there is one.
+   Keep these out of `next` (#1614).
+7. **Questions:** each decision the operator answers in chat (a download, a
+   GPU go), numbered, with its issue. Only when there is one.
+
+**The long form (`--full`)** has the sensor book: the time; **Task:** with
+what is on the GPU, and **Timing:** (start and ETA); each **Changed:** note;
+**Sensors:** power in watts (the GPU or SoC, and the outlet or input where
+the machine has one), temperature, fans, and CPU busy, with the link and the
+inlet on the DGX cluster; **Disk:** in GB and as a percentage; **PRs:**
+every open PR, with its merge state and auto-merge; **Next:** the next task
+and why (write `next` as a list when it holds more than one item; the script
+numbers it); **Needs you:** and **Questions for you:**, "none" when empty.
+`notes` and `next` stay in the state file for it.
 
 The output ends with a signature line, `-- heartbeat <hash> · scripts/...`.
 The hash covers the body. **A Stop hook checks it:** `scripts/heartbeat_gate.py`
@@ -956,7 +973,8 @@ the operator's working laptop.
 
 **The heartbeat, on this machine:** `scripts/heartbeat.py` reads the exporter
 on this machine (via `scripts/mac_dash.py`): SoC and input watts, GPU and CPU
-°C, both fans, and CPU busy from `top`. The disk is `/Volumes/Models`. Do not
+°C, both fans, and CPU busy from `top`. The compact **Load** uses the SoC
+watts; `--full` shows the rest. The disk is `/Volumes/Models`. Do not
 quote the monitor app's CSVs under `~/Library/Logs/monitor/`: they stopped
 updating on 2026-09-14.
 
@@ -1290,14 +1308,17 @@ apply.
 
 ### The heartbeat, on this machine
 
-`cluster_heartbeat.py` renders the §3a fields for both nodes: GPU watts, °C,
+`cluster_heartbeat.py` renders the compact §3a fields for both nodes by
+default: **Load** from each Spark's outlet 30-min peak against the 90 W
+`OUTLET_IDLE_W` line (GPU watts where a plug gives no reading), free disk
+per node, and every flag. `--full` has the sensor book: GPU watts, °C,
 fan RPM and `MemAvailable` per node; the outlet watts for each Spark and the
 pair (Home Assistant plugs via `scripts/dgx_metrics.py`; idle about 45 W each,
 a two-node run peaked at 186.8 W and 193.8 W); the link (cabled interfaces up,
 RoCE ACTIVE, RTT); disk per node against the 600 GB line; `earlyoom` per node.
 Fan RPM is missing on node B until a MOK-signed `nvfanread` is installed there
 (`evanwtf/dgx-spark-fan-override#14`); "fan n/a" on the worker is expected.
-A **Units:** line gives the state of each always-loaded unit (the head's video unit (FastWan #1559 or A14B #1592, whichever is enabled);
+In `--full`, a **Units:** line gives the state of each always-loaded unit (the head's video unit (FastWan #1559 or A14B #1592, whichever is enabled);
 the rewrite LLM on the worker, #1566) and the make_clip rewrites
 of the last 24 h ("rewrites in 24 h: 3 ok, 0 failed"). The power reason names
 what an idle node serves, or why it does not. A unit that is `disabled`, `masked` or
@@ -1366,7 +1387,7 @@ a `failed` unit, a unit whose `Result` is not `success`, or a unit that
 started again after `set_at`: each warns as before. A unit the key does
 not name warns as before. When every named unit that the heartbeat reports
 is `active` and became active after `set_at`, the timer run drops the key
-and says so once under **Changed**. To end the stop early:
+and says so once in `notes` (**Changed** in `--full`). To end the stop early:
 `--set '{"units_stopped": null}'`.
 **Asymmetry between the nodes is a finding**: one GPU busy while the other
 idles means the split is not doing what you think. A node that serves an
@@ -1492,8 +1513,8 @@ AppArmor confinement).
 
 **The heartbeat, on this machine:** `scripts/heartbeat.py` reads `nvidia-smi`
 (GPU watts, °C, fan %), the `k10temp` CPU sensor, and CPU busy from
-`/proc/stat`. There is no outlet meter: the GPU figure is the power number,
-about 20 W idle. The disk is `~`.
+`/proc/stat`. There is no outlet meter: the GPU figure is the power number
+(the compact **Load**), about 20 W idle. The disk is `~`.
 
 **Measurement, on this machine:** `thermals.py` samples live and keeps no
 history, so start a sampler with the run and summarize it over the run's

@@ -30,7 +30,8 @@ it with `--set`):
 
 Format: §3a of hardware/agent-opener-prompt.md -- the same field order and the
 same stall flags as the single-node `scripts/heartbeat.py`, with both nodes in
-the sensors and disk fields. The peer's address is taken from the command line
+the load and disk fields. The default is compact (operator, 2026-12-12:
+"In general I'd just like it to be shorter"); `--full` adds every sensor. The peer's address is taken from the command line
 and never printed: the repo is public, and the text once went to a public issue.
 """
 
@@ -1724,6 +1725,216 @@ def inlet_line(
     )
 
 
+def _pair(head: Node, worker: Node) -> tuple[tuple[str, Node], ...]:
+    return (("head", head), ("worker", worker))
+
+
+def earlyoom_flag(head: Node, worker: Node) -> str | None:
+    """The compact form's flag for earlyoom not active on a reachable node.
+    The long form says it on its **Safety:** line."""
+    down = [
+        f"{name} {n.earlyoom or 'unknown'}"
+        for name, n in _pair(head, worker)
+        if n.reachable and n.earlyoom != "active"
+    ]
+    if not down:
+        return None
+    return f"**earlyoom down:** {', '.join(down)}. Fix it before the next launch."
+
+
+def nvme_flag(head: Node, worker: Node) -> str | None:
+    on = [
+        f"{name} ({n.nvme_coalescing:#x})"
+        for name, n in _pair(head, worker)
+        if n.reachable and n.nvme_coalescing
+    ]
+    if not on:
+        return None
+    return (
+        f"**NVMe coalescing ON:** {' and '.join(on)}. It should read 0: re-mask"
+        " the service (docs/dgx-spark-nvme-coalescing.md, #884)."
+    )
+
+
+def disk_critical_flag(head: Node, worker: Node) -> str | None:
+    low = [name for name, n in _pair(head, worker) if disk_critical(n)]
+    if not low:
+        return None
+    return (
+        f"**Disk critical:** {' and '.join(low)} below {DISK_CRITICAL_GB} GB free."
+        " No download or copy until space is freed (#697)."
+    )
+
+
+def cluster_alerts(
+    now: dt.datetime,
+    head: Node,
+    worker: Node,
+    outlet: Mapping[str, float | None],
+    state: dict[str, Any],
+    log_age_min: float | None,
+    rewrites: RewriteShare | None,
+    stop: OperatorStop | None,
+) -> list[str]:
+    """The ⚠ lines of the long form. The compact form shows each of them too."""
+    return (
+        hb.flags(
+            state,
+            now,
+            gpu_idle=pair_idle(outlet, head, worker),
+            log_age_min=log_age_min,
+            stale_min=STALE_NOTES_MIN,
+        )
+        + unit_alerts(head, worker, now, stop)
+        + readiness_unknown_alerts(state, head, worker, now)
+        + [a for a in [rewrite_alert(rewrites), preflight_alert(head)] if a]
+    )
+
+
+#: The fabric RTT contract (opener §10, step 2b): ms.
+RTT_MAX_MS = 2.0
+
+
+def sensor_flags(
+    now: dt.datetime,
+    head: Node,
+    worker: Node,
+    rtt_ms: float | None,
+    occupant: str,
+    state: dict[str, Any],
+    ambient_f: float | None,
+    ambient_at: dt.datetime | None,
+) -> list[str]:
+    """What the long form's sensor lines show as a fault, as compact flags:
+    an unreachable node, a link down or slow, an asymmetric pair, and a
+    silent or possibly stale inlet sensor. The compact form drops those
+    lines (operator, 2026-12-12), so a fault in them must not drop too."""
+    out = [
+        f"**Node unreachable:** the {name}'s probe failed; its sensors, disk"
+        " and units are unknown."
+        for name, n in _pair(head, worker)
+        if not n.reachable
+    ]
+    down = []
+    for name, n in _pair(head, worker):
+        total = n.links_total or len(FABRIC_IFACES)
+        if not n.reachable:
+            continue
+        if n.links_up is not None and n.links_up < total:
+            down.append(f"{name} {n.links_up}/{total} up")
+        if n.roce_active is not None and n.roce_active < total:
+            down.append(f"{name} RoCE {n.roce_active}/{total} ACTIVE")
+    if head.reachable and worker.reachable and rtt_ms is None:
+        down.append("no fabric ping reply")
+    if down:
+        out.append(f"**Link down:** {', '.join(down)}.")
+    elif rtt_ms is not None and rtt_ms > RTT_MAX_MS:
+        out.append(
+            f"**Link slow:** fabric RTT {rtt_ms:.2f} ms, over the"
+            f" {RTT_MAX_MS:.0f} ms contract. Take a 30-ping sample."
+        )
+    reason = power_reason(head, worker, occupant, state.get("single_node"), now)
+    if reason.startswith("**Asymmetric:**"):
+        out.append(reason)
+    line = inlet_line(ambient_f, head, worker, ambient_at, now)
+    if ambient_f is None or "possibly stale" in line:
+        out.append(
+            "**Inlet sensor:** " + line.removeprefix("**inlet** ").split(";")[0] + "."
+        )
+    return out
+
+
+def node_load(name: str, n: Node, peak_w: float | None) -> str:
+    """'head in use (136 W)': the node's outlet 30-min peak against
+    OUTLET_IDLE_W where its plug reads (operator, 2026-10-22), else its GPU
+    watts against the idle floor."""
+    if not n.reachable:
+        return f"{name} unreachable"
+    if peak_w is not None:
+        return (
+            f"{name} {'idle' if peak_w <= OUTLET_IDLE_W else 'in use'} ({peak_w:.0f} W)"
+        )
+    if n.power_w is not None:
+        word = "idle" if _idle(n.power_w) else "in use"
+        return f"{name} {word} (GPU {n.power_w:.0f} W)"
+    return f"{name} n/a"
+
+
+def load_line(
+    head: Node,
+    worker: Node,
+    outlet: Mapping[str, float | None],
+    single: object = None,
+) -> str:
+    """The compact **Load:** field: each node idle or in use."""
+    line = " · ".join(
+        (
+            node_load("head", head, outlet.get("wall_peak_w")),
+            node_load("worker", worker, outlet.get("worker_wall_peak_w")),
+        )
+    )
+    return line + (" (single-Spark task)" if single else "")
+
+
+def compact_disk(name: str, n: Node) -> str:
+    """Free GB; the percentage only under DISK_CRITICAL_GB (2026-12-12)."""
+    if not n.reachable or n.disk_free_gb is None:
+        return f"{name} n/a"
+    pct = (
+        f" ({100 * n.disk_free_gb / n.disk_total_gb:.0f}% free)"
+        if disk_critical(n) and n.disk_total_gb
+        else ""
+    )
+    return f"{name} {n.disk_free_gb:,.0f} GB{pct}"
+
+
+def render_compact(
+    now: dt.datetime,
+    head: Node,
+    worker: Node,
+    rtt_ms: float | None,
+    outlet: dict[str, float | None],
+    occupant: str,
+    state: dict[str, Any],
+    serving: str | None = None,
+    prs: str = "n/a",
+    log_age_min: float | None = None,
+    ambient_f: float | None = None,
+    rewrites: RewriteShare | None = None,
+    ambient_at: dt.datetime | None = None,
+) -> str:
+    """The compact body, the default (operator, 2026-12-12). Pure. It takes
+    `render`'s arguments; it shows no serving metrics and no PRs.
+
+    Every ⚠ of the long form, and every warning on its Safety, NVMe and
+    disk lines, is a flag here, and so is each fault the long form shows only
+    in its sensor lines (`sensor_flags`)."""
+    stop = operator_stop(state, now)
+    alerts = cluster_alerts(
+        now, head, worker, outlet, state, log_age_min, rewrites, stop
+    )
+    alerts += [
+        a
+        for a in (
+            earlyoom_flag(head, worker),
+            nvme_flag(head, worker),
+            disk_critical_flag(head, worker),
+        )
+        if a
+    ]
+    alerts += sensor_flags(
+        now, head, worker, rtt_ms, occupant, state, ambient_f, ambient_at
+    )
+    return hb.render_compact(
+        now,
+        "DGX cluster",
+        state,
+        load=load_line(head, worker, outlet, state.get("single_node")),
+        disk=" · ".join(compact_disk(n, x) for n, x in _pair(head, worker)),
+        alerts=alerts,
+    )
+
+
 def render(
     now: dt.datetime,
     head: Node,
@@ -1739,7 +1950,7 @@ def render(
     rewrites: RewriteShare | None = None,
     ambient_at: dt.datetime | None = None,
 ) -> str:
-    """The heartbeat body, in the operator's field order. Pure."""
+    """The long heartbeat body (`--full`), in the operator's field order. Pure."""
     hw, ww = outlet.get("wall_w"), outlet.get("worker_wall_w")
     pair = None if hw is None or ww is None else hw + ww
     ups = [n.links_up for n in (head, worker)]
@@ -1775,41 +1986,19 @@ def render(
         f"**Safety:** earlyoom: {', '.join(eo)}"
         + (" — **DOWN, fix before the next launch**." if down else ".")
     )
-    on = [
-        f"{name} ({n.nvme_coalescing:#x})"
-        for name, n in (("head", head), ("worker", worker))
-        if n.reachable and n.nvme_coalescing
+    extra += [
+        a for a in (nvme_flag(head, worker), disk_critical_flag(head, worker)) if a
     ]
-    if on:
-        extra.append(
-            f"**NVMe coalescing ON:** {' and '.join(on)}. It should read 0: re-mask"
-            " the service (docs/dgx-spark-nvme-coalescing.md, #884)."
-        )
-    low = [name for name, n in (("head", head), ("worker", worker)) if disk_critical(n)]
-    if low:
-        extra.append(
-            f"**Disk critical:** {' and '.join(low)} below {DISK_CRITICAL_GB} GB free."
-            " No download or copy until space is freed (#697)."
-        )
     body = hb.render(
         now,
         "DGX cluster",
         state,
         sensors=sensors,
-        disk=" · ".join(
-            node_disk(n, x) for n, x in (("head", head), ("worker", worker))
-        ),
+        disk=" · ".join(node_disk(n, x) for n, x in _pair(head, worker)),
         prs=prs,
-        alerts=hb.flags(
-            state,
-            now,
-            gpu_idle=pair_idle(outlet, head, worker),
-            log_age_min=log_age_min,
-            stale_min=STALE_NOTES_MIN,
-        )
-        + unit_alerts(head, worker, now, stop)
-        + readiness_unknown_alerts(state, head, worker, now)
-        + [a for a in [rewrite_alert(rewrites), preflight_alert(head)] if a],
+        alerts=cluster_alerts(
+            now, head, worker, outlet, state, log_age_min, rewrites, stop
+        ),
         extra=extra,
         on_gpu=occupant,
     )
@@ -1852,9 +2041,14 @@ minutes_since = hb.minutes_since
 
 
 def gather(
-    peer: str, rtt_target: str, state: dict[str, Any], dry_run: bool = False
+    peer: str,
+    rtt_target: str,
+    state: dict[str, Any],
+    dry_run: bool = False,
+    full: bool = False,
 ) -> tuple[str, dict[str, Any]]:
-    """Read both nodes; return the body and the bookkeeping to record."""
+    """Read both nodes; return the body (compact unless `full`) and the
+    bookkeeping to record. The bookkeeping is the same for both forms."""
     import dgx_metrics  # gcx transport; imported here so tests need no token
 
     now = dt.datetime.now().astimezone()
@@ -1873,7 +2067,7 @@ def gather(
         inlet = None
     ambient_f, ambient_at = (None, None) if inlet is None else inlet
     serving = None
-    if state.get("serving_model"):
+    if full and state.get("serving_model"):
         try:
             snap = dgx_metrics.snapshot(state["serving_model"])
             serving = dgx_metrics.format_line(snap).removeprefix("vLLM: ")
@@ -1913,7 +2107,7 @@ def gather(
             ),
         ]
         book_keys.append("units_stopped")
-    body = render(
+    body = (render if full else render_compact)(
         now,
         head,
         worker,
@@ -1922,7 +2116,7 @@ def gather(
         occupant,
         merged,
         serving,
-        prs=hb.format_prs(hb.read_prs(), now),
+        prs=hb.format_prs(hb.read_prs(), now) if full else "n/a",
         log_age_min=hb.log_age(state, now),  # a log on the head; not the client's
         ambient_f=ambient_f,
         ambient_at=ambient_at,
@@ -1941,6 +2135,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     ap.add_argument("--state", type=pathlib.Path, default=STATE_PATH)
     ap.add_argument("--dry-run", action="store_true", help="print; record nothing")
+    ap.add_argument(
+        "--full", action="store_true", help="the long form, with every sensor"
+    )
     ap.add_argument(
         "--set",
         metavar="JSON",
@@ -1972,7 +2169,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     state = read_state(args.state)
-    body, book = gather(args.peer, args.rtt_target, state, args.dry_run)
+    body, book = gather(args.peer, args.rtt_target, state, args.dry_run, args.full)
     if not args.dry_run:
         now = dt.datetime.now().astimezone()
         # Compare and drop inside write_state's lock (#1595): a --set made

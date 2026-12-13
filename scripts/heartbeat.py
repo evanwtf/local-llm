@@ -1,8 +1,20 @@
 """Render the 30-minute operator heartbeat, and flag a session that stopped working.
 
 The operator reads one heartbeat every 30 minutes from each machine
-(hardware/agent-opener-prompt.md, §3a). It carries these fields, in this order
-(operator, 2026-09-30):
+(hardware/agent-opener-prompt.md, §3a). It is compact by default (operator,
+2026-12-12: "Current task, how long it's been running, and only sensors that
+indicate 'idle' 'in use', and disk space. In general I'd just like it to be
+shorter."):
+
+    1. the time, from this machine's clock
+    2. the task, how long it has run, and its ETA, on one line
+    3. load: idle or in use, with the one number that decides it
+    4. free disk in GB (the percentage only under the threshold)
+    5. every flag, one line each, with a ⚠
+    6. what needs the operator, and questions, only when there are any
+
+`--full` gives the long form, with every sensor. It carries these fields, in
+this order (operator, 2026-09-30):
 
     1. the time, from this machine's clock
     2. the current task, if any, and its timing: when it started, its ETA
@@ -70,6 +82,8 @@ Modes:
 
     heartbeat.py                 render, print, record heartbeat_at and tick_at
     heartbeat.py --dry-run       render and print; record nothing
+    heartbeat.py --full          the long form, with every sensor (with or
+                                 without --dry-run)
     heartbeat.py --set JSON      merge JSON into the state file
     heartbeat.py --armed         record loop_armed_at and tick_at (step 0)
     heartbeat.py --tick          record tick_at only (the cluster's tick)
@@ -397,6 +411,36 @@ def format_disk(
     return f"{free_b / 1e9:,.0f} GB{pct} on {where}{below}"
 
 
+def format_load(kind: str, s: Sensors) -> str:
+    """'in use (SoC 42 W)' or 'idle (GPU 21 W)': the compact Load field."""
+    if s.gpu_w is None:
+        return f"n/a ({s.gpu_label} power not read)"
+    word = "idle" if gpu_is_idle(kind, s.gpu_w) else "in use"
+    return f"{word} ({s.gpu_label} {s.gpu_w:.0f} W)"
+
+
+def compact_disk(
+    free_b: float | None, total_b: float | None, floor_gb: float = DOWNLOAD_FLOOR_GB
+) -> str:
+    """Free GB; the percentage only under `floor_gb` (operator, 2026-12-12)."""
+    if free_b is None:
+        return "n/a"
+    low = bool(total_b) and free_b / 1e9 < floor_gb
+    pct = f" ({100 * free_b / total_b:.0f}% free)" if low and total_b else ""
+    return f"{free_b / 1e9:,.0f} GB{pct}"
+
+
+def disk_flag(free_b: float | None, floor_gb: float = DOWNLOAD_FLOOR_GB) -> str | None:
+    """The compact form's flag for free space under the download floor. The
+    long form says it on its Disk line."""
+    if free_b is None or free_b / 1e9 >= floor_gb:
+        return None
+    return (
+        f"**Disk low:** {free_b / 1e9:,.0f} GB free, under the {floor_gb:,.0f} GB"
+        " download floor. No downloads (opener §2)."
+    )
+
+
 #: Check outcomes that count as a failure, for a CheckRun's `conclusion` or a
 #: StatusContext's `state`.
 _CHECK_FAILED = frozenset(
@@ -657,6 +701,44 @@ def format_timing(state: dict[str, Any], now: dt.datetime) -> str:
     return " · ".join(parts)
 
 
+def _hm(minutes: float) -> str:
+    """'5h 14m', or '14m' under an hour: the compact form's span."""
+    m = round(abs(minutes))
+    return f"{m // 60}h {m % 60}m" if m >= 60 else f"{m}m"
+
+
+def _when(stamp: str | None, now: dt.datetime) -> str | None:
+    """HH:MM in `now`'s zone; with the weekday when another day of the week
+    within 6 days, else with the date."""
+    if not stamp:
+        return None
+    try:
+        t = dt.datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        return None
+    t = t.astimezone(now.tzinfo)
+    if t.date() == now.date():
+        return t.strftime("%H:%M")
+    if abs((t.date() - now.date()).days) < 7:
+        return t.strftime("%a %H:%M")
+    return t.strftime("%Y-%m-%d %H:%M")
+
+
+def format_running(state: dict[str, Any], now: dt.datetime) -> str:
+    """' · running 5h 14m · ETA Sun 06:30', or '' when neither is recorded.
+    A missing or passed ETA is a flag, so this part says nothing about it."""
+    parts = []
+    ago = minutes_since(state.get("started_at"), now)
+    if ago is not None:
+        parts.append(f"running {_hm(ago)}")
+    eta = _when(state.get("eta"), now)
+    if eta is not None:
+        parts.append(f"ETA {eta}")
+    return "".join(f" · {p}" for p in parts)
+
+
 SIGNATURE = re.compile(
     r"^-- heartbeat ([0-9a-f]{8}) · (scripts/(?:cluster_)?heartbeat\.py)\b.*$",
     re.MULTILINE,
@@ -710,11 +792,8 @@ def render(
     extra: list[str] | None = None,
     on_gpu: str | None = None,
 ) -> str:
-    """The heartbeat body, in the operator's field order. Pure."""
-    issue = state.get("issue")
-    task = str(state.get("task") or "idle")
-    if issue and f"#{issue}" not in task:
-        task += f" (#{issue})"
+    """The long heartbeat body (`--full`), in the operator's field order. Pure."""
+    task = task_text(state)
     if on_gpu:
         task += f" · on GPU: {on_gpu}"
     lines = [f"**{now.strftime('%Y-%m-%d %H:%M')}** — {machine}", ""]
@@ -731,6 +810,48 @@ def render(
     lines += numbered_field("Needs you", state.get("needs_you"), "none")
     lines += numbered_field("Questions for you", state.get("questions"), "none")
     return "\n".join(lines)
+
+
+def task_text(state: dict[str, Any]) -> str:
+    """The task, with its issue when the text does not name it."""
+    issue = state.get("issue")
+    task = str(state.get("task") or "idle")
+    if issue and f"#{issue}" not in task:
+        task += f" (#{issue})"
+    return task
+
+
+def render_compact(
+    now: dt.datetime,
+    machine: str,
+    state: dict[str, Any],
+    *,
+    load: str,
+    disk: str,
+    alerts: list[str],
+) -> str:
+    """The compact heartbeat body, the default (operator, 2026-12-12). Pure.
+
+    The time, the task with how long it has run and its ETA, idle or in use,
+    free disk, then every flag the long form raises, and the operator's asks
+    only when there are any. `notes`, `next` and the PRs stay in `--full`.
+    """
+    lines = [f"**{now.strftime('%Y-%m-%d %H:%M')}** — {machine}", ""]
+    lines.append(f"- **Task:** {task_text(state)}{format_running(state, now)}")
+    lines.append(f"- **Load:** {load}")
+    lines.append(f"- **Disk:** {disk}")
+    lines += [f"- ⚠ {a}" for a in alerts]
+    for key, label in (("needs_you", "Needs you"), ("questions", "Questions")):
+        if asks(state.get(key)):
+            lines += numbered_field(label, state.get(key), "")
+    return "\n".join(lines)
+
+
+def asks(value: Any) -> bool:
+    """True when a numbered field holds at least one item."""
+    if isinstance(value, (list, tuple)):
+        return any(str(v).strip() for v in value)
+    return bool(str(value or "").strip())
 
 
 def numbered_field(label: str, value: Any, empty: str) -> list[str]:
@@ -773,15 +894,27 @@ def disk_path(kind: str) -> pathlib.Path:
 
 
 def gather(
-    kind: str, state: dict[str, Any], now: dt.datetime
+    kind: str, state: dict[str, Any], now: dt.datetime, full: bool = False
 ) -> tuple[str, dict[str, Any]]:
-    """Read the machine; return the body and the bookkeeping to record."""
+    """Read the machine; return the body (compact unless `full`) and the
+    bookkeeping to record."""
     s = read_mac() if kind == "mac" else read_nvidia()
     gpu_idle = None if s.gpu_w is None else gpu_is_idle(kind, s.gpu_w)
     book = idle_power_updates(state, gpu_idle, now)
     merged = state | book
     where = disk_path(kind)
     usage = shutil.disk_usage(where)
+    alerts = flags(merged, now, gpu_idle=gpu_idle, log_age_min=log_age(state, now))
+    if not full:
+        low = disk_flag(usage.free)
+        return render_compact(
+            now,
+            MACHINE_NAMES[kind],
+            merged,
+            load=format_load(kind, s),
+            disk=compact_disk(usage.free, usage.total),
+            alerts=alerts + ([low] if low else []),
+        ), book
     body = render(
         now,
         MACHINE_NAMES[kind],
@@ -789,7 +922,7 @@ def gather(
         sensors=[format_sensors(s)],
         disk=format_disk(usage.free, usage.total, str(where)),
         prs=format_prs(read_prs(), now),
-        alerts=flags(merged, now, gpu_idle=gpu_idle, log_age_min=log_age(state, now)),
+        alerts=alerts,
     )
     return body, book
 
@@ -830,6 +963,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="mac" if platform.system() == "Darwin" else "nvidia",
     )
     ap.add_argument("--dry-run", action="store_true", help="print; record nothing")
+    ap.add_argument(
+        "--full", action="store_true", help="the long form, with every sensor"
+    )
     ap.add_argument("--set", metavar="JSON", help="merge a JSON object into the state")
     ap.add_argument("--tick", action="store_true", help="record tick_at and exit")
     ap.add_argument(
@@ -894,7 +1030,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     state = read_state(args.state)
-    body, book = gather(args.platform, state, now)
+    body, book = gather(args.platform, state, now, args.full)
     logger.info("%s", sign(body, "scripts/heartbeat.py"))
     if not args.dry_run:
         write_state(
