@@ -1029,9 +1029,9 @@ NCCL, Ray and engine configuration must name **all** the fabric interfaces and
 ### Step 0, on this machine: the timer and the tick
 
 **A `systemd --user` timer keeps the sensor book fresh; it posts nowhere.**
-`local-llm-cluster-heartbeat.timer` runs `scripts/cluster_heartbeat.py` at
+`local-llm-cluster-heartbeat.timer` runs `scripts/cluster_heartbeat.py --full` at
 :07 and :37. It reads every field fresh on both nodes and records the readings
-in `~/.local-llm-bench/heartbeat.json`.
+in `~/.local-llm-bench/heartbeat.json`. The journal keeps the full form.
 
 ```sh
 systemctl --user is-enabled local-llm-cluster-heartbeat.timer   # install steps are in the unit file

@@ -3140,3 +3140,13 @@ def test_every_flag_of_the_long_form_is_in_the_compact_form(label):
     for line in full.splitlines():
         if line.startswith("- ⚠ "):
             assert line in compact.splitlines()
+
+
+def test_the_timer_keeps_the_full_form_in_the_journal():
+    """The chat heartbeat is compact; the timer's journal is the only
+    long-term record of the sensor book, so it runs with --full."""
+    unit = (
+        SCRIPTS.parent / "systemd" / "local-llm-cluster-heartbeat.service"
+    ).read_text()
+    [start] = [ln for ln in unit.splitlines() if ln.startswith("ExecStart=")]
+    assert start.endswith("scripts/cluster_heartbeat.py --full")
