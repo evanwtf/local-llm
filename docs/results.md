@@ -59,7 +59,7 @@ other is telling you something.
 
 ### Cortex-X925-128GB-GB10
 
-*Generated from `hardware/Cortex-X925-128GB-GB10/results.jsonl` — 5626 rows, sha256 ae19bfbcd81c.*
+*Generated from `hardware/Cortex-X925-128GB-GB10/results.jsonl` — 5842 rows, sha256 5b0e5526e113.*
 
 #### Every stack measured under OpenCode
 
@@ -69,18 +69,19 @@ other is telling you something.
 |---|---|---|---|---|---|---|
 | qwen435ba3bfp8tfmiaainothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.4.6) | 30/30 | 26s | 49s | 2.0x | 1.5x | 5.8x |
 | inkling2mininvfp4dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.0) | 30/30 | 26s | 44s | 2.0x | 1.4x | 5.2x |
+| inkling2mininvfp4dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.15 python=3.14.11) | 90/90 | 27s | 52s | 2.9x | 2.3x | 6.5x |
 | qwen36a3bsglangdgx | 90/90 | 28s | 136s | 4.5x | 3.1x | 17.3x |
 | qwen36a3bsglangfmrcdgx @ Ryzen9-7900X-32GB+image | 89/89 | 30s | 207s | 11.3x | 2.7x | 25.5x |
 | nemotron35ltf1011c262rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.19.0) | 30/30 | 34s | 236s | 16.5x | 2.5x | 22.7x |
 | qwen36a3bsglang1017dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.2) | 30/30 | 35s | 148s | 3.0x | 1.9x | 10.9x |
 | qwen36a3bnvfp4dgx | 379/402 | 35s | 318s | 23.4x | 3.8x | 31.5x |
 | qwen38fnfp4localtfnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.1 uv=0.13.4) | 30/30 | 37s | 191s | 6.4x | 1.6x | 14.8x |
-| glm53fexl325dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 30/30 | 38s | 88s | 2.6x | 1.8x | 7.3x |
+| glm53fexl325dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 30/30 | 38s | 88s | 2.6x | 1.8x | 7.3x |
 | qwen36a3bnvfp4fmrcdgx @ Corei3-7100-16GB | 82/89 | 39s | 104s | 3.9x | 2.5x | 7.9x |
 | qwen36a3bsglangfmrcdgx @ Corei3-7100-16GB | 89/90 | 39s | 226s | 12.9x | 2.7x | 19.2x |
 | qwen38fnfp4localnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.32 uv=0.13.1 python=3.14.8 ripgrep=15.2.0) | 30/30 | 40s | 229s | 5.3x | 1.7x | 14.6x |
 | qwen36a3bsglangrcdgx @ Corei3-7100-16GB | 89/89 | 41s | 158s | 6.7x | 2.9x | 12.7x |
-| inkling2mininvfp4dflash2tfnative142rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 30/30 | 43s | 68s | 2.0x | 1.4x | 3.6x |
+| inkling2mininvfp4dflash2tfnative142rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 30/30 | 43s | 68s | 2.0x | 1.4x | 3.6x |
 | nemotron35ltf1011c262rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.29) | 30/30 | 44s | 191s | 6.7x | 2.1x | 16.9x |
 | qwen3827bsglangdflash2nothinkdgx | 90/90 | 44s | 279s | 12.0x | 3.5x | 22.0x |
 | qwen36a3bnvfp4vllm032dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.3) | 30/30 | 46s | 100s | 2.2x | 1.6x | 5.9x |
@@ -158,8 +159,9 @@ Excision tasks only; `script-*` excluded because they are a different class.
 
 | stack | passed | median | worst | spread (worst task) | spread (typical task) | range (all tasks) |
 |---|---|---|---|---|---|---|
-| inkling2mininvfp4dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 20/21 | 114s | 308s | 1.7x | 1.3x | 20.6x |
-| glm53fexl325dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 21/21 | 193s | 573s | 2.8x | 1.6x | 33.7x |
+| inkling2mininvfp4dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 20/21 | 114s | 308s | 1.7x | 1.3x | 20.6x |
+| inkling2mininvfp4dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.15 python=3.14.11) | 63/63 | 129s | 389s | 2.0x | 1.8x | 27.8x |
+| glm53fexl325dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 21/21 | 193s | 573s | 2.8x | 1.6x | 33.7x |
 | qwen36a3bsglang1017dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.2) | 21/21 | 219s | 817s | 1.9x | 1.7x | 41.0x |
 | nemotron35lvllm262rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.19.0) | 3/7 | 238s | 330s | — | — | 10.9x |
 | nemotron35ltf1011c262rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.29) | 18/21 | 243s | 586s | 2.7x | 1.5x | 41.9x |
@@ -176,7 +178,7 @@ Excision tasks only; `script-*` excluded because they are a different class.
 | qwen3827bsglangdflash2nothink1017dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.0 uv=0.13.3) | 20/21 | 500s | 1432s | 5.9x | 1.8x | 24.8x |
 | qwen3827bnvfp4headsglangdflash2nothink1021dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.4) | 20/21 | 518s | 1463s | 2.4x | 1.6x | 38.9x |
 | comet60bnvfp4mtpnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.32 uv=0.13.1 python=3.14.8 ripgrep=15.2.0) | 19/21 | 543s | 1532s | 1.9x | 1.2x | 72.9x |
-| qwen435ba3bfp8tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 21/21 | 577s | 1315s | 2.5x | 1.5x | 22.3x |
+| qwen435ba3bfp8tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 21/21 | 577s | 1315s | 2.5x | 1.5x | 22.3x |
 | qwen38fnq3nothinkkv8b11700rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.31) | 12/14 | 639s | 1661s | 1.5x | 1.2x | 19.0x |
 | qwen435ba3bfp8tfmiaainothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.0 uv=0.13.13) | 10/14 | 854s | 1570s | 3.4x | 1.6x | 136.6x |
 
@@ -190,16 +192,17 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 
 | stack | passed | hidden passed | median | worst | spread (worst task) | spread (typical task) | range (all tasks) |
 |---|---|---|---|---|---|---|---|
-| inkling2mininvfp4dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 19/21 | 5/21 | 249s | 1750s | 1.5x | 1.3x | 20.9x |
+| inkling2mininvfp4dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 19/21 | 5/21 | 249s | 1750s | 1.5x | 1.3x | 20.9x |
+| inkling2mininvfp4dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.15 python=3.14.11) | 53/63 | 13/63 | 254s | 1776s | 2.3x | 1.5x | 23.6x |
 | nemotron35ltf1011c262rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.29) | 13/21 | 0/21 | 324s | 992s | 3.0x | 2.2x | 10.0x |
 | qwen36a3bnvfp4vllm032dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.3) | 20/21 | 0/21 | 353s | 1708s | 1.6x | 1.3x | 13.8x |
-| glm53fexl325dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 19/21 | 1/21 | 366s | 1585s | 1.8x | 1.3x | 13.2x |
+| glm53fexl325dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 19/21 | 1/21 | 366s | 1585s | 1.8x | 1.3x | 13.2x |
 | qwen36a3bsglang1017dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.2) | 21/21 | 0/21 | 377s | 1332s | 4.0x | 1.8x | 10.4x |
 | nemotron35supervldflashnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.30) | 12/20 | 1/20 | 514s | 1748s | 1.6x | 1.6x | 6.2x |
 | qwen3827bnvfp4headsglangdflash2nothink1021dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.4) | 17/21 | 0/21 | 656s | 1731s | 2.4x | 1.6x | 6.6x |
 | nemotron35bolttfnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.32 uv=0.13.1 python=3.14.8 ripgrep=15.2.0) | 15/21 | 0/21 | 681s | 1633s | 2.2x | 1.4x | 6.3x |
 | qwen3827bsglangdflash2nothink1021dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.4) | 14/21 | 0/21 | 695s | 1705s | 2.2x | 2.0x | 7.0x |
-| qwen435ba3bfp8tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 14/21 | 7/21 | 779s | 1676s | 5.0x | 1.5x | 5.0x |
+| qwen435ba3bfp8tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 14/21 | 7/21 | 779s | 1676s | 5.0x | 1.5x | 5.0x |
 | nemotron35boltdflashnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.30) | 18/21 | 0/21 | 780s | 1565s | 1.5x | 1.4x | 6.8x |
 | qwen38fnq3nothinkkv8b11700rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.31) | 5/13 | 1/13 | 802s | 1768s | 1.8x | 1.7x | 8.3x |
 | comet60bnvfp4mtpnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.32 uv=0.13.1 python=3.14.8 ripgrep=15.2.0) | 14/21 | 1/21 | 821s | 1800s | 1.6x | 1.2x | 5.2x |
@@ -245,7 +248,8 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 | nemotron35boltdflashrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.30) | 26s |
 | qwen38fnfp4localnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.32 uv=0.13.1 python=3.14.8 ripgrep=15.2.0) | 27s |
 | inkling2mininvfp4dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.0) | 28s |
-| inkling2mininvfp4dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 29s |
+| inkling2mininvfp4dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.15 python=3.14.11) | 28s |
+| inkling2mininvfp4dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 29s |
 | comet60bnvfp4mtpnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.32 uv=0.13.1 python=3.14.8 ripgrep=15.2.0) | 29s |
 | nemotron35supervldflashnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.30) | 31s |
 | qwen3827bnvfp4headsglangdflash2nothink1021dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.4) | 32s |
@@ -267,11 +271,11 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 | qwen3827bsglangdflash2nothinkfmrcdgx @ Corei3-7100-16GB | 50s |
 | qwen38fnq3nothinkb11642rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.29) | 50s |
 | qwen38fnnvidianvfp4nothinkfmrcdgx @ Corei3-7100-16GB+image | 50s |
-| qwen435ba3bfp8tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 50s |
-| glm53fexl325dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 51s |
+| qwen435ba3bfp8tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 50s |
+| glm53fexl325dflash2tfmiaaircdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 51s |
 | qwen38fnq3nothinkkv8b11827rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.3) | 53s |
 | qwen38fnnvidianvfp4nothinkfmrcdgx @ Corei3-7100-16GB | 55s |
-| inkling2mininvfp4dflash2tfnative142rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 55s |
+| inkling2mininvfp4dflash2tfnative142rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 55s |
 | qwen38fnexl3nothinkdgx | 56s |
 | qwen38fnq3nothinkkv8b11700rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.31) | 56s |
 | qwen38fnq3dgx | 59s |
