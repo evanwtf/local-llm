@@ -98,9 +98,22 @@ def test_the_loop_stops_on_three_events_only() -> None:
 
 def test_the_heartbeat_lists_the_operators_fields_in_order() -> None:
     hb = TEXT[TEXT.index("### 3a. The heartbeat") : TEXT.index("### 3b.")]
-    fields = [
+    full = hb.index("**The long form (`--full`)**")
+    compact = [
         "**The time**",
         "**Task:**",
+        "**Load:**",
+        "**Disk:**",
+        "**Flags**",
+        "**Needs you:**",
+        "**Questions:**",
+    ]
+    positions = [hb.index(f) for f in compact]
+    assert positions == sorted(positions) and positions[-1] < full
+    long_form = [
+        "**Task:**",
+        "**Timing:**",
+        "**Changed:**",
         "**Sensors:**",
         "**Disk:**",
         "**PRs:**",
@@ -108,9 +121,10 @@ def test_the_heartbeat_lists_the_operators_fields_in_order() -> None:
         "**Needs you:**",
         "**Questions for you:**",
     ]
-    positions = [hb.index(f) for f in fields]
+    positions = [hb.index(f, full) for f in long_form]
     assert positions == sorted(positions)
     assert "**No GPU\n   utilization.**" in hb or "**No GPU utilization.**" in hb
+    assert "2026-12-12" in hb  # the operator's word for the compact default
 
 
 def test_the_script_renders_the_same_order_the_opener_states() -> None:
@@ -138,6 +152,23 @@ def test_the_script_renders_the_same_order_the_opener_states() -> None:
         "Needs you",  # the operator's own actions, apart from next (#1614)
         "Questions for you",
     ]
+
+
+def test_the_compact_script_renders_the_order_the_opener_states() -> None:
+    import datetime as dt
+
+    import heartbeat
+
+    body = heartbeat.render_compact(
+        dt.datetime(2026, 12, 12, 21, 0, tzinfo=dt.UTC),
+        "x",
+        {"task": "t", "needs_you": ["a gate"], "questions": ["a go?"]},
+        load="idle (GPU 5 W)",
+        disk="d",
+        alerts=["**No ETA:** x"],
+    )
+    labels = re.findall(r"^- (?:⚠ )?\*\*([^*]+):\*\*", body, flags=re.MULTILINE)
+    assert labels == ["Task", "Load", "Disk", "No ETA", "Needs you", "Questions"]
 
 
 def test_every_operator_machine_has_a_section() -> None:

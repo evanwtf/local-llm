@@ -7,6 +7,11 @@
 # (operator, 2026-10-19): the session sends the chat heartbeat, and only
 # updates the state file (`scripts/cluster_heartbeat.py --set '{...}'`).
 #
+# The chat heartbeat (`--dry-run`) is compact (operator, 2026-12-12). A run
+# without `--dry-run`, as here, renders the long form by default, so the
+# journal keeps the full sensor book: it is the only long-term record of
+# those readings. No flag is needed, so the unit works with an old checkout.
+#
 # Install (as the operator's user, on the head; linger must be on):
 #   cp systemd/local-llm-cluster-heartbeat.* ~/.config/systemd/user/
 #   systemctl --user daemon-reload

@@ -696,3 +696,136 @@ def test_write_state_only_if_skips_key_changed_concurrently(
     )
     assert out["units_stopped"] is None
     assert hb.read_state(p)["units_stopped"] is None
+
+
+# -- the compact heartbeat, the default (operator, 2026-12-12) -----------------
+
+
+def _gather(
+    monkeypatch: pytest.MonkeyPatch,
+    state: dict[str, object],
+    *,
+    gpu_w: float | None = 41.0,
+    free_b: float = 2.1e12,
+    full: bool = False,
+) -> str:
+    """heartbeat.gather on the Ryzen path, with the machine stubbed."""
+    import collections
+    import shutil
+
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(hb, "read_nvidia", lambda: hb.Sensors(gpu_w=gpu_w, gpu_c=55))
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: usage(4e12, 0, free_b))
+    monkeypatch.setattr(hb, "read_prs", list)
+    body, _book = hb.gather("nvidia", state, NOW, full)
+    return body
+
+
+def test_compact_is_the_default_on_a_single_machine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = _gather(monkeypatch, BUSY | TIMED)
+    assert body == (
+        "**2026-09-30 05:37** — Ryzen / RTX 3080 Ti\n"
+        "\n"
+        "- **Task:** #840 server compiling, then 3 trials · running 30m · ETA 06:37\n"
+        "- **Load:** in use (GPU 41 W)\n"
+        "- **Disk:** 2,100 GB"
+    )
+    assert hb.verify(hb.sign(body, "scripts/heartbeat.py")) is None
+    full = _gather(monkeypatch, BUSY | TIMED, full=True)
+    assert "- **Sensors:** GPU 41 W" in full and "- **PRs:** none open" in full
+
+
+def test_compact_load_reads_idle_below_the_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = _gather(monkeypatch, BUSY | TIMED, gpu_w=21.0)
+    assert "- **Load:** idle (GPU 21 W)" in body
+    body = _gather(monkeypatch, BUSY | TIMED, gpu_w=None)
+    assert "- **Load:** n/a (GPU power not read)" in body
+
+
+def test_compact_disk_names_the_floor_and_flags_only_the_critical_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Ryzen's 1.8 TB disk is under the 1.5 TB floor most days: the floor
+    is on the Disk line, and the ⚠ waits for the critical line."""
+    body = _gather(monkeypatch, BUSY | TIMED, free_b=1.2e12)
+    assert "- **Disk:** 1,200 GB (30% free), under the 1,500 GB download floor" in body
+    assert "⚠" not in body
+    # 4 TB: 10% is 400 GB, above the 200 GB minimum.
+    body = _gather(monkeypatch, BUSY | TIMED, free_b=3.5e11)
+    assert (
+        "- ⚠ **Disk critical:** 350 GB free, under the 400 GB critical line."
+    ) in body
+    full = _gather(monkeypatch, BUSY | TIMED, free_b=3.5e11, full=True)
+    assert "under the 1,500 GB download floor **(CRITICAL)**" in full
+
+
+def test_the_critical_line_is_10_percent_or_200_gb() -> None:
+    assert hb.critical_gb(4e12) == 400
+    assert hb.critical_gb(1.8e12) == 200  # the Ryzen: 180 GB is under the minimum
+    assert hb.critical_gb(None) == 200
+
+
+def test_compact_flags_a_pr_that_needs_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    pr = {
+        "number": 9,
+        "title": "t",
+        "mergeStateStatus": "BEHIND",
+        "statusCheckRollup": [],
+    }
+    monkeypatch.setattr(hb, "read_prs", lambda: [pr])
+    import collections
+    import shutil
+
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(hb, "read_nvidia", lambda: hb.Sensors(gpu_w=41.0))
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: usage(4e12, 0, 2e12))
+    body, _ = hb.gather("nvidia", BUSY | TIMED, NOW)
+    assert "- ⚠ **PR needs work:** #9 t: BEHIND." in body
+    assert hb.pr_flags(None) == []  # gh failed: no flag, no block
+
+
+def test_an_unparseable_eta_or_start_counts_as_missing() -> None:
+    for bad in (
+        {"started_at": "2026-09-30T05:07:00", "eta": ago(-60)},  # no offset
+        {"started_at": ago(30), "eta": "tomorrow"},
+    ):
+        got = hb.flags(BUSY | bad, NOW, gpu_idle=False, log_age_min=None)
+        assert any(f.startswith("**No ETA:**") for f in got), bad
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        BUSY,  # No ETA
+        BUSY | {"started_at": ago(200), "eta": ago(25)},  # Past ETA
+        BUSY | TIMED | {"expect_by": ago(10)},  # Overdue
+        BUSY | TIMED | {"updated": ago(90)},  # Stale state
+        {"task": "idle"} | TIMED | {"updated": ago(5)},  # Idle, no reason
+        BUSY | TIMED | {"loop_armed_at": ago(6.5 * 1440)},  # Loop expiring
+        TIMED,  # No state
+    ],
+)
+def test_compact_keeps_every_flag_of_the_long_form(
+    monkeypatch: pytest.MonkeyPatch, state: dict[str, object]
+) -> None:
+    full = _gather(monkeypatch, state, full=True)
+    compact = _gather(monkeypatch, state)
+    flagged = [ln for ln in full.splitlines() if ln.startswith("- ⚠ ")]
+    assert flagged
+    assert [ln for ln in compact.splitlines() if ln.startswith("- ⚠ ")] == flagged
+
+
+def test_running_and_eta_carry_the_weekday_or_date() -> None:
+    state = BUSY | {"started_at": ago(26 * 60 + 3), "eta": "2026-10-01T06:30:00-04:00"}
+    assert hb.format_running(state, NOW) == " · running 26h 3m · ETA Thu 06:30"
+    idle = {"task": "idle: x", "started_at": ago(70)}
+    assert hb.format_running(idle, NOW) == " · idle for 1h 10m"
+    soon = BUSY | {"started_at": ago(-15)}
+    assert hb.format_running(soon, NOW) == " · starts in 15m"
+    far = {"eta": "2026-10-20T06:30:00-04:00"}
+    assert hb.format_running(far, NOW) == " · ETA 2026-10-20 06:30"
+    assert hb.format_running({}, NOW) == ""
