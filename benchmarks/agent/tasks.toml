@@ -3300,7 +3300,8 @@ engine = "sglang"
 model = "qwen3.6-35b-a3b-sglang"
 active_params_b = 3
 aider_model = "openai/qwen3.6-35b-a3b-sglang"
-opencode_model = "dgx2vllm8888/qwen3.6-35b-a3b-sglang"
+# Served on the head since the #1711 retest (2026-12-13): node B takes no queue item (opener §10).
+opencode_model = "dgxhead8888/qwen3.6-35b-a3b-sglang"
 context_tokens = 262144
 topology = "remote"
 image = "lmsysorg/sglang:nightly-cu134-20261017-a126e8d"
@@ -3343,7 +3344,8 @@ engine_tree = "~/venvs/vllm-0.32.0"
 model = "qwen3.6-35b-a3b-nvfp4"
 active_params_b = 3
 aider_model = "openai/qwen3.6-35b-a3b-nvfp4"
-opencode_model = "dgx2vllm8888/qwen3.6-35b-a3b-nvfp4"
+# Served on the head since the #1711 retest (2026-12-13): node B takes no queue item (opener §10).
+opencode_model = "dgxhead8888/qwen3.6-35b-a3b-nvfp4"
 context_tokens = 262144
 topology = "remote"
 
