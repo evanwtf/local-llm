@@ -53,6 +53,7 @@ result row stamps the exact sha it ran on.
 | `~/git/sushi` | `beamivalice/sushi` | sushi | `v1.0.2` (`1a5332d`) | a detached mlx-serve fork for Qwen3.8-Flash-Next EXL3 packs, built with the repo's pinned Zig 0.17 nightly and MLX submodules; the `qwen38fnsushi4` tree (#749) |
 | `~/venvs/vllm` | pip (`vllm`) | vllm | release | the vLLM engine on the DGX Spark: a virtualenv, **not a git checkout** |
 | `~/venvs/vllm-0.32.0` | pip (`vllm==0.32.0`) | vllm | `0.32.0` | vLLM 0.32.0 on the worker Spark (#1088), on a uv-managed Python 3.12: the worker has no `python3-dev`, and Triton compiles against `Python.h` |
+| `~/venvs/vllm-0.35.0` | pip (`vllm==0.35.0`) | vllm | `0.35.0` | vLLM 0.35.0 on the head Spark (#1711 S4), uv-managed Python 3.12, torch 2.14.0+cu130 from PyPI; fails to load on driver 580 (#1744) |
 | `~/engines/tensorfold-dl-1.0.9/tensorfold-1.0.9-linux-aarch64` | release archive (`ashhart/TensorFold`) | tensorfold | `v1.0.9` | the `nemotron35ltf109rcdgx` tree (#1066) |
 | `~/engines/tensorfold-dl-1.0.10/tensorfold-1.0.10-linux-aarch64` | release archive (`ashhart/TensorFold`) | tensorfold | `v1.0.10` | the `nemotron35ltf1010rcdgx` and `nemotron35ltf1010c262rcdgx` trees (#1066) |
 | `~/engines/tensorfold-dl-1.0.11/tensorfold-1.0.11-linux-aarch64` | release archive (`ashhart/TensorFold`) | tensorfold | `v1.0.11` | the `nemotron35ltf1011c262rcdgx` tree (#1066) |
