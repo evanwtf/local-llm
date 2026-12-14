@@ -177,7 +177,9 @@ OpenCode 2.x specifics:
 - **Tools changed.** `bash` is now `shell`, `task` is now `subagent`,
   `todowrite` is gone, and `question` is new. A headless run cancels
   `question` with an error and the agent continues; the tool self-test checks
-  that it still does.
+  that it still does. The transcript audit counts each cancel as a model tool
+  error but leaves it out of the dead-tool rate, so cancels alone never make a
+  harness fault (#1741).
 - **Model keys.** 2.x drops `temperature` and `reasoning` from a model entry.
   The output cap goes as `max_completion_tokens` from `limit.output`.
 

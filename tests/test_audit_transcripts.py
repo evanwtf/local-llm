@@ -522,11 +522,16 @@ def test_a_cancelled_websearch_is_a_block_not_a_dead_tool(
     assert report["harness_fault"] is False
 
 
+#: OpenCode 2.x's whole text for a `question` cancelled in a headless run.
 QUESTION_CANCELLED = (
     "This non-interactive run cannot ask the user questions, so the question "
     "was cancelled. Continue without an answer; make reasonable assumptions "
     "and state them."
 )
+
+
+def cancels(n: int, *, name: str = "question", start: int = 1) -> list[dict[str, Any]]:
+    return [tool(name, "error", QUESTION_CANCELLED, at=start + i) for i in range(n)]
 
 
 def test_a_cancelled_question_is_a_model_error_not_a_dead_tool(
@@ -539,15 +544,61 @@ def test_a_cancelled_question_is_a_model_error_not_a_dead_tool(
     calls made a 42-trial #1711 run a harness fault, and client_container.py
     excluded every row of it.
     """
-    events = [step(0)] + [
-        tool("question", "error", QUESTION_CANCELLED, at=i + 1) for i in range(7)
-    ]
-    events.append(tool("bash", at=60))
+    events = [step(0), *cancels(7), tool("bash", at=60)]
     report = report_for([write(tmp_path, events)])
     assert report["model_tool_errors"] == 7
     assert report["sandbox_blocks"] == 0
     assert report["harness_fault_tools"] == []
     assert report["harness_fault"] is False
+
+
+def test_cancels_leave_the_rate_beside_one_other_question_error(
+    tmp_path: pathlib.Path,
+) -> None:
+    """One real failure among many cancels is not a dead tool."""
+    events = [step(0), *cancels(20), tool("question", "error", "boom", at=30)]
+    events.append(tool("bash", at=60))
+    report = report_for([write(tmp_path, events)])
+    assert report["model_tool_errors"] == 21
+    assert report["harness_fault_tools"] == []
+    assert report["harness_fault"] is False
+
+
+def test_a_dead_question_still_counts_its_real_failures_beside_cancels(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Cancels leave the rate; the tool's other failures still decide it."""
+    events = [step(0), *cancels(1)]
+    events += [
+        tool("question", "error", "some new failure", at=i + 2) for i in range(5)
+    ]
+    events.append(tool("bash", at=60))
+    report = report_for([write(tmp_path, events)])
+    assert report["harness_fault_tools"] == ["question"]
+    # The fault line names the real failure, not the cancel.
+    assert "some new failure" in report["faults"][0]
+
+
+def test_cancels_and_sandbox_blocks_on_question_are_not_a_dead_tool(
+    tmp_path: pathlib.Path,
+) -> None:
+    blocked = "The user has specified a rule which prevents you from using this"
+    events = [step(0), *cancels(7)]
+    events += [tool("question", "error", blocked, at=i + 10) for i in range(2)]
+    events.append(tool("bash", at=60))
+    report = report_for([write(tmp_path, events)])
+    assert report["sandbox_blocks"] == 2
+    assert report["model_tool_errors"] == 7
+    assert report["harness_fault_tools"] == []
+    assert report["harness_fault"] is False
+
+
+def test_the_cancel_text_spares_only_question(tmp_path: pathlib.Path) -> None:
+    """Another tool that fails with the cancel text 7/7 is still dead."""
+    events = [step(0), *cancels(7, name="execute"), tool("bash", at=60)]
+    report = report_for([write(tmp_path, events)])
+    assert report["harness_fault_tools"] == ["execute"]
+    assert report["harness_fault"] is True
 
 
 def test_a_question_that_fails_another_way_is_still_a_dead_tool(
@@ -562,6 +613,13 @@ def test_a_question_that_fails_another_way_is_still_a_dead_tool(
     assert report["sandbox_blocks"] == 0
     assert report["harness_fault_tools"] == ["question"]
     assert report["harness_fault"] is True
+
+
+def test_the_question_cancel_text_matches_the_tool_smoke() -> None:
+    import client_tool_smoke
+
+    assert audit.QUESTION_CANCELLED == client_tool_smoke.QUESTION_CANCELLED
+    assert audit.QUESTION_CANCELLED in QUESTION_CANCELLED
 
 
 def test_a_tool_the_sandbox_always_refuses_is_not_a_dead_tool(
@@ -781,8 +839,7 @@ def test_a_2x_question_cancellation_is_not_a_harness_fault():
     """A headless 2.x run cancels `question`; the model chose to ask."""
     kind, _sig = audit.classify_tool_error(
         "question",
-        "This non-interactive run cannot ask the user questions, so the question "
-        "was cancelled.",
+        QUESTION_CANCELLED,
     )
     assert kind == "model"
 
