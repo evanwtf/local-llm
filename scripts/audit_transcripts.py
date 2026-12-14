@@ -135,6 +135,15 @@ SANDBOX_BLOCK = "The user has specified a rule which prevents you"
 #: 2026-10-17 nine of them made a 39-trial #1108 run a "dead tool" (#1136).
 SEARCH_UNAVAILABLE = "Web search cancelled"
 
+#: OpenCode 2.x's text for a `question` call in a non-interactive run: no user
+#: can answer, so the client cancels the call and tells the model to go on.
+#: The call stays a model error (#1086: the model chose to ask). A `question`
+#: call whose raw error has this text is counted as `cancelled` and leaves the
+#: dead-tool rate, as a block does (#1136). On 2026-12-13 seven of them made a
+#: 42-trial #1711 run a harness fault (#1741). The same text as
+#: client_tool_smoke.py's QUESTION_CANCELLED; a test pins them equal.
+QUESTION_CANCELLED = "non-interactive run cannot ask the user questions"
+
 #: Raw tool-call markup in assistant text: the model wrote its call as prose
 #: and the server's parser did not turn it into a call (#940's Ablit, #1400's
 #: DeepSeek-V4.1 DSML calls kept as text by TensorFold's tool_parse.zig).
@@ -218,6 +227,8 @@ class Call:
     signature: str | None = None
     #: The error's first line, normalized; None when the call succeeded.
     message: str | None = None
+    #: A `question` the client cancelled by design (#1741). Still kind `model`.
+    cancelled: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -339,6 +350,7 @@ def _call(part: Mapping[str, Any]) -> Call | None:
         kind=kind,
         signature=signature,
         message=normalize_message(error) or "<no error text>",
+        cancelled=tool == "question" and QUESTION_CANCELLED in error,
     )
 
 
@@ -442,6 +454,11 @@ def _only_unknown_tool(messages: collections.Counter[str]) -> bool:
     return bool(messages) and all(m.startswith(UNKNOWN_TOOL_PREFIX) for m in messages)
 
 
+def _by_design(row: Mapping[str, int]) -> int:
+    """Failed calls the client or sandbox caused on purpose (#1136, #1741)."""
+    return row.get("blocked", 0) + row.get("cancelled", 0)
+
+
 def audit_group(
     backend: str, trials: Sequence[Trial], thresholds: Thresholds
 ) -> dict[str, Any]:
@@ -467,6 +484,9 @@ def audit_group(
             if call.status == "error":
                 row["errors"] += 1
                 messages[call.tool][call.message or "<no error text>"] += 1
+            if call.cancelled:
+                # #1741: a cancel by design is not the tool failing.
+                row["cancelled"] = row.get("cancelled", 0) + 1
             if call.kind == "harness" and call.signature:
                 signatures[call.signature] += 1
                 signature_examples.setdefault(
@@ -509,14 +529,19 @@ def audit_group(
         tool
         for tool, row in per_tool.items()
         if tool != INVALID_TOOL
-        and (attempts := row["calls"] - row.get("blocked", 0)) >= thresholds.min_calls
-        and (row["errors"] - row.get("blocked", 0)) / attempts >= thresholds.fault_rate
+        and (attempts := row["calls"] - _by_design(row)) >= thresholds.min_calls
+        and (row["errors"] - _by_design(row)) / attempts >= thresholds.fault_rate
         and not _only_unknown_tool(messages[tool])
     )
     faults: list[str] = []
     for tool in fault_tools:
         row = per_tool[tool]
-        top = messages[tool].most_common(1)
+        # Name a real failure, not a cancel by design (#1741).
+        top = [
+            (m, n)
+            for m, n in messages[tool].most_common()
+            if QUESTION_CANCELLED not in m
+        ][:1]
         faults.append(
             f"{tool}: {row['errors']} of {row['calls']} calls failed"
             + (f" ({top[0][0]})" if top else "")
