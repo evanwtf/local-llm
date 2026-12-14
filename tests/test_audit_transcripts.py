@@ -522,6 +522,48 @@ def test_a_cancelled_websearch_is_a_block_not_a_dead_tool(
     assert report["harness_fault"] is False
 
 
+QUESTION_CANCELLED = (
+    "This non-interactive run cannot ask the user questions, so the question "
+    "was cancelled. Continue without an answer; make reasonable assumptions "
+    "and state them."
+)
+
+
+def test_a_cancelled_question_is_a_model_error_not_a_dead_tool(
+    tmp_path: pathlib.Path,
+) -> None:
+    """#1741: OpenCode 2.x cancels every `question` in a non-interactive run.
+
+    The model chose to ask, so each call stays a model error (#1086). The
+    tool works as designed, so it is not a dead tool. On 2026-12-13 seven such
+    calls made a 42-trial #1711 run a harness fault, and client_container.py
+    excluded every row of it.
+    """
+    events = [step(0)] + [
+        tool("question", "error", QUESTION_CANCELLED, at=i + 1) for i in range(7)
+    ]
+    events.append(tool("bash", at=60))
+    report = report_for([write(tmp_path, events)])
+    assert report["model_tool_errors"] == 7
+    assert report["sandbox_blocks"] == 0
+    assert report["harness_fault_tools"] == []
+    assert report["harness_fault"] is False
+
+
+def test_a_question_that_fails_another_way_is_still_a_dead_tool(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Only the cancel text spares `question`; other failures still count."""
+    events = [step(0)] + [
+        tool("question", "error", "some new failure", at=i + 1) for i in range(7)
+    ]
+    events.append(tool("bash", at=60))
+    report = report_for([write(tmp_path, events)])
+    assert report["sandbox_blocks"] == 0
+    assert report["harness_fault_tools"] == ["question"]
+    assert report["harness_fault"] is True
+
+
 def test_a_tool_the_sandbox_always_refuses_is_not_a_dead_tool(
     tmp_path: pathlib.Path,
 ) -> None:

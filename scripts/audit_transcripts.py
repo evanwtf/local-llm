@@ -135,6 +135,14 @@ SANDBOX_BLOCK = "The user has specified a rule which prevents you"
 #: 2026-10-17 nine of them made a 39-trial #1108 run a "dead tool" (#1136).
 SEARCH_UNAVAILABLE = "Web search cancelled"
 
+#: OpenCode 2.x's text for a `question` call in a non-interactive run: no user
+#: can answer, so the client cancels the call and tells the model to go on.
+#: Each call stays a model error (#1086: the model chose to ask). But a tool
+#: whose failures all carry this text works as designed, so it is never a dead
+#: tool. On 2026-12-13 seven of them made a 42-trial #1711 run a harness fault
+#: (#1741). Match the stable prefix only.
+QUESTION_CANCELLED = "This non-interactive run cannot ask the user questions"
+
 #: Raw tool-call markup in assistant text: the model wrote its call as prose
 #: and the server's parser did not turn it into a call (#940's Ablit, #1400's
 #: DeepSeek-V4.1 DSML calls kept as text by TensorFold's tool_parse.zig).
@@ -442,6 +450,18 @@ def _only_unknown_tool(messages: collections.Counter[str]) -> bool:
     return bool(messages) and all(m.startswith(UNKNOWN_TOOL_PREFIX) for m in messages)
 
 
+def _only_question_cancelled(tool: str, messages: collections.Counter[str]) -> bool:
+    """Every error of `question` was the client's cancel by design (#1741).
+
+    The calls stay model errors; only the dead-tool verdict is skipped.
+    """
+    return (
+        tool == "question"
+        and bool(messages)
+        and all(QUESTION_CANCELLED in m for m in messages)
+    )
+
+
 def audit_group(
     backend: str, trials: Sequence[Trial], thresholds: Thresholds
 ) -> dict[str, Any]:
@@ -512,6 +532,7 @@ def audit_group(
         and (attempts := row["calls"] - row.get("blocked", 0)) >= thresholds.min_calls
         and (row["errors"] - row.get("blocked", 0)) / attempts >= thresholds.fault_rate
         and not _only_unknown_tool(messages[tool])
+        and not _only_question_cancelled(tool, messages[tool])
     )
     faults: list[str] = []
     for tool in fault_tools:
