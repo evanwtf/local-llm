@@ -323,7 +323,7 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 
 ### Cortex-X925-128GB-GB10-x2
 
-*Generated from `hardware/Cortex-X925-128GB-GB10-x2/results.jsonl` — 4719 rows, sha256 80154e443ce5.*
+*Generated from `hardware/Cortex-X925-128GB-GB10-x2/results.jsonl` — 4935 rows, sha256 1c8f8e565432.*
 
 #### Every stack measured under OpenCode
 
@@ -333,7 +333,8 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 |---|---|---|---|---|---|---|
 | inkling2mininvfp4vllmmaindual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.3.2 uv=0.13.9) | 90/90 | 24s | 54s | 4.0x | 2.1x | 8.4x |
 | inkling2mininvfp4vllmdsparkdual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.3.2 uv=0.13.9) | 90/90 | 25s | 40s | 3.4x | 2.1x | 6.3x |
-| glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 30/30 | 26s | 85s | 2.4x | 1.5x | 7.0x |
+| glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.15 python=3.14.11) | 90/90 | 26s | 92s | 4.5x | 2.5x | 8.8x |
+| glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 30/30 | 26s | 85s | 2.4x | 1.5x | 7.0x |
 | glm53fexl3tfmiaai3906dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.3.2 uv=0.13.9) | 90/90 | 28s | 47s | 2.3x | 1.8x | 4.6x |
 | glm53fexl3tfqmiaai20261010dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.1) | 30/30 | 30s | 50s | 1.9x | 1.2x | 2.4x |
 | glm53fexl3tfqmiaai20261010dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.2.5 uv=0.13.6 python=3.14.10 ripgrep=15.2.0) | 30/30 | 30s | 56s | 2.4x | 1.4x | 5.4x |
@@ -341,7 +342,7 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 | glm53fnvfp4tfnative140dual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.4.6) | 30/30 | 31s | 104s | 5.1x | 1.6x | 7.4x |
 | inkling2sexl3255tfmiaaiv12dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.4.6) | 30/30 | 33s | 47s | 1.7x | 1.3x | 2.6x |
 | glm53ffp4localdual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.2 uv=0.13.4) | 30/30 | 34s | 77s | 2.9x | 1.5x | 4.1x |
-| glm53fexl3dflash2tfnative142dual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 30/30 | 35s | 69s | 2.4x | 1.5x | 3.4x |
+| glm53fexl3dflash2tfnative142dual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 30/30 | 35s | 69s | 2.4x | 1.5x | 3.4x |
 | glm53ffp4hyperflarev071dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.4.5) | 30/30 | 35s | 51s | 1.7x | 1.3x | 3.4x |
 | glm53fexl3tfmiaai1104p4dual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.2.5 uv=0.13.7 python=3.14.10 ripgrep=15.2.0) | 30/30 | 36s | 76s | 1.8x | 1.3x | 3.0x |
 | glm53fexl3tfmiaai1104p4ct0dual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.2.5 uv=0.13.7 python=3.14.10 ripgrep=15.2.0) | 30/30 | 37s | 81s | 2.2x | 1.5x | 4.6x |
@@ -411,7 +412,7 @@ Excision tasks only; `script-*` excluded because they are a different class.
 | glm53fexl3tfmiaaiv132dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.12.22) | 21/21 | 124s | 344s | 2.9x | 1.2x | 17.8x |
 | glm53fexl3tfablitmiaaiv18dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.34 uv=0.12.23 python=3.14.8) | 20/21 | 130s | 432s | 2.6x | 1.6x | 22.6x |
 | glm53fexl3tfqmiaai20261010dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.3.2 uv=0.13.9) | 20/21 | 131s | 343s | 2.1x | 1.5x | 20.4x |
-| glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 21/21 | 132s | 388s | 2.8x | 1.6x | 25.9x |
+| glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 21/21 | 132s | 388s | 2.8x | 1.6x | 25.9x |
 | glm53fexl3tfmiaai3906dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.3.2 uv=0.13.9) | 20/21 | 132s | 312s | 2.7x | 1.4x | 21.8x |
 | glm53fexl3tfmiaaiv18dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.35 uv=0.12.23 python=3.14.8 ripgrep=15.2.0) | 40/42 | 133s | 417s | 2.6x | 1.6x | 22.5x |
 | glm53fexl3tfqmiaaiv18dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.34 uv=0.12.23 python=3.14.8) | 20/21 | 133s | 386s | 1.8x | 1.2x | 21.3x |
@@ -419,6 +420,7 @@ Excision tasks only; `script-*` excluded because they are a different class.
 | beam10tfbertdual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.2.2) | 18/21 | 136s | 221s | 1.3x | 1.1x | 4.0x |
 | glm53fexl3tfqmiaaiv18dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.34 uv=0.12.23 python=3.14.8 ripgrep=15.2.0) | 21/21 | 140s | 350s | 1.9x | 1.3x | 19.4x |
 | glm53fexl3tfqmiaaiv110dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.35 uv=0.12.23 python=3.14.8 ripgrep=15.2.0) | 63/63 | 141s | 422s | 3.2x | 2.1x | 23.4x |
+| glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.15 python=3.14.11) | 62/63 | 141s | 408s | 3.2x | 2.0x | 31.4x |
 | glm53fexl3tfmiaaiv14dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.12.22) | 42/42 | 144s | 351s | 2.8x | 1.8x | 19.0x |
 | inkling2sexl3255tfmiaaiv12dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.4.6 uv=0.13.13) | 21/21 | 144s | 301s | 1.6x | 1.1x | 11.8x |
 | glm53fexl3tfmiaaiv17dual2xrc @ Corei3-7100-16GB+image (opencode=1.18.34 uv=0.12.23 python=3.14.8) | 21/21 | 145s | 434s | 2.4x | 1.7x | 18.6x |
@@ -484,11 +486,12 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 | glm53fexl3tfmiaaiv14dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.12.22) | 40/42 | 0/42 | 266s | 1143s | 2.1x | 1.6x | 16.9x |
 | glm53fexl3tfmiaaiv18dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.34 uv=0.12.23 python=3.14.8) | 20/21 | 0/21 | 269s | 1358s | 1.7x | 1.4x | 12.5x |
 | glm53fexl3tfmiaaiv18dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.35 uv=0.12.23 python=3.14.8 ripgrep=15.2.0) | 40/42 | 3/42 | 270s | 1234s | 2.0x | 1.6x | 12.3x |
-| glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 20/21 | 1/21 | 272s | 1029s | 2.2x | 1.3x | 15.6x |
+| glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 20/21 | 1/21 | 272s | 1029s | 2.2x | 1.3x | 15.6x |
 | dsv41f1017eaq11tfmiaaidual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.2.1) | 6/7 | 5/7 | 273s | 576s | 2.2x | 1.2x | 3.8x |
 | glm53fexl3tfqmiaai20261010dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.35 uv=0.13.0 python=3.14.8 ripgrep=15.2.0) | 63/63 | 3/63 | 275s | 1655s | 2.4x | 1.7x | 31.4x |
 | glm53fexl3tfqmiaaiv110dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.35 uv=0.12.23 python=3.14.8 ripgrep=15.2.0) | 60/63 | 6/63 | 276s | 1064s | 2.3x | 1.7x | 17.2x |
 | dsv41f1017exl3serodual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.2.5) | 20/20 | 19/20 | 277s | 747s | 4.0x | 1.5x | 6.5x |
+| glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.15 python=3.14.11) | 62/63 | 7/63 | 282s | 1206s | 2.2x | 1.6x | 15.9x |
 | glm53fexl3tfmiaaiv18dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.34 uv=0.12.23 python=3.14.8 ripgrep=15.2.0) | 21/21 | 0/21 | 284s | 1190s | 1.6x | 1.3x | 15.9x |
 | glm53fexl3tfmiaaiv15dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.34 uv=0.12.23 python=3.14.8) | 41/42 | 3/42 | 286s | 1061s | 1.8x | 1.4x | 14.2x |
 | glm53fexl3tfqmiaai20261010dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.3.2 uv=0.13.9) | 20/21 | 1/21 | 293s | 1180s | 1.8x | 1.3x | 17.4x |
@@ -560,8 +563,9 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 | inkling2sexl3255tfmiaaiv12dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.4.6) | 37s |
 | mimo26fdual2xrc @ Corei3-7100-16GB+image@10g | 38s |
 | glm53fexl3tfqmiaai20261010dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.1) | 38s |
-| glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 38s |
+| glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 38s |
 | glm53fexl3tfqmiaai20261010dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.35 uv=0.13.0 python=3.14.8 ripgrep=15.2.0) | 39s |
+| glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.15 python=3.14.11) | 39s |
 | dsv41f1017exl3serodual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.5 python=3.14.9) | 39s |
 | dsv41f1017eaq11tfmiaaidual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.2.1) | 39s |
 | hy4flashnvfp4vllmpr68387nothinkdual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.4.2 uv=0.13.10) | 39s |
@@ -618,7 +622,7 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 | glm53ffp4hyperflaredual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.4.2 uv=0.13.10) | 61s |
 | glm53ffp4localdual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.2 uv=0.13.4) | 62s |
 | qwen38fnnvfp4dual2xrcv030 @ Corei3-7100-16GB+image (opencode=1.18.32) | 62s |
-| glm53fexl3dflash2tfnative142dual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.1 uv=0.13.14) | 64s |
+| glm53fexl3dflash2tfnative142dual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 64s |
 | qwen38fnnvfp4dual2xrcflags @ Corei3-7100-16GB+image (opencode=1.18.32) | 68s |
 | dsv41fexl3dual2xrc @ Corei3-7100-16GB+image (opencode=1.18.31) | 68s |
 | qwen38fnnvfp4nv2xspec @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.19.0) | 70s |
