@@ -84,11 +84,13 @@ class Item:
     name: str
     installed: str | None
     latest: str | None
-    # current / behind / ahead / unknown / grace (tag builds) / pinned
+    # current / behind / ahead / unknown / grace (tag builds) / pinned /
+    # off-pin (a venv engine that is not the version its backend pins, #1744)
     state: str
     fix: str = ""
-    # A pinned recipe only: the release tags upstream has and the pin lacks,
-    # newest first. Each one is a candidate to test against the pin (#1257).
+    # A pinned recipe or venv engine only: the release tags upstream has and
+    # the pin lacks, newest first. Each one is a candidate to test against the
+    # pin (#1257, #1744).
     newer_releases: tuple[str, ...] = ()
 
     @property
@@ -99,7 +101,9 @@ class Item:
         # TAG_GRACE_HOURS old (#1089).
         # "pinned" is a recipe at the commit its backend declares, with a
         # reason: an older build that wins stays the winner (operator,
-        # 2026-10-25, #1255).
+        # 2026-10-25, #1255). A venv engine at its `engine_pin` is also
+        # "pinned": the newest release does not load (operator, 2026-12-15,
+        # #1744).
         return self.state in ("current", "ahead", "grace", "pinned")
 
 
@@ -638,8 +642,15 @@ def engine_release_item(ref: str, run: Runner = _run) -> Item | None:
     return Item(f"engine {engine} ({ref})", tag, want, state, fix)
 
 
-def venv_engine_item(engine: str, tree: pathlib.Path, run: Runner = _run) -> Item:
-    """A venv-served engine's installed version against its newest release."""
+def venv_engine_item(
+    engine: str, tree: pathlib.Path, run: Runner = _run, pin: str | None = None
+) -> Item:
+    """A venv-served engine's installed version against its newest release.
+
+    With `pin` (the backend's `engine_pin`, #1744), the installed version must
+    equal the pin. At the pin and behind the newest release, the state is
+    "pinned", and the newest release is in `newer_releases`.
+    """
     name = f"engine {engine} (venv {tree})"
     have = run(
         [
@@ -654,6 +665,20 @@ def venv_engine_item(engine: str, tree: pathlib.Path, run: Runner = _run) -> Ite
         return Item(
             name, None, want, "unknown", f"could not import {engine} from {tree}"
         )
+    if pin is not None:
+        if have.lstrip("v") != pin.lstrip("v"):
+            return Item(
+                name,
+                have,
+                want,
+                "off-pin",
+                f"the backend pins {engine} {pin}: point `engine_tree` at a venv "
+                f"with {engine}=={pin.lstrip('v')}, or change `engine_pin`",
+            )
+        if staleness.compare(have, want) == "behind":
+            return Item(
+                name, have, want, "pinned", newer_releases=(want,) if want else ()
+            )
     state = staleness.compare(have, want)
     fix = (
         f"`{tree}/bin/pip install -U {engine}=={(want or '').lstrip('v')}`"
@@ -816,6 +841,18 @@ def backend_items(backend: dict[str, Any], run: Runner = _run) -> list[Item]:
     if pin and not backend.get("recipe_pin_reason"):
         # A pin with no reason is the forgotten bump this gate exists to stop.
         raise ValueError("a backend with recipe_pin must give recipe_pin_reason")
+    engine_pin = backend.get("engine_pin")
+    if engine_pin and not backend.get("engine_pin_reason"):
+        raise ValueError("a backend with engine_pin must give engine_pin_reason")
+    venv_engine = (
+        not backend.get("image")
+        and str(backend.get("engine") or "").lower() in VENV_ENGINE_REPOS
+        and bool(backend.get("engine_tree"))
+    )
+    if engine_pin and not venv_engine:
+        # Only a venv engine reads the pin (#1744). Anywhere else it would pass
+        # unread, and the backend would claim a pin that nothing checks.
+        raise ValueError("engine_pin needs a venv engine (engine + engine_tree)")
     local_image = backend.get("image_source") == "local"
     if local_image and not backend.get("recipe_dir"):
         # #1357: a locally built image has no registry to compare with, so the
@@ -840,7 +877,11 @@ def backend_items(backend: dict[str, Any], run: Runner = _run) -> list[Item]:
         engine = str(backend.get("engine") or "").lower()
         if engine in VENV_ENGINE_REPOS and backend.get("engine_tree"):
             tree = pathlib.Path(backend["engine_tree"]).expanduser()
-            items.append(venv_engine_item(engine, tree, run))
+            items.append(
+                venv_engine_item(
+                    engine, tree, run, pin=str(engine_pin) if engine_pin else None
+                )
+            )
         elif engine in ARCHIVE_ENGINE_REPOS and backend.get("engine_tree"):
             tree = pathlib.Path(backend["engine_tree"]).expanduser()
             items.append(archive_engine_item(engine, tree, run))
@@ -946,6 +987,28 @@ def recipe_record(
             }
             if item.state == "pinned":
                 rec["pin_reason"] = backend.get("recipe_pin_reason")
+            if item.newer_releases:
+                rec["newer_releases"] = list(item.newer_releases)
+            return rec
+    return None
+
+
+def engine_record(
+    items: Iterable[Item], backend: dict[str, Any]
+) -> dict[str, object] | None:
+    """A pinned venv engine, for the rows' env: version, upstream, reason.
+
+    None unless the engine is pinned: an unpinned engine is current, or the
+    gate refused it. No local path: the ledger is public (#1744).
+    """
+    for item in items:
+        if item.name.startswith("engine ") and item.state == "pinned":
+            rec: dict[str, object] = {
+                "version": item.installed,
+                "state": item.state,
+                "upstream": item.latest,
+                "pin_reason": backend.get("engine_pin_reason"),
+            }
             if item.newer_releases:
                 rec["newer_releases"] = list(item.newer_releases)
             return rec

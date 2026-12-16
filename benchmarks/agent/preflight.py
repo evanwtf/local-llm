@@ -2145,7 +2145,17 @@ def engine_release_items(
         path = pathlib.Path(tree).expanduser()
         if (path / "bin" / "python").exists() and str(path) not in seen:
             seen.add(str(path))
-            items.append(currency.venv_engine_item(engine, path, **kwargs))
+            # #1744: a backend's `engine_pin` holds its venv at one version.
+            pin = spec.get("engine_pin")
+            if pin and not spec.get("engine_pin_reason"):
+                raise ValueError(
+                    "a backend with engine_pin must give engine_pin_reason"
+                )
+            items.append(
+                currency.venv_engine_item(
+                    engine, path, pin=str(pin) if pin else None, **kwargs
+                )
+            )
     return items
 
 
@@ -2163,6 +2173,13 @@ def check_engine_releases(
                 item.installed,
                 item.latest,
             )
+            if item.newer_releases:
+                logger.warning(
+                    "preflight: %s: pinned below upstream release(s) %s; run the "
+                    "newest as an arm against the pin before keeping it",
+                    item.name,
+                    ", ".join(item.newer_releases),
+                )
         else:
             logger.error(
                 "preflight: %s is %s (here %s, latest %s) -- fix: %s (#1049)",

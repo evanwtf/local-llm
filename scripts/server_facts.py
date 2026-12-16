@@ -650,6 +650,9 @@ def main(argv: list[str] | None = None) -> int:
     # whether it was pinned on purpose (#1257).
     if (recipe := currency.recipe_record(items, spec)) is not None:
         data["env"]["recipe"] = recipe
+    # A venv engine held below its newest release on purpose, and why (#1744).
+    if (engine_pin := currency.engine_record(items, spec)) is not None:
+        data["env"]["engine_pin"] = engine_pin
     args.out.write_text(json.dumps(data, indent=2, default=str) + "\n")
     print(
         json.dumps(

@@ -605,6 +605,107 @@ def test_a_venv_vllm_that_cannot_be_read_is_unknown(tmp_path):
     assert [i.state for i in items] == ["unknown"]
 
 
+def _venv(tmp_path: pathlib.Path) -> pathlib.Path:
+    py = tmp_path / "bin" / "python"
+    py.parent.mkdir(parents=True)
+    py.write_text("")
+    return tmp_path
+
+
+PIN_REASON = "0.31.0 does not load on this driver (#1744)"
+
+
+def test_a_venv_engine_at_its_pin_behind_latest_is_pinned(tmp_path):
+    # #1744: an older vLLM the operator chose passes, and says what it lacks.
+    backend = {
+        "engine": "vllm",
+        "engine_tree": str(_venv(tmp_path)),
+        "engine_pin": "0.29.0",
+        "engine_pin_reason": PIN_REASON,
+    }
+    run = fake({**VLLM_LATEST, "import vllm": "0.29.0"})
+    items = currency.backend_items(backend, run)
+    assert [i.state for i in items] == ["pinned"]
+    assert items[0].ok
+    assert items[0].newer_releases == ("v0.31.0",)
+    assert currency.refusal(items) is None
+
+
+def test_an_engine_pin_without_a_reason_refuses(tmp_path):
+    backend = {
+        "engine": "vllm",
+        "engine_tree": str(_venv(tmp_path)),
+        "engine_pin": "0.29.0",
+    }
+    run = fake({**VLLM_LATEST, "import vllm": "0.29.0"})
+    with pytest.raises(ValueError, match="engine_pin_reason"):
+        currency.backend_items(backend, run)
+
+
+@pytest.mark.parametrize("installed", ["0.28.0", "0.30.0", "0.31.0"])
+def test_a_venv_engine_off_its_pin_refuses(tmp_path, installed):
+    # The pin names one build. Any other version in the venv refuses, even
+    # the latest one: the backend's description no longer matches it.
+    backend = {
+        "engine": "vllm",
+        "engine_tree": str(_venv(tmp_path)),
+        "engine_pin": "0.29.0",
+        "engine_pin_reason": PIN_REASON,
+    }
+    run = fake({**VLLM_LATEST, "import vllm": installed})
+    items = currency.backend_items(backend, run)
+    assert [i.state for i in items] == ["off-pin"]
+    assert not items[0].ok
+    assert "0.29.0" in items[0].fix
+    assert currency.refusal(items) is not None
+
+
+def test_an_unpinned_venv_engine_behind_latest_still_refuses(tmp_path):
+    backend = {"engine": "vllm", "engine_tree": str(_venv(tmp_path))}
+    run = fake({**VLLM_LATEST, "import vllm": "0.29.0"})
+    items = currency.backend_items(backend, run)
+    assert [i.state for i in items] == ["behind"]
+    assert currency.refusal(items) is not None
+
+
+def test_a_pinned_engine_logs_the_newer_release(tmp_path, caplog):
+    backend = {
+        "engine": "vllm",
+        "engine_tree": str(_venv(tmp_path)),
+        "engine_pin": "0.29.0",
+        "engine_pin_reason": PIN_REASON,
+    }
+    run = fake({**VLLM_LATEST, "import vllm": "0.29.0"})
+    with caplog.at_level("WARNING"):
+        currency.log_items(currency.backend_items(backend, run))
+    assert "pinned below upstream release(s) v0.31.0" in caplog.text
+
+
+def test_the_engine_record_carries_the_pin_and_no_local_path(tmp_path):
+    backend = {
+        "engine": "vllm",
+        "engine_tree": str(_venv(tmp_path)),
+        "engine_pin": "0.29.0",
+        "engine_pin_reason": PIN_REASON,
+    }
+    run = fake({**VLLM_LATEST, "import vllm": "0.29.0"})
+    rec = currency.engine_record(currency.backend_items(backend, run), backend)
+    assert rec == {
+        "version": "0.29.0",
+        "state": "pinned",
+        "upstream": "v0.31.0",
+        "pin_reason": PIN_REASON,
+        "newer_releases": ["v0.31.0"],
+    }
+    assert str(tmp_path) not in json.dumps(rec)
+
+
+def test_an_unpinned_engine_has_no_engine_record(tmp_path):
+    backend = {"engine": "vllm", "engine_tree": str(_venv(tmp_path))}
+    run = fake({**VLLM_LATEST, "import vllm": "0.31.0"})
+    assert currency.engine_record(currency.backend_items(backend, run), backend) is None
+
+
 TF_LATEST = {"--repo ashhart/TensorFold --json tagName": "v1.0.9"}
 
 
@@ -1076,3 +1177,28 @@ def test_backend_items_include_trtllm_nvcr_release():
     by_name = {i.name: i for i in currency.backend_items(backend, run)}
     item = by_name[f"engine trtllm ({TRTLLM_REPO}:1.4.0rc4)"]
     assert item.state == "behind" and item.latest == "1.4.0rc5"
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        {"image": "vllm/vllm-openai:v0.30.0", "engine": "vllm"},
+        {"engine": "tensorfold", "engine_tree": "/engines/tf"},
+        {"engine": "vllm"},
+    ],
+)
+def test_an_engine_pin_off_a_venv_engine_refuses(backend):
+    # #1744: only the venv check reads the pin; elsewhere it would pass unread.
+    spec = {**backend, "engine_pin": "0.29.0", "engine_pin_reason": PIN_REASON}
+    with pytest.raises(ValueError, match="venv engine"):
+        currency.backend_items(spec, fake(VLLM_LATEST))
+
+
+def test_server_facts_stamps_the_engine_pin_for_the_rows(tmp_path):
+    """The facts env carries the pin; remote.stamp copies it to each row."""
+    import remote
+
+    rec = {"version": "0.29.0", "state": "pinned", "pin_reason": PIN_REASON}
+    facts = {"directory": "srv", "env": {"engine_pin": rec}, "facts": {}}
+    assert remote.stamp({}, facts)["engine_pin"] == rec
+    assert "engine_record(items, spec)" in inspect.getsource(server_facts.main)
