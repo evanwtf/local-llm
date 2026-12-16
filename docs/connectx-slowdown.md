@@ -21,6 +21,7 @@ behind. That cause is **not proven**.
 | link | ConnectX-7, RoCE v2, two direct cables, four interfaces per node, each up at 200 Gb/s |
 | PCIe | Gen5 x4 for each NIC function checked |
 | software | driver 580.178.04, kernel 7.0.0-1025-nvidia, 4 KiB pages |
+| GPU clock | capped at 1900 MHz on both nodes ([#1319](clock-cap-1319/README.md)) |
 | IOMMU | translated (`iommu.passthrough=0`, `DMA-FQ`) |
 | test image | `nvcr.io/nvidia/pytorch:26.07-py3` |
 
@@ -54,6 +55,16 @@ This test uses no network.
 
 Copies between GPU and host memory read about 374 Gb/s on both nodes, before
 and after the reboot.
+
+### Driver reload on the worker, 2026-12-16 17:18
+
+A download ran on the head during all three steps.
+
+| step | worker GPU copy | GPU to host | all-reduce, 1 GiB | median |
+|---|---|---|---|---|
+| before | 970.1, 979.8, 974.4 | 374 | 184.5, 187.2, 181.1 | 184.5 |
+| partial unload, clock cap lost | 974.0, 941.0, 949.2 | 490, 490, 473 | 181.2, 186.5, 185.6 | 185.6 |
+| full reload, clock cap restored | 977.5, 968.6, 933.3 | 374 | 181.1, 178.1, 175.5 | 178.1 |
 
 ### Raw RDMA while the all-reduce was slow
 
@@ -99,10 +110,18 @@ and after the reboot.
    242 on five. A reboot took one unit from 239.3 to 262.3. Dropping caches
    plus compaction did not help, nor did `cma=128M`. They tie the loss to
    engine launches, not to uptime.
+8. **A driver reload works without a reboot, but did not raise the all-reduce**
+   on the worker, which was not slow. It also left the small free blocks in
+   place.
+9. **A driver reload drops the 1900 MHz clock cap.** Restart
+   `gpu-clock-cap.service` after it, and check the clock under load.
+10. **The all-reduce can be slow while GPU copy speed is normal on both nodes:**
+    median 178.1 on 2026-12-16 at 17:23, during a download on the head. Slow GPU
+    memory is therefore not the only cause.
 
 ## Likely, not proven
 
-- **Fragmentation is the cause.** Petronella infers that the driver backs GPU
+- **Fragmentation is the cause of the slow GPU memory.** Petronella infers that the driver backs GPU
   memory with unmovable kernel pages, and that each engine launch leaves small
   free blocks which the next launch uses first. Our free-block counts fit. But a
   reboot resets much more than free memory, so this is a correlation.
@@ -117,7 +136,7 @@ and after the reboot.
 | # | question | test that answers it |
 |---|---|---|
 | U1 | Is fragmentation the cause? | log copy speed and `/proc/pagetypeinfo` before and after each engine launch |
-| U2 | Does a reload of the NVIDIA driver modules restore speed without a reboot? | next time a node is slow: stop GPU users, reload, measure, and only then reboot |
+| U2 | Does a reload of the NVIDIA driver modules restore a **slow** node without a reboot? The reload itself works on the worker. | next time a node is slow: stop GPU users, reload, measure, and only then reboot |
 | U3 | Why did the all-reduce reach only 184.8 after the second reboot, against 194.9 after the first? Copy speed was back in full. | reboot the worker as well, then repeat the gate |
 | U4 | Does GPU throttling play a part in the slow state? Clocks under load were read only after the reboot (1891 MHz on both nodes, no throttle reason). | read clocks during a copy on a slow node |
 | U5 | How much decode speed do our own stacks lose? | one stack, same prompts, before and after a reboot |
@@ -125,6 +144,7 @@ and after the reboot.
 | U7 | What free-memory figure marks a slow node? Petronella uses about 2 GiB of small Unmovable blocks. Our worker reads 3.1 GiB and is fast. | the log from U1 |
 | U8 | Did the core limit move NCCL's proxy threads to the fast cores? The container was limited, but the thread placement was not read back. | repeat with `NCCL_DEBUG=INFO` |
 | U9 | Does raw RDMA change after a reboot? It was measured only in the slow state. | repeat `ib_write_bw` on a fresh pair |
+| U10 | Does other work on the head, such as a download or a full page cache, slow the all-reduce? | repeat the gate after the download, with the cache full and then dropped |
 
 ## Effect on benchmark results
 
@@ -144,7 +164,8 @@ operator to reboot the worker.
    link: see [the cluster setup](dgx-cluster-setup.md).
 2. Run the copy test below on both nodes. Read the GPU clocks while it runs.
 3. Save `/proc/pagetypeinfo` and `/proc/buddyinfo` from both nodes.
-4. Try the driver reload (U2) on the slower node, and measure again.
+4. Try the driver reload (U2) on the slower node. Restart
+   `gpu-clock-cap.service`, and measure again.
 5. If that fails, ask the operator to reboot the slower node.
 
 The copy test, run inside the test image with `--gpus all`. It prints the
@@ -168,4 +189,4 @@ print(round(n * 8 / sorted(times[1:])[10] / 1e9, 1))
 ## Log
 
 - **2026-12-16:** slow gate investigated, head rebooted, sources checked, this
-  page written.
+  page written. Driver reload tested on the worker.
