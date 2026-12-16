@@ -642,14 +642,64 @@ def engine_release_item(ref: str, run: Runner = _run) -> Item | None:
     return Item(f"engine {engine} ({ref})", tag, want, state, fix)
 
 
+def venv_engine(spec: dict[str, Any]) -> tuple[str, pathlib.Path] | None:
+    """(engine, tree) when the backend serves a venv engine, else None."""
+    engine = str(spec.get("engine") or "").lower()
+    tree = spec.get("engine_tree")
+    if spec.get("image") or engine not in VENV_ENGINE_REPOS or not tree:
+        return None
+    return engine, pathlib.Path(tree).expanduser()
+
+
+def engine_pin_of(spec: dict[str, Any]) -> str | None:
+    """The backend's `engine_pin` without a leading "v", or None (#1744).
+
+    Raises ValueError when the pin has no `engine_pin_reason`, or when the
+    backend is not a venv engine: only the venv check reads the pin, so
+    anywhere else it would pass unread.
+    """
+    pin = spec.get("engine_pin")
+    if not pin:
+        return None
+    if not spec.get("engine_pin_reason"):
+        # A pin with no reason is the forgotten bump this gate exists to stop.
+        raise ValueError("a backend with engine_pin must give engine_pin_reason")
+    if venv_engine(spec) is None:
+        raise ValueError("engine_pin needs a venv engine (engine + engine_tree)")
+    return str(pin).strip().lstrip("v")
+
+
+def _releases_after(
+    repo: str, pin: str, latest: str | None, run: Runner
+) -> tuple[str, ...]:
+    """Release tags newer than `pin` and not newer than `latest`, newest first.
+
+    The upper bound drops release candidates past the newest release. When
+    the release list gives nothing, `latest` alone stands for them.
+    """
+    low, high = staleness.parse_release(pin), staleness.parse_release(latest)
+    if low is None or high is None:
+        return ()
+    found = []
+    for tag, _published in release_tags(repo, run):
+        v = staleness.parse_release(tag)
+        if v is not None and low < v <= high:
+            found.append((v, tag))
+    if not found:
+        return (latest,) if latest and low < high else ()
+    return tuple(tag for _v, tag in sorted(set(found), reverse=True))
+
+
 def venv_engine_item(
     engine: str, tree: pathlib.Path, run: Runner = _run, pin: str | None = None
 ) -> Item:
     """A venv-served engine's installed version against its newest release.
 
     With `pin` (the backend's `engine_pin`, #1744), the installed version must
-    equal the pin. At the pin and behind the newest release, the state is
-    "pinned", and the newest release is in `newer_releases`.
+    equal the pin, else the state is "off-pin". At the pin the state is
+    "pinned", and `newer_releases` lists each release past the pin (none when
+    the pin is the newest). If the newest release cannot be read, the state
+    is "unknown", pin or not.
     """
     name = f"engine {engine} (venv {tree})"
     have = run(
@@ -660,25 +710,39 @@ def venv_engine_item(
         ],
         60,
     )
-    want = latest_release(VENV_ENGINE_REPOS[engine], run)
+    repo = VENV_ENGINE_REPOS[engine]
+    want = latest_release(repo, run)
     if not have:
         return Item(
             name, None, want, "unknown", f"could not import {engine} from {tree}"
         )
     if pin is not None:
-        if have.lstrip("v") != pin.lstrip("v"):
+        pin = pin.lstrip("v")
+        if have.lstrip("v") != pin:
             return Item(
                 name,
                 have,
                 want,
                 "off-pin",
                 f"the backend pins {engine} {pin}: point `engine_tree` at a venv "
-                f"with {engine}=={pin.lstrip('v')}, or change `engine_pin`",
+                f"with {engine}=={pin}, or change `engine_pin`",
             )
-        if staleness.compare(have, want) == "behind":
+        if staleness.compare(have, want) == "unknown":
             return Item(
-                name, have, want, "pinned", newer_releases=(want,) if want else ()
+                name,
+                have,
+                want,
+                "unknown",
+                f"could not read the newest {engine} release from {repo}; the "
+                f"backend pins {pin}, so keep it and rerun when the lookup works",
             )
+        return Item(
+            name,
+            have,
+            want,
+            "pinned",
+            newer_releases=_releases_after(repo, pin, want, run),
+        )
     state = staleness.compare(have, want)
     fix = (
         f"`{tree}/bin/pip install -U {engine}=={(want or '').lstrip('v')}`"
@@ -841,18 +905,7 @@ def backend_items(backend: dict[str, Any], run: Runner = _run) -> list[Item]:
     if pin and not backend.get("recipe_pin_reason"):
         # A pin with no reason is the forgotten bump this gate exists to stop.
         raise ValueError("a backend with recipe_pin must give recipe_pin_reason")
-    engine_pin = backend.get("engine_pin")
-    if engine_pin and not backend.get("engine_pin_reason"):
-        raise ValueError("a backend with engine_pin must give engine_pin_reason")
-    venv_engine = (
-        not backend.get("image")
-        and str(backend.get("engine") or "").lower() in VENV_ENGINE_REPOS
-        and bool(backend.get("engine_tree"))
-    )
-    if engine_pin and not venv_engine:
-        # Only a venv engine reads the pin (#1744). Anywhere else it would pass
-        # unread, and the backend would claim a pin that nothing checks.
-        raise ValueError("engine_pin needs a venv engine (engine + engine_tree)")
+    engine_pin = engine_pin_of(backend)
     local_image = backend.get("image_source") == "local"
     if local_image and not backend.get("recipe_dir"):
         # #1357: a locally built image has no registry to compare with, so the
@@ -875,13 +928,8 @@ def backend_items(backend: dict[str, Any], run: Runner = _run) -> list[Item]:
             items.append(engine_item)
     else:
         engine = str(backend.get("engine") or "").lower()
-        if engine in VENV_ENGINE_REPOS and backend.get("engine_tree"):
-            tree = pathlib.Path(backend["engine_tree"]).expanduser()
-            items.append(
-                venv_engine_item(
-                    engine, tree, run, pin=str(engine_pin) if engine_pin else None
-                )
-            )
+        if (venv := venv_engine(backend)) is not None:
+            items.append(venv_engine_item(*venv, run, pin=engine_pin))
         elif engine in ARCHIVE_ENGINE_REPOS and backend.get("engine_tree"):
             tree = pathlib.Path(backend["engine_tree"]).expanduser()
             items.append(archive_engine_item(engine, tree, run))
@@ -896,7 +944,12 @@ def refusal(items: Iterable[Item]) -> str | None:
     bad = [i for i in items if not i.ok]
     if not bad:
         return None
-    lines = ["preflight: out of date -- pull the latest and use it, then rerun:"]
+    head = (
+        "preflight: out of date or off its pin -- apply each fix, then rerun:"
+        if any(i.state == "off-pin" for i in bad)
+        else "preflight: out of date -- pull the latest and use it, then rerun:"
+    )
+    lines = [head]
     for i in bad:
         lines.append(
             f"  {i.name}: {i.state.upper()} (here {i.installed or '?'}, "
@@ -996,17 +1049,23 @@ def recipe_record(
 def engine_record(
     items: Iterable[Item], backend: dict[str, Any]
 ) -> dict[str, object] | None:
-    """A pinned venv engine, for the rows' env: version, upstream, reason.
+    """A pinned venv engine, for the rows' env: version, state, pin, reason.
 
-    None unless the engine is pinned: an unpinned engine is current, or the
-    gate refused it. No local path: the ledger is public (#1744).
+    Keyed on the declared `engine_pin`, not on the state, so a pin stays in
+    the record whatever the check found: `state` says what it found. None
+    when the backend declares no pin. No local path: the ledger is public
+    (#1744).
     """
+    pin = engine_pin_of(backend)
+    if pin is None:
+        return None
     for item in items:
-        if item.name.startswith("engine ") and item.state == "pinned":
+        if item.name.startswith("engine ") and "(venv " in item.name:
             rec: dict[str, object] = {
                 "version": item.installed,
                 "state": item.state,
                 "upstream": item.latest,
+                "pin": pin,
                 "pin_reason": backend.get("engine_pin_reason"),
             }
             if item.newer_releases:

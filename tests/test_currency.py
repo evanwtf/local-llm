@@ -694,6 +694,7 @@ def test_the_engine_record_carries_the_pin_and_no_local_path(tmp_path):
         "version": "0.29.0",
         "state": "pinned",
         "upstream": "v0.31.0",
+        "pin": "0.29.0",
         "pin_reason": PIN_REASON,
         "newer_releases": ["v0.31.0"],
     }
@@ -1194,11 +1195,124 @@ def test_an_engine_pin_off_a_venv_engine_refuses(backend):
         currency.backend_items(spec, fake(VLLM_LATEST))
 
 
-def test_server_facts_stamps_the_engine_pin_for_the_rows(tmp_path):
-    """The facts env carries the pin; remote.stamp copies it to each row."""
-    import remote
+def _pinned(tmp_path, pin="0.29.0"):
+    return {
+        "engine": "vllm",
+        "engine_tree": str(_venv(tmp_path)),
+        "engine_pin": pin,
+        "engine_pin_reason": PIN_REASON,
+    }
 
-    rec = {"version": "0.29.0", "state": "pinned", "pin_reason": PIN_REASON}
-    facts = {"directory": "srv", "env": {"engine_pin": rec}, "facts": {}}
-    assert remote.stamp({}, facts)["engine_pin"] == rec
-    assert "engine_record(items, spec)" in inspect.getsource(server_facts.main)
+
+def test_server_facts_stamps_the_engine_pin_for_the_rows(tmp_path, monkeypatch):
+    """main() gates and records from one lookup, and writes env.engine_pin."""
+    spec = _pinned(tmp_path / "venv")
+    tasks = tmp_path / "tasks.toml"
+    tasks.write_text(
+        "[backend.b]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in spec.items())
+    )
+    item = currency.Item(
+        f"engine vllm (venv {tmp_path})",
+        "0.29.0",
+        "v0.31.0",
+        "pinned",
+        newer_releases=("v0.31.0", "v0.30.0"),
+    )
+    calls = []
+
+    def items(backend, run=None):
+        calls.append(backend)
+        return [item]
+
+    monkeypatch.setattr(currency, "backend_items", items)
+    monkeypatch.setattr(
+        server_facts, "check_current", lambda *a, **k: currency.refusal(k["items"])
+    )
+    monkeypatch.setattr(
+        server_facts,
+        "collect",
+        lambda *a: {"directory": "d", "backend": "b", "env": {}},
+    )
+    out = tmp_path / "facts.json"
+    rc = server_facts.main(
+        ["--backend", "b", "--tasks-file", str(tasks), "--out", str(out)]
+    )
+    assert rc == 0
+    assert len(calls) == 1  # one lookup for the gate and the facts
+    rec = json.loads(out.read_text())["env"]["engine_pin"]
+    assert rec == {
+        "version": "0.29.0",
+        "state": "pinned",
+        "upstream": "v0.31.0",
+        "pin": "0.29.0",
+        "pin_reason": PIN_REASON,
+        "newer_releases": ["v0.31.0", "v0.30.0"],
+    }
+    assert str(tmp_path) not in json.dumps(rec)
+
+
+def test_a_pinned_engine_with_no_readable_release_is_unknown(tmp_path):
+    run = fake({"import vllm": "0.29.0"})
+    items = currency.backend_items(_pinned(tmp_path), run)
+    assert [i.state for i in items] == ["unknown"]
+    assert currency.refusal(items) is not None
+    assert "pip install" not in items[0].fix
+    assert "pins 0.29.0" in items[0].fix
+
+
+def test_a_pin_at_the_latest_release_is_pinned_and_recorded(tmp_path):
+    spec = _pinned(tmp_path, "0.31.0")
+    items = currency.backend_items(spec, fake({**VLLM_LATEST, "import vllm": "0.31.0"}))
+    assert [(i.state, i.newer_releases) for i in items] == [("pinned", ())]
+    rec = currency.engine_record(items, spec)
+    assert rec is not None
+    assert rec["state"] == "pinned"
+    assert "newer_releases" not in rec
+
+
+def test_an_off_pin_engine_records_its_state(tmp_path):
+    # The gate refuses it, so no row is written; the record still says so.
+    spec = _pinned(tmp_path)
+    items = currency.backend_items(spec, fake({**VLLM_LATEST, "import vllm": "0.30.0"}))
+    rec = currency.engine_record(items, spec)
+    assert rec is not None
+    assert (rec["state"], rec["version"], rec["pin"]) == ("off-pin", "0.30.0", "0.29.0")
+    assert "off its pin" in (currency.refusal(items) or "")
+
+
+def test_a_pin_with_a_leading_v_matches(tmp_path):
+    spec = _pinned(tmp_path, "v0.29.0")
+    assert currency.engine_pin_of(spec) == "0.29.0"
+    items = currency.backend_items(spec, fake({**VLLM_LATEST, "import vllm": "0.29.0"}))
+    assert [i.state for i in items] == ["pinned"]
+
+
+def test_newer_releases_list_each_release_past_the_pin(tmp_path):
+    run = fake(
+        {
+            **VLLM_LATEST,
+            "import vllm": "0.29.0",
+            "release list": (
+                "v0.32.0rc1 2026-12-14T00:00:00Z\n"
+                "v0.31.0 2026-12-10T00:00:00Z\n"
+                "v0.30.1 2026-12-01T00:00:00Z\n"
+                "v0.30.0 2026-11-20T00:00:00Z\n"
+                "v0.29.0 2026-11-01T00:00:00Z"
+            ),
+        }
+    )
+    items = currency.backend_items(_pinned(tmp_path), run)
+    assert items[0].newer_releases == ("v0.31.0", "v0.30.1", "v0.30.0")
+
+
+def test_every_engine_pin_in_tasks_toml_has_a_reason_on_a_venv_engine():
+    """#1744: a pin nothing reads, or a pin with no reason, cannot land."""
+    import tomllib
+
+    tasks = pathlib.Path(__file__).resolve().parents[1] / "benchmarks/agent/tasks.toml"
+    backends = tomllib.loads(tasks.read_text())["backend"]
+    pinned = {n: s for n, s in backends.items() if s.get("engine_pin")}
+    assert pinned, "no backend pins an engine; drop this test with the last pin"
+    for name, spec in pinned.items():
+        # engine_pin_of raises on a missing reason or a non-venv backend.
+        assert currency.engine_pin_of(spec), name

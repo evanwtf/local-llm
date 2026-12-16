@@ -35,8 +35,10 @@ result row stamps the exact sha it ran on.
 - **`engine_pin`** and **`engine_pin_reason`**: the exception for a venv
   engine, like `recipe_pin` for a recipe. The gate reads a venv at exactly the
   pinned version as `pinned`, warns about each newer release, and refuses any
-  other version. A pin without a reason refuses. Each row records the reason
-  in `env.engine_pin` (#1744).
+  other version. A pin without a reason refuses, and so does a pin on a
+  backend that is not a venv engine. Backends that share a venv must give it
+  one pin. Each row records the pin and its reason in `env.engine_pin`, and
+  `scripts/report.py` prints them (#1744).
 
 ## The repositories
 
