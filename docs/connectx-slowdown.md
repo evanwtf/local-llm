@@ -1,0 +1,171 @@
+# The ConnectX slowdown: what we know and what we do not
+
+Tracker: [#1754](https://github.com/evanwtf/local-llm/issues/1754). Last
+updated: 2026-12-16. All times are EST.
+
+**The symptom.** The all-reduce between the two Sparks loses speed over days,
+and a reboot of the head brings back some or all of it. The two nodes share a
+direct cable with no switch, so the link itself has no reason to vary.
+
+**The short answer.** It shows up on the ConnectX link, but the evidence does
+not point to the ConnectX cards. Raw RDMA ran at full speed while the
+all-reduce was slow. The head's GPU memory was about 9% slow at the same time.
+The likely cause is memory fragmentation that model-server launches leave
+behind. That cause is **not proven**.
+
+## Setup
+
+| item | value |
+|---|---|
+| nodes | 2 × DGX Spark (GB10), 128 GB unified memory |
+| link | ConnectX-7, RoCE v2, two direct cables, four interfaces per node, each up at 200 Gb/s |
+| PCIe | Gen5 x4 for each NIC function checked |
+| software | driver 580.178.04, kernel 7.0.0-1025-nvidia, 4 KiB pages |
+| IOMMU | translated (`iommu.passthrough=0`, `DMA-FQ`) |
+| test image | `nvcr.io/nvidia/pytorch:26.07-py3` |
+
+The gate is a 1 GiB all-reduce (`scripts/cluster_allreduce.py`) above
+180 Gb/s.
+
+## Measurements
+
+### All-reduce, 1 GiB
+
+| when | head up | worker up | Gb/s | median |
+|---|---|---|---|---|
+| 2026-12-13 06:53 | 6.0 days | 12 h | 174.7, 175.9, 180.5 | 175.9 |
+| 2026-12-13 10:39 | 1 min | 16 h | 187.6, 197.6, 194.9 | 194.9 |
+| 2026-12-14 19:53 | 1.4 days | 2.0 days | 183.6, 183.0, 180.9 | 183.0 |
+| 2026-12-15 07:35 | 1.9 days | 2.5 days | 179.5, 179.9, 179.8 | 179.8 |
+| 2026-12-15 07:42 | 1.9 days | 2.5 days | 180.9, 178.7, 183.0 | 180.9 |
+| 2026-12-16 15:12 | 3.2 days | 3.8 days | 177.1, 181.0, 179.4, 176.7, 179.1, 180.8 | 179.3 |
+| 2026-12-16 16:57 | 1 min | 3.9 days | 184.2, 191.0, 185.4, 182.6, 186.8, 184.3 | 184.8 |
+
+### GPU-to-GPU copy on one node, 1 GiB
+
+This test uses no network.
+
+| node and state | Gb/s | median |
+|---|---|---|
+| head, up 3.2 days | 894.4, 892.5, 892.8 | 892.8 |
+| worker, same session | 980.5, 934.6, 970.7 | 970.7 |
+| head, just rebooted | 981.0, 915.0, 961.5, 980.7, 981.9, 977.9 | 979.3 |
+| worker, not rebooted | 982.3, 961.3, 977.3 | 977.3 |
+
+Copies between GPU and host memory read about 374 Gb/s on both nodes, before
+and after the reboot.
+
+### Raw RDMA while the all-reduce was slow
+
+`ib_write_bw`, host memory, 2026-12-16 before the reboot:
+
+| test | Gb/s |
+|---|---|
+| one interface at a time | 109.19, 109.16, 109.17, 109.05 |
+| all four, head to worker | 214.4 (1 MiB), 216.6 (32 MiB) |
+| all four, worker to head | 218.4 (1 MiB), 207.0 (32 MiB) |
+| healthy reference, all four ([how-to](dgx-cluster-howto.md)) | 218.36 |
+
+### Free memory
+
+| node and state | free blocks of 32 MiB (order 13) | free Unmovable memory in smaller blocks |
+|---|---|---|
+| head, up 3.2 days | 161 | not read |
+| head, after `compact_memory` | 198 | not read |
+| head, just rebooted | 3467 | about 1.8 GiB (5 minutes after boot) |
+| worker, up 3.9 days | not counted here | about 3.1 GiB |
+
+## Known
+
+1. **The link and the cards deliver full speed in the slow state.** Raw RDMA
+   ran at 207 to 218 Gb/s, against a healthy 218.36. The RoCE sequence,
+   ordering and timeout error counters read 0 on both nodes.
+2. **The head's GPU memory was slow, and a reboot fixed it.** Its copy speed
+   went from 892.8 to 979.3 Gb/s, level with the worker.
+3. **A head reboot raised the all-reduce both times:** 175.9 to 194.9, then
+   179.3 to 184.8. On 2026-12-13 the worker had been up only 12 hours, and the
+   all-reduce was still slow.
+4. **NCCL copies through host memory here.** It logs `GPU Direct RDMA
+   Disabled` on all four cards. NVIDIA's
+   [porting guide](https://docs.nvidia.com/dgx/dgx-spark-porting-guide/porting/cuda.html)
+   describes host buffers as the route for RDMA on this machine. The all-reduce
+   therefore depends on memory speed, and raw RDMA much less so.
+5. **Memory compaction did not help:** 177.3, 175.8, 179.7 Gb/s after it.
+6. **A container limited to the fast CPU cores did not help:** 179.1, 175.4,
+   179.3 Gb/s.
+7. **Another owner reports the same pattern.**
+   [Petronella](https://petronellatech.com/blog/dgx-spark-shutdown-under-load-our-8-unit-gb10-diagnosis/)
+   (2026-09-26) measured GPU reads at 262 to 263 GB/s on three units and 238 to
+   242 on five. A reboot took one unit from 239.3 to 262.3. Dropping caches
+   plus compaction did not help, nor did `cma=128M`. They tie the loss to
+   engine launches, not to uptime.
+
+## Likely, not proven
+
+- **Fragmentation is the cause.** Petronella infers that the driver backs GPU
+  memory with unmovable kernel pages, and that each engine launch leaves small
+  free blocks which the next launch uses first. Our free-block counts fit. But a
+  reboot resets much more than free memory, so this is a correlation.
+- **Launches drive it, not time.** The head runs all the single-Spark servers,
+  which fits. We have not logged speed per launch.
+- **It slows decode too.** Petronella measured 4.2% for one user and 5.0% for
+  32 users on one rebooted unit. We have not measured decode before and after a
+  reboot.
+
+## Unknown
+
+| # | question | test that answers it |
+|---|---|---|
+| U1 | Is fragmentation the cause? | log copy speed and `/proc/pagetypeinfo` before and after each engine launch |
+| U2 | Does a reload of the NVIDIA driver modules restore speed without a reboot? | next time a node is slow: stop GPU users, reload, measure, and only then reboot |
+| U3 | Why did the all-reduce reach only 184.8 after the second reboot, against 194.9 after the first? Copy speed was back in full. | reboot the worker as well, then repeat the gate |
+| U4 | Does GPU throttling play a part in the slow state? Clocks under load were read only after the reboot (1891 MHz on both nodes, no throttle reason). | read clocks during a copy on a slow node |
+| U5 | How much decode speed do our own stacks lose? | one stack, same prompts, before and after a reboot |
+| U6 | Which earlier results are affected? | compare each run's date and launch count with the node's boot time |
+| U7 | What free-memory figure marks a slow node? Petronella uses about 2 GiB of small Unmovable blocks. Our worker reads 3.1 GiB and is fast. | the log from U1 |
+| U8 | Did the core limit move NCCL's proxy threads to the fast cores? The container was limited, but the thread placement was not read back. | repeat with `NCCL_DEBUG=INFO` |
+| U9 | Does raw RDMA change after a reboot? It was measured only in the slow state. | repeat `ib_write_bw` on a fresh pair |
+
+## Effect on benchmark results
+
+S3 (SGLang) and S4 (vLLM) in
+[#1711](https://github.com/evanwtf/local-llm/issues/1711) differ by 5.3% on the
+sum of medians. Petronella's decode loss is about that size, and S4 ran on the
+head two to three days after its reboot. Treat that gap as unresolved until U5
+and U6 are answered.
+
+## What to do when the gate fails
+
+This is a proposal. The standing rule in the
+[operator prompt](../hardware/agent-opener-prompt.md) is still to ask the
+operator to reboot the worker.
+
+1. Run `ib_write_bw` on all four interfaces. Under about 200 Gb/s, look at the
+   link: see [the cluster setup](dgx-cluster-setup.md).
+2. Run the copy test below on both nodes. Read the GPU clocks while it runs.
+3. Save `/proc/pagetypeinfo` and `/proc/buddyinfo` from both nodes.
+4. Try the driver reload (U2) on the slower node, and measure again.
+5. If that fails, ask the operator to reboot the slower node.
+
+The copy test, run inside the test image with `--gpus all`. It prints the
+median of 20 copies in Gb/s:
+
+```python
+import time, torch
+
+n = 1 << 30
+a = torch.empty(n, dtype=torch.uint8, device="cuda")
+b = torch.empty_like(a)
+times = []
+for _ in range(21):
+    start = time.perf_counter()
+    b.copy_(a)
+    torch.cuda.synchronize()
+    times.append(time.perf_counter() - start)
+print(round(n * 8 / sorted(times[1:])[10] / 1e9, 1))
+```
+
+## Log
+
+- **2026-12-16:** slow gate investigated, head rebooted, sources checked, this
+  page written.
