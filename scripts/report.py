@@ -241,6 +241,29 @@ def recipes(rows: Iterable[Row]) -> list[tuple[str, str, str, str, int]]:
     return [(*key, n) for key, n in sorted(counts.items())]
 
 
+def engine_pins(rows: Iterable[Row]) -> list[tuple[str, str, str, str, int]]:
+    """Each pinned venv engine the rows ran: (version, state, upstream, reason,
+    rows).
+
+    From `env.engine_pin`, which `server_facts.py` writes for a backend with
+    an `engine_pin` (#1744). A row without it had no pin.
+    """
+    counts: collections.Counter[tuple[str, str, str, str]] = collections.Counter()
+    for r in rows:
+        rec = (r.get("env") or {}).get("engine_pin")
+        if not isinstance(rec, dict):
+            continue
+        counts[
+            (
+                str(rec.get("version") or "?"),
+                str(rec.get("state") or "?"),
+                str(rec.get("upstream") or "?"),
+                str(rec.get("pin_reason") or ""),
+            )
+        ] += 1
+    return [(*key, n) for key, n in sorted(counts.items())]
+
+
 def hidden_summary(rows: Iterable[Row]) -> HiddenSummary | None:
     """Sum the held-out verdict over `rows`, or None when none holds tests out.
 
@@ -421,6 +444,13 @@ def render(
             if state == "pinned":
                 line += f" -- {reason or 'no reason recorded'} (#1257)"
             out.append(line)
+        # #1744: the same for a venv engine held below its newest release.
+        for version, state, upstream, reason, n in engine_pins(every):
+            out.append(
+                f"**{b}** engine: {version} "
+                f"{'PINNED' if state == 'pinned' else state} in {n} row(s), "
+                f"upstream {upstream} -- {reason or 'no reason recorded'} (#1744)"
+            )
 
     # #803: the held-out verdict, beside the visible one and never merged into
     # it. Silent unless some row holds tests out (#726).

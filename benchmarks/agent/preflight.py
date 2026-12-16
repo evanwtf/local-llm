@@ -2112,11 +2112,18 @@ def engine_release_items(
 
     kwargs = {"run": run} if run else {}
     items, seen = [], set()
-    for spec in backends.values():
+    # #1744: each venv's pin, and the backend that declared it. Backends that
+    # share a venv must agree, or the first one read would decide for all.
+    venv_pins: dict[str, tuple[str | None, str]] = {}
+    for name, spec in backends.items():
         if spec.get("retired"):
             # Out of the matrix (run.py); its old engine is the record of its
             # rows, not something this machine will serve again.
             continue
+        try:
+            pin = currency.engine_pin_of(spec)
+        except ValueError as e:
+            raise ValueError(f"backend {name!r}: {e}") from e
         recipe = spec.get("recipe_dir")
         image = spec.get("image")
         if image and spec.get("image_source") != "local":
@@ -2138,14 +2145,19 @@ def engine_release_items(
                 if item is not None:
                     items.append(item)
             continue
-        engine = str(spec.get("engine") or "").lower()
-        tree = spec.get("engine_tree")
-        if image or engine not in currency.VENV_ENGINE_REPOS or not tree:
+        venv = currency.venv_engine(spec)
+        if venv is None:
             continue
-        path = pathlib.Path(tree).expanduser()
+        engine, path = venv
+        first = venv_pins.setdefault(str(path), (pin, name))
+        if first[0] != pin:
+            raise ValueError(
+                f"backends {first[1]!r} and {name!r} share the venv {path} but "
+                f"pin it differently ({first[0]} and {pin}); give them one pin"
+            )
         if (path / "bin" / "python").exists() and str(path) not in seen:
             seen.add(str(path))
-            items.append(currency.venv_engine_item(engine, path, **kwargs))
+            items.append(currency.venv_engine_item(engine, path, pin=pin, **kwargs))
     return items
 
 
@@ -2163,6 +2175,13 @@ def check_engine_releases(
                 item.installed,
                 item.latest,
             )
+            if item.newer_releases:
+                logger.warning(
+                    "preflight: %s: pinned below upstream release(s) %s; run the "
+                    "newest as an arm against the pin before keeping it",
+                    item.name,
+                    ", ".join(item.newer_releases),
+                )
         else:
             logger.error(
                 "preflight: %s is %s (here %s, latest %s) -- fix: %s (#1049)",
@@ -2343,8 +2362,8 @@ def main() -> int:
         )
     if not engines_ok:
         logger.error(
-            "preflight: REFUSING -- an engine is behind its latest release or "
-            "unreadable; update it and rerun (#1049)"
+            "preflight: REFUSING -- an engine is behind its latest release, off "
+            "its engine_pin, or unreadable; apply the fix above and rerun (#1049)"
         )
         return 1
     return 0

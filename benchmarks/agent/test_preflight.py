@@ -1507,6 +1507,64 @@ def test_engine_releases_cover_present_recipes_and_venvs_only(tmp_path):
     assert preflight.check_engine_releases(backends, run) is False
 
 
+def _pinned_venv(tmp_path, pin, **extra):
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python").write_text("")
+    return {"engine": "vllm", "engine_tree": str(venv), "engine_pin": pin, **extra}
+
+
+def test_engine_releases_pass_a_venv_at_its_pin(tmp_path, caplog):
+    """#1744: the global engine check reads `engine_pin` as the server gate does."""
+    backends = {"venv": _pinned_venv(tmp_path, "0.29.0", engine_pin_reason="#1744")}
+    run = _fake_run({"--repo vllm-project/vllm": "v0.31.0", "import vllm": "0.29.0"})
+    items = preflight.engine_release_items(backends, run)
+    assert [(i.installed, i.state) for i in items] == [("0.29.0", "pinned")]
+    with caplog.at_level("WARNING"):
+        assert preflight.check_engine_releases(backends, run) is True
+    assert "pinned below upstream release(s) v0.31.0" in caplog.text
+
+
+def test_engine_releases_refuse_a_venv_off_its_pin(tmp_path):
+    backends = {"venv": _pinned_venv(tmp_path, "0.29.0", engine_pin_reason="#1744")}
+    run = _fake_run({"--repo vllm-project/vllm": "v0.31.0", "import vllm": "0.30.0"})
+    assert preflight.check_engine_releases(backends, run) is False
+
+
+def test_engine_releases_refuse_a_pin_without_a_reason(tmp_path):
+    backends = {"venv": _pinned_venv(tmp_path, "0.29.0")}
+    run = _fake_run({"--repo vllm-project/vllm": "v0.31.0", "import vllm": "0.29.0"})
+    with pytest.raises(ValueError, match="'venv'.*engine_pin_reason"):
+        preflight.engine_release_items(backends, run)
+
+
+def test_engine_releases_refuse_mixed_pins_on_one_venv(tmp_path):
+    """#1744: backends sharing a venv must agree on its pin, or the first one
+    read would decide for the rest."""
+    spec = _pinned_venv(tmp_path, "0.29.0", engine_pin_reason="#1744")
+    backends = {
+        "a": spec,
+        "b": {**spec, "engine_pin": "0.30.0"},
+    }
+    run = _fake_run({"--repo vllm-project/vllm": "v0.31.0", "import vllm": "0.29.0"})
+    with pytest.raises(ValueError, match="'a' and 'b' share the venv"):
+        preflight.engine_release_items(backends, run)
+
+
+def test_engine_releases_refuse_a_pin_on_an_image_backend(tmp_path):
+    backends = {
+        "img": {
+            "image": "vllm/vllm-openai:v0.31.0",
+            "engine": "vllm",
+            "engine_pin": "0.29.0",
+            "engine_pin_reason": "#1744",
+        }
+    }
+    run = _fake_run({"--repo vllm-project/vllm": "v0.31.0"})
+    with pytest.raises(ValueError, match="'img'.*venv engine"):
+        preflight.engine_release_items(backends, run)
+
+
 def test_engine_releases_pass_when_everything_is_latest(tmp_path):
     recipe = tmp_path / "recipe"
     recipe.mkdir()

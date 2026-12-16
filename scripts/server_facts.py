@@ -45,7 +45,10 @@ logger = logging.getLogger(__name__)
 
 
 def check_current(
-    backend: str, spec: dict[str, Any], run: currency.Runner = currency._run
+    backend: str,
+    spec: dict[str, Any],
+    run: currency.Runner = currency._run,
+    items: list[currency.Item] | None = None,
 ) -> str | None:
     """None if the backend's recipe and image are the latest, else the refusal.
 
@@ -53,8 +56,12 @@ def check_current(
     a stale recipe or image. A remote backend that declares neither
     `recipe_dir` nor `image` refuses too -- otherwise a stack could skip the
     check just by not saying what it runs.
+
+    `items` are the backend's checks when the caller already has them, so
+    the gate and the facts read one lookup (#1744).
     """
-    items = currency.backend_items(spec, run)
+    if items is None:
+        items = currency.backend_items(spec, run)
     if not items:
         if spec.get("topology") == "remote":
             return (
@@ -631,7 +638,10 @@ def main(argv: list[str] | None = None) -> int:
     spec = tomllib.loads(args.tasks_file.read_text())["backend"].get(args.backend)
     if spec is None:
         raise SystemExit(f"unknown backend {args.backend!r} in {args.tasks_file}")
-    why = check_current(args.backend, spec)
+    # One lookup for both the gate and the facts: a second one could read
+    # differently (a failed release lookup) and drop the pin from the rows.
+    items = currency.backend_items(spec)
+    why = check_current(args.backend, spec, items=items)
     if why:
         print(why, file=sys.stderr)
         return 2
@@ -644,12 +654,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     # Checked by client_container.py before every client batch, so a facts
     # file reused from an earlier batch cannot skip this server's gate.
-    items = currency.backend_items(spec)
     data["currency"] = currency.facts_record(args.backend, items)
     # Copied into each row's env by remote.stamp: which recipe commit ran, and
     # whether it was pinned on purpose (#1257).
     if (recipe := currency.recipe_record(items, spec)) is not None:
         data["env"]["recipe"] = recipe
+    # A venv engine held below its newest release on purpose, and why (#1744).
+    if (engine_pin := currency.engine_record(items, spec)) is not None:
+        data["env"]["engine_pin"] = engine_pin
     args.out.write_text(json.dumps(data, indent=2, default=str) + "\n")
     print(
         json.dumps(

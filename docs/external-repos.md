@@ -32,6 +32,14 @@ the trees yourself. Versions are not pinned here: the policy is always-latest,
 `preflight.py` refuses an engine behind its latest release (#1049), and each
 result row stamps the exact sha it ran on.
 
+- **`engine_pin`** and **`engine_pin_reason`**: the exception for a venv
+  engine, like `recipe_pin` for a recipe. The gate reads a venv at exactly the
+  pinned version as `pinned`, warns about each newer release, and refuses any
+  other version. A pin without a reason refuses, and so does a pin on a
+  backend that is not a venv engine. Backends that share a venv must give it
+  one pin. Each row records the pin and its reason in `env.engine_pin`, and
+  `scripts/report.py` prints them (#1744).
+
 ## The repositories
 
 | local path | origin | engine | tracks | for |
@@ -53,7 +61,7 @@ result row stamps the exact sha it ran on.
 | `~/git/sushi` | `beamivalice/sushi` | sushi | `v1.0.2` (`1a5332d`) | a detached mlx-serve fork for Qwen3.8-Flash-Next EXL3 packs, built with the repo's pinned Zig 0.17 nightly and MLX submodules; the `qwen38fnsushi4` tree (#749) |
 | `~/venvs/vllm` | pip (`vllm`) | vllm | release | the vLLM engine on the DGX Spark: a virtualenv, **not a git checkout** |
 | `~/venvs/vllm-0.32.0` | pip (`vllm==0.32.0`) | vllm | `0.32.0` | vLLM 0.32.0 on the worker Spark (#1088), on a uv-managed Python 3.12: the worker has no `python3-dev`, and Triton compiles against `Python.h` |
-| `~/venvs/vllm-0.35.0` | pip (`vllm==0.35.0`) | vllm | `0.35.0` | vLLM 0.35.0 on the head Spark (#1711 S4), uv-managed Python 3.12, torch 2.14.0+cu130 from PyPI; fails to load on driver 580 (#1744) |
+| `~/venvs/vllm-0.34.0` | pip (`vllm==0.34.0`) | vllm | `0.34.0` (`engine_pin`) | vLLM 0.34.0 on the head Spark (#1711), uv-managed Python 3.12, torch 2.14.0+cu130 from PyPI; pinned because 0.35.0 does not load on driver 580.178.04 (#1744) |
 | `~/engines/tensorfold-dl-1.0.9/tensorfold-1.0.9-linux-aarch64` | release archive (`ashhart/TensorFold`) | tensorfold | `v1.0.9` | the `nemotron35ltf109rcdgx` tree (#1066) |
 | `~/engines/tensorfold-dl-1.0.10/tensorfold-1.0.10-linux-aarch64` | release archive (`ashhart/TensorFold`) | tensorfold | `v1.0.10` | the `nemotron35ltf1010rcdgx` and `nemotron35ltf1010c262rcdgx` trees (#1066) |
 | `~/engines/tensorfold-dl-1.0.11/tensorfold-1.0.11-linux-aarch64` | release archive (`ashhart/TensorFold`) | tensorfold | `v1.0.11` | the `nemotron35ltf1011c262rcdgx` tree (#1066) |

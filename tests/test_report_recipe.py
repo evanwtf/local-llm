@@ -66,3 +66,21 @@ def test_rows_without_a_recipe_say_nothing() -> None:
     # Rows before 2026-10-26 carry no env.recipe; silence, not "unknown".
     by_cell = {("b", "t"): [row("b", 1)]}
     assert "recipe:" not in "\n".join(report.render(by_cell, ["b"]))
+
+
+def test_the_read_out_names_an_engine_pin_and_its_reason() -> None:
+    """#1744: a venv engine held below its newest release is named too."""
+    pin = {
+        "version": "0.34.0",
+        "state": "pinned",
+        "upstream": "v0.35.0",
+        "pin": "0.34.0",
+        "pin_reason": "0.35.0 does not load on driver 580",
+    }
+    r = row("b", 1)
+    r["env"]["engine_pin"] = pin
+    text = "\n".join(report.render({("b", "t"): [r]}, ["b"]))
+    assert (
+        "**b** engine: 0.34.0 PINNED in 1 row(s), upstream v0.35.0 -- "
+        "0.35.0 does not load on driver 580 (#1744)"
+    ) in text
