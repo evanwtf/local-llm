@@ -164,6 +164,7 @@ what you are about to do.
 | operate the M5 Max: thermals, machine ops, a cross-machine comparison | [`docs/m5max-runbook.md`](docs/m5max-runbook.md) |
 | operate a DGX Spark: is it busy, Prometheus, ports, launching safely | [`docs/dgx-spark-runbook.md`](docs/dgx-spark-runbook.md) |
 | set up, verify, or debug the two-Spark cluster: fabric, RoCE, NCCL, the head node | [`docs/dgx-cluster-setup.md`](docs/dgx-cluster-setup.md) |
+| work out why the two-Spark all-reduce is slow: knowns, unknowns, tests (#1754) | [`docs/connectx-slowdown.md`](docs/connectx-slowdown.md) |
 | build the two-Spark cluster from scratch, step by step | [`docs/dgx-cluster-howto.md`](docs/dgx-cluster-howto.md) |
 | share the machine with another agent | [`docs/peer_agents.md`](docs/peer_agents.md) |
 | watch the field (X, Hugging Face, upstream) | [`SOURCES.md`](SOURCES.md) |
