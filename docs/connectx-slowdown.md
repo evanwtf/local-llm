@@ -375,11 +375,14 @@ recover the all-reduce gate:
 
 1. Check that the GPU clock cap is active and reads ~1891 MHz under load
    ([test 4](connectx-slowdown-methods.md#test-4-gpu-clock-under-load)).
-2. Check `/sys/bus/pci/devices/000{0,2}:01:00.{0,1}/iommu_group/type` on both
-   nodes. If they read `DMA-FQ` instead of `identity`, apply the no-reboot
-   [ConnectX-7 `identity` procedure](connectx-slowdown-methods.md#fix-connectx-7-nic-iommu-identity-mode-no-reboot)
-   on both nodes (connecting to the worker over the separate LAN interface, not
-   the fabric link) and re-run the gate. Expect ~202–204 Gb/s.
+2. Check ConnectX-7 IOMMU status on both nodes with
+   `uv run python scripts/connectx_iommu.py status`. If the four ConnectX-7
+   functions read `DMA-FQ` instead of `identity`, switch both nodes to
+   `identity` without a reboot using
+   `sudo uv run python scripts/connectx_iommu.py set --mode identity`
+   (see [methods](connectx-slowdown-methods.md#fix-connectx-7-nic-iommu-identity-mode-no-reboot);
+   connect to the worker over the separate LAN interface, not the fabric link)
+   and re-run the gate. Expect ~202–204 Gb/s.
 3. If root changes are unavailable for a given run, a userspace-only workaround
    is `NCCL_BUFFSIZE=1048576` (optionally with `NCCL_MIN_NCHANNELS=16
    NCCL_MAX_NCHANNELS=16`), which reaches ~199–205 Gb/s even in `DMA-FQ`.

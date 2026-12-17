@@ -180,6 +180,7 @@ module = [
     "coherence_check",
     "cohort_split",
     "compare_gym_ours",
+    "connectx_iommu",
     "currency",
     "daemons_idle",
     "decode_ab",

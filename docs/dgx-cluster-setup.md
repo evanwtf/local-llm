@@ -174,7 +174,12 @@ asserts that an all-reduce of ones returns the world size.
 | 2026-09-23 | two, after node A moved to kernel 7.0 | 192.07, 185.60, 179.23 | **185.60 Gb/s** |
 
 The gate is **above 180 Gb/s**. A one-cable run before a reboot read
-24.20 Gb/s; see gotcha 19 before you trust a low number.
+24.20 Gb/s; see gotcha 19 before you trust a low number. If the 1 GiB gate
+drops under 180 Gb/s while raw RDMA stays healthy, see
+[`docs/connectx-slowdown.md`](connectx-slowdown.md) (#1754): switching the
+four ConnectX-7 singleton IOMMU groups to `identity` with
+`scripts/connectx_iommu.py` eliminates NIC SMMU (`arm-smmu-v3.0`) TLB thrashing
+and restores the unmodified gate to ~203 Gb/s without a reboot.
 
 ```sh
 torchrun --nnodes 2 --node-rank <0|1> --nproc-per-node 1 \
