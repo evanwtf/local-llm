@@ -367,13 +367,13 @@ rebinding:
 uv run python scripts/connectx_iommu.py status
 
 # Switch all four ConnectX-7 functions to identity and verify read-back
-sudo uv run python scripts/connectx_iommu.py set --mode identity
+sudo python3 scripts/connectx_iommu.py set --mode identity
 
 # Revert to DMA-FQ without a reboot
-sudo uv run python scripts/connectx_iommu.py set --mode DMA-FQ
+sudo python3 scripts/connectx_iommu.py set --mode DMA-FQ
 
 # Reset bloated DMA-FQ domains (DMA-FQ -> DMA -> DMA-FQ) without identity
-sudo uv run python scripts/connectx_iommu.py reset
+sudo python3 scripts/connectx_iommu.py reset
 ```
 
 Equivalent manual commands (for reproduction outside this repository):
@@ -460,7 +460,7 @@ To independently verify the cause and fix on a pair of Sparks in either state
    and `ethtool -S` pause-frame deltas under `identity`: expect 1 GiB median
    ~202–204 Gb/s, 256 MiB ~190 Gb/s, 0 NIC TBU misses (`13882`/`138c2`), and 0
    TX/RX pause frames.
-3. Revert both nodes to `DMA-FQ` (`sudo uv run python scripts/connectx_iommu.py
+3. Revert both nodes to `DMA-FQ` (`sudo python3 scripts/connectx_iommu.py
    set --mode DMA-FQ`, via LAN on the worker) and repeat test 1 (>= 3 runs)
    with per-SMMU PMCG counters and `ethtool -S` pause deltas: expect NIC TCU
    `13802` misses to jump back to ~22–24 M, TX/RX pause frames to return, and
@@ -468,7 +468,7 @@ To independently verify the cause and fix on a pair of Sparks in either state
 4. Optional control while in `DMA-FQ`: repeat test 1 (>= 3 runs) with
    `-e NCCL_MIN_NCHANNELS=16 -e NCCL_MAX_NCHANNELS=16 -e NCCL_BUFFSIZE=1048576`
    to confirm TCU misses drop to ~0.3–1.5 M and 1 GiB reaches ~204–206 Gb/s.
-5. Re-apply `identity` on both nodes (`sudo uv run python
+5. Re-apply `identity` on both nodes (`sudo python3
    scripts/connectx_iommu.py set --mode identity`), confirm all four links
    return cleanly (`status`), and re-run test 1 (>= 3 runs) plus test 4 clock
    check to confirm recovery to ~203 Gb/s.
