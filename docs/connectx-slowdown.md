@@ -372,7 +372,7 @@ A download ran on the head during all three steps.
 | U10 | Does other work on the head, such as a download or a full page cache, slow the all-reduce? | repeat the gate with the cache full and dropped (with `identity` active) |
 | U11 | Which setup step ages the `DMA-FQ` NIC IOMMU domain or creates `Unmovable` scraps? | from a fresh pair: file writes alone, network copy alone, image build alone, logging `SecPageTables`, `pagetype.sh`, and `copybw.py` after each |
 | U12 | Does raw RDMA slow down when it touches more memory, or in both directions at once? Not in the slow state: see known 17. | repeat the 64 MiB, 1 GiB and `-b` runs on a fresh pair |
-| U13 | Should ConnectX-7 `identity` mode be persisted at boot (e.g. via a systemd unit or udev rule), while keeping `iommu.passthrough=0` for all other devices? | **Answered:** yes, operator decision 2026-12-16, by [`connectx-iommu-identity.service`](../hardware/Cortex-X925-128GB-GB10-x2/systemd/connectx-iommu-identity.service) on both nodes. Approved, not yet installed. |
+| U13 | Should ConnectX-7 `identity` mode be persisted at boot (e.g. via a systemd unit or udev rule), while keeping `iommu.passthrough=0` for all other devices? | **Answered:** yes, operator decision 2026-12-16, by [`connectx-iommu-identity.service`](../hardware/Cortex-X925-128GB-GB10-x2/systemd/connectx-iommu-identity.service) on both nodes. Installed, and tested with one reboot per node: the gate read 203.2 to 204.1 Gb/s in six runs. |
 
 ## Effect on benchmark results
 
@@ -431,3 +431,10 @@ gate: a fresh pair on `DMA-FQ` reads 193 to 197 and passes, then slows down.
   guard in `scripts/connectx_iommu.py` fixed to see containers.
 - **2026-12-16, after the audit:** the operator approved `identity` at boot on
   both nodes (U13). Unit file added, and the rule for a failed gate changed.
+- **2026-12-16, 23:00:** the boot service installed on both nodes, then one
+  reboot per node, worker first. Each node set all four cards to `identity`
+  without help, 35.9 s (worker) and 37.2 s (head) after the kernel start. Gate
+  after the worker reboot: 203.8, 203.4, 203.9 Gb/s. After the head reboot:
+  203.2, 204.1, 203.9. NIC TBU misses and pause frames were 0, and the GPU clock
+  under load was 1891 MHz on both. Docker now starts at about 37 to 39 s, not 13
+  to 14 s, because it waits for the switch.
