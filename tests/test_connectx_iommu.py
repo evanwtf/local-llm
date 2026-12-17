@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sys
 
@@ -281,3 +282,75 @@ def test_read_sec_page_tables_kb(tmp_path: pathlib.Path) -> None:
     meminfo = tmp_path / "meminfo"
     meminfo.write_text("MemFree:        120000000 kB\nSecPageTables:     14056 kB\n")
     assert connectx_iommu.read_sec_page_tables_kb(meminfo) == 14056
+
+
+def _fake_proc(root: pathlib.Path, fds: dict[str, list[str]]) -> pathlib.Path:
+    proc = root / "proc"
+    for pid, targets in fds.items():
+        (proc / pid / "fd").mkdir(parents=True)
+        for n, target in enumerate(targets):
+            (proc / pid / "fd" / str(n)).symlink_to(target)
+    (proc / "meminfo").write_text("")
+    return proc
+
+
+def test_rdma_holders_match_on_path_not_inode(tmp_path: pathlib.Path) -> None:
+    """A container's uverbs node has another inode; only the path matches."""
+    proc = _fake_proc(
+        tmp_path,
+        {
+            "10": ["/dev/null", "/dev/infiniband/uverbs0", "/dev/infiniband/uverbs1"],
+            "11": ["/dev/null", "/home/x/dev/infiniband/uverbs0"],
+        },
+    )
+    assert connectx_iommu.rdma_holder_pids(proc) == ["10"]
+
+
+def test_rdma_holders_refuse_to_guess_without_permission(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proc = _fake_proc(tmp_path, {"10": ["/dev/null"]})
+
+    def deny(path: str | os.PathLike[str]) -> str:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(os, "readlink", deny)
+    with pytest.raises(PermissionError):
+        connectx_iommu.rdma_holder_pids(proc)
+
+
+def test_set_refuses_while_rdma_is_held(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _make_fake_sysfs(
+        tmp_path,
+        devices=[
+            ("0000:01:00.0", "7", "DMA-FQ", "eth0", "rocep1s0f0", 64, "mlx5_core")
+        ],
+    )
+    monkeypatch.setattr(connectx_iommu, "rdma_holder_pids", lambda: ["4242"])
+    args = ["--sysfs-root", str(tmp_path), "set", "--mode", "identity"]
+    assert connectx_iommu.main(args) == 1
+    assert "4242" in capsys.readouterr().err
+    group_type = tmp_path / "kernel" / "iommu_groups" / "7" / "type"
+    assert group_type.read_text().strip() == "DMA-FQ"
+
+
+def test_failed_mode_write_still_rebinds(tmp_path: pathlib.Path) -> None:
+    _make_fake_sysfs(
+        tmp_path,
+        devices=[
+            ("0000:01:00.0", "7", "DMA-FQ", "eth0", "rocep1s0f0", 64, "mlx5_core")
+        ],
+    )
+    group_type = tmp_path / "kernel" / "iommu_groups" / "7" / "type"
+    group_type.unlink()
+    group_type.mkdir()  # the write now fails, as an EBUSY from the kernel would
+    with pytest.raises(OSError):
+        connectx_iommu.switch_device_mode(
+            "0000:01:00.0", ("identity",), sysfs_root=tmp_path
+        )
+    bind = tmp_path / "bus" / "pci" / "drivers" / "mlx5_core" / "bind"
+    assert bind.read_text().strip() == "0000:01:00.0"
