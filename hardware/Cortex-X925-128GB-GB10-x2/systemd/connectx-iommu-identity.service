@@ -7,28 +7,37 @@
 # devices keep their translated IOMMU domains.
 #
 # A reboot returns the cards to `DMA-FQ`, so this unit sets the mode again.
-# - After NetworkManager: the script reads back the link, MTU 9000 and the RoCE
-#   GID, and NetworkManager sets them. NetworkManager also runs the LAN
-#   interface. If this unit ran first, a hang here could cut off remote access.
+# - After NetworkManager, and `nm-online`: the LAN comes up some seconds after
+#   NetworkManager starts. The wait lets it come up first, so a hang in the
+#   switch does not cut off remote access. The `-` lets the switch run even if
+#   the wait times out.
 # - Before Docker: no engine container can hold the cards during the switch.
 #   This is order only. Docker still starts if this unit fails.
 # - `--expect-devices 4`: a card function that does not enumerate is a failure.
+# - `--skip-link-verify`: the cables are direct, so a peer that is off or still
+#   boots gives no carrier. A link check would then fail this unit and hold
+#   Docker, although the mode was set. This unit checks the count, the mode and
+#   the driver only. The all-reduce gate and `connectx_iommu.py status` check
+#   the links.
+# - TimeoutStopSec: the script ignores SIGTERM while it switches a card, so a
+#   card keeps its driver. SIGKILL after 30 s still ends a real hang.
 # - No ExecStop: a stop or a shutdown must not drop the fabric links.
 # - The script is a root-owned copy in /usr/local/sbin. A root service must not
 #   run a script from a user's checkout. `-I` keeps user paths out of Python.
 #
 # A restart is safe under a live engine if all four cards are on `identity`:
-# the script then changes nothing. If a card needs a switch, stop the engines
-# first, or the script refuses.
+# the script then changes nothing. If a card needs a switch, the script refuses
+# while any process holds the cards.
 #
 # Install on each node, from the root of this repository:
-#   sudo install -o root -g root -m 755 scripts/connectx_iommu.py /usr/local/sbin/
+#   sudo install -o root -g root -m 644 scripts/connectx_iommu.py /usr/local/sbin/
 #   sudo install -o root -g root -m 644 hardware/Cortex-X925-128GB-GB10-x2/systemd/connectx-iommu-identity.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now connectx-iommu-identity.service
 #
 # Revert on each node, with the engines stopped. Reach the worker by its LAN
-# name, because the switch drops the fabric links:
-#   sudo systemctl disable connectx-iommu-identity.service
+# name, because the switch drops the fabric links. `--now` changes no card; it
+# makes the unit inactive, so a later start runs it again:
+#   sudo systemctl disable --now connectx-iommu-identity.service
 #   sudo /usr/bin/python3 -I /usr/local/sbin/connectx_iommu.py set --mode DMA-FQ
 
 [Unit]
@@ -40,8 +49,10 @@ Before=docker.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/python3 -I /usr/local/sbin/connectx_iommu.py set --mode identity --expect-devices 4 --wait-seconds 45
-TimeoutStartSec=120
+ExecStartPre=-/usr/bin/nm-online -s -q -t 30
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/connectx_iommu.py set --mode identity --expect-devices 4 --skip-link-verify
+TimeoutStartSec=60
+TimeoutStopSec=30
 
 [Install]
 WantedBy=multi-user.target

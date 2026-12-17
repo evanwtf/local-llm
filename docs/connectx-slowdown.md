@@ -372,7 +372,7 @@ A download ran on the head during all three steps.
 | U10 | Does other work on the head, such as a download or a full page cache, slow the all-reduce? | repeat the gate with the cache full and dropped (with `identity` active) |
 | U11 | Which setup step ages the `DMA-FQ` NIC IOMMU domain or creates `Unmovable` scraps? | from a fresh pair: file writes alone, network copy alone, image build alone, logging `SecPageTables`, `pagetype.sh`, and `copybw.py` after each |
 | U12 | Does raw RDMA slow down when it touches more memory, or in both directions at once? Not in the slow state: see known 17. | repeat the 64 MiB, 1 GiB and `-b` runs on a fresh pair |
-| U13 | Should ConnectX-7 `identity` mode be persisted at boot (e.g. via a systemd unit or udev rule), while keeping `iommu.passthrough=0` for all other devices? | **Answered:** yes, operator decision 2026-12-16, by [`connectx-iommu-identity.service`](../hardware/Cortex-X925-128GB-GB10-x2/systemd/connectx-iommu-identity.service) on both nodes. |
+| U13 | Should ConnectX-7 `identity` mode be persisted at boot (e.g. via a systemd unit or udev rule), while keeping `iommu.passthrough=0` for all other devices? | **Answered:** yes, operator decision 2026-12-16, by [`connectx-iommu-identity.service`](../hardware/Cortex-X925-128GB-GB10-x2/systemd/connectx-iommu-identity.service) on both nodes. Approved, not yet installed. |
 
 ## Effect on benchmark results
 
@@ -386,26 +386,30 @@ and U6 are answered.
 
 The standing rule is in the
 [operator prompt](../hardware/agent-opener-prompt.md) (step 2b; operator,
-2026-12-16). First put the cards in `identity` mode. Ask the operator for a
-reboot only if the gate still fails with all four functions on `identity` on
-both nodes.
+2026-12-16). The healthy `status` on each node is four rows, each `identity`,
+`up/200000M/mtu9000` and `RoCE v2`. Check it every time, not only after a failed
+gate: a fresh pair on `DMA-FQ` reads 193 to 197 and passes, then slows down.
 
 1. Check that the GPU clock cap is active and reads ~1891 MHz under load
    ([test 4](connectx-slowdown-methods.md#test-4-gpu-clock-under-load)).
-2. Check ConnectX-7 IOMMU status on both nodes with
-   `uv run python scripts/connectx_iommu.py status`. If any of the four
-   functions is not `identity`, stop every engine. Then run
+2. Run `uv run python scripts/connectx_iommu.py status` on both nodes. If a card
+   is not `identity`, stop only the engines that you started. Run
    `sudo systemctl restart connectx-iommu-identity.service` on each node
    ([install](connectx-slowdown-methods.md#keep-it-across-reboots)). Connect to
-   the worker over the separate LAN interface, not the fabric link. Run the gate
-   again. Expect ~202–204 Gb/s.
-3. If root changes are unavailable for a given run, a userspace-only workaround
+   the worker over the LAN interface, not the fabric link. The script refuses
+   and changes nothing while any process holds the cards. If it names a PID that
+   is not yours, ask the operator.
+3. Read `status` again on both nodes and wait until all four rows are healthy.
+   Then run the gate. Expect ~202–204 Gb/s.
+4. If the unit is missing or fails, fewer than four functions are listed, or a
+   link stays down, report that to the operator. Do not restart in a loop.
+5. If root changes are unavailable for a given run, a userspace-only workaround
    is `NCCL_BUFFSIZE=1048576` (optionally with `NCCL_MIN_NCHANNELS=16
    NCCL_MAX_NCHANNELS=16`), which reaches ~199–205 Gb/s even in `DMA-FQ`.
-4. If the gate still fails under `identity`, run `ib_write_bw` on all four
-   interfaces; under ~200 Gb/s, check the link
+6. If the gate is under 180 with all rows healthy on both nodes, run
+   `ib_write_bw` on all four interfaces; under ~200 Gb/s, check the link
    ([cluster setup](dgx-cluster-setup.md)). Then ask the operator for a reboot.
-5. If single-node GPU copy speed (`copybw.py`,
+7. If single-node GPU copy speed (`copybw.py`,
    [test 3](connectx-slowdown-methods.md#test-3-memory-copy-on-one-node)) is
    under ~930 Gb/s, save `/proc/pagetypeinfo`; draining `Unmovable` orders 4–9
    restores copy speed, whereas `drop_caches` + `compact_memory` and

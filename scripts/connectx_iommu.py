@@ -30,6 +30,7 @@ runs a copy of this file with `python3 -I`, so keep the imports to the stdlib.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import json
 import os
@@ -37,7 +38,7 @@ import pathlib
 import signal
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 
 CONNECTX7_VENDOR = "0x15b3"
 CONNECTX7_DEVICE = "0x1021"
@@ -46,6 +47,8 @@ VALID_MODES = ("identity", "DMA-FQ", "DMA")
 DEFAULT_EXPECTED_MTU = 9000
 DEFAULT_EXPECTED_SPEED_MBPS = 200000
 DEFAULT_GID_INDEX = 3
+BIND_RETRY_SECONDS = 2.0
+SWITCH_SIGNALS = (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -304,18 +307,50 @@ def rdma_holder_pids(
     return holders
 
 
+@contextlib.contextmanager
+def ignore_signals(*signums: signal.Signals) -> Iterator[None]:
+    """Ignore `signums` inside the block, then put the old handlers back."""
+    previous = {s: signal.signal(s, signal.SIG_IGN) for s in signums}
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def _write_sysfs(path: pathlib.Path, value: str) -> None:
+    path.write_text(f"{value}\n")
+
+
+def _bind(pci_addr: str, sysfs_root: pathlib.Path) -> None:
+    """Bind `mlx5_core`, and try once more after a failure."""
+    bind_path = sysfs_root / "bus" / "pci" / "drivers" / MLX5_DRIVER / "bind"
+    try:
+        _write_sysfs(bind_path, pci_addr)
+    except OSError:
+        # The kernel also refuses a bind when the unbind failed and the driver
+        # is still there. That card needs no second try.
+        if read_nic_state(pci_addr, sysfs_root=sysfs_root).driver == MLX5_DRIVER:
+            return
+        time.sleep(BIND_RETRY_SECONDS)
+        _write_sysfs(bind_path, pci_addr)
+
+
 def switch_device_mode(
-    pci_addr: str,
+    state: NicState,
     mode_sequence: Sequence[str],
     *,
     sysfs_root: pathlib.Path = pathlib.Path("/sys"),
     dry_run: bool = False,
+    actions: list[str] | None = None,
 ) -> list[str]:
     """Unbind `mlx5_core`, write each IOMMU mode in order, and rebind.
 
-    Returns the list of actions performed (or planned under `dry_run`).
+    Returns the list of actions performed (or planned under `dry_run`). A caller
+    that passes `actions` also sees the completed ones when a write fails.
     """
-    state = read_nic_state(pci_addr, sysfs_root=sysfs_root)
+    actions = [] if actions is None else actions
+    pci_addr = state.pci_addr
     if not mode_sequence:
         raise ValueError("mode_sequence must not be empty")
     for mode in mode_sequence:
@@ -330,26 +365,25 @@ def switch_device_mode(
     assert state.iommu_group is not None
     drv_dir = sysfs_root / "bus" / "pci" / "drivers" / MLX5_DRIVER
     type_path = sysfs_root / "kernel" / "iommu_groups" / state.iommu_group / "type"
-    actions: list[str] = []
 
-    if state.driver == MLX5_DRIVER:
-        actions.append(f"unbind {pci_addr} from {MLX5_DRIVER}")
-        if not dry_run:
-            (drv_dir / "unbind").write_text(f"{pci_addr}\n")
-
-    # Rebind even when a mode write fails: a refused mode must not also leave
-    # the node without this fabric link.
-    try:
-        for mode in mode_sequence:
-            actions.append(
-                f"set iommu_group {state.iommu_group} ({pci_addr}) -> {mode}"
-            )
+    # A signal between the unbind and the bind would leave the card with no
+    # driver. Bind again even when a write fails, for the same reason.
+    with ignore_signals(*SWITCH_SIGNALS):
+        try:
+            if state.driver == MLX5_DRIVER:
+                if not dry_run:
+                    _write_sysfs(drv_dir / "unbind", pci_addr)
+                actions.append(f"unbind {pci_addr} from {MLX5_DRIVER}")
+            for mode in mode_sequence:
+                if not dry_run:
+                    _write_sysfs(type_path, mode)
+                actions.append(
+                    f"set iommu_group {state.iommu_group} ({pci_addr}) -> {mode}"
+                )
+        finally:
             if not dry_run:
-                type_path.write_text(f"{mode}\n")
-    finally:
-        actions.append(f"bind {pci_addr} to {MLX5_DRIVER}")
-        if not dry_run:
-            (drv_dir / "bind").write_text(f"{pci_addr}\n")
+                _bind(pci_addr, sysfs_root)
+            actions.append(f"bind {pci_addr} to {MLX5_DRIVER}")
 
     return actions
 
@@ -360,7 +394,7 @@ def needs_switch(state: NicState, target_mode: str) -> bool:
 
 
 def apply_mode(
-    devices: Sequence[str],
+    initial_states: Sequence[NicState],
     mode_sequence: Sequence[str],
     *,
     sysfs_root: pathlib.Path = pathlib.Path("/sys"),
@@ -373,18 +407,22 @@ def apply_mode(
     min_speed_mbps: int = DEFAULT_EXPECTED_SPEED_MBPS,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> tuple[list[str], list[NicState], list[str]]:
-    """Apply `mode_sequence` to `devices` and verify read-back state."""
+    """Apply `mode_sequence` to the devices and verify read-back state.
+
+    The caller passes the states that it used for the RDMA guard. A second read
+    here could pick a device for a switch that the guard did not see.
+    """
+    devices = [st.pci_addr for st in initial_states]
     target_mode = mode_sequence[-1]
     all_actions: list[str] = []
 
     # Validate every target device before mutating any of them.
-    initial_states = [read_nic_state(d, sysfs_root=sysfs_root) for d in devices]
     pre_errors: list[str] = []
     for st in initial_states:
         for mode in mode_sequence:
             pre_errors.extend(safety_errors(st, mode))
     if pre_errors:
-        return [], initial_states, pre_errors
+        return [], list(initial_states), pre_errors
 
     changed_any = False
     for st in initial_states:
@@ -395,18 +433,28 @@ def apply_mode(
         ):
             all_actions.append(f"skip {st.pci_addr}: already {target_mode}")
             continue
-        all_actions.extend(
+        try:
             switch_device_mode(
-                st.pci_addr,
+                st,
                 mode_sequence,
                 sysfs_root=sysfs_root,
                 dry_run=dry_run,
+                actions=all_actions,
             )
-        )
+        except OSError as failed:
+            # Stop here: do not take down the next link after a failure.
+            now = [read_nic_state(d, sysfs_root=sysfs_root) for d in devices]
+            card = next(s for s in now if s.pci_addr == st.pci_addr)
+            error = (
+                f"{st.pci_addr}: switch to {target_mode} failed: {failed}. "
+                f"Now driver={card.driver}, iommu_type={card.iommu_type}; "
+                "the cards after it were not changed."
+            )
+            return all_actions, now, [error]
         changed_any = True
 
     if dry_run:
-        return all_actions, initial_states, []
+        return all_actions, list(initial_states), []
 
     deadline = time.monotonic() + (wait_seconds if changed_any else 0.0)
     while True:
@@ -545,7 +593,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     devices: list[str] = (
-        list(args.devices)
+        list(dict.fromkeys(args.devices))
         if args.devices is not None
         else discover_connectx7_devices(sysfs_root=args.sysfs_root)
     )
@@ -553,9 +601,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     # service would then report success with a cable missing.
     expected: int | None = getattr(args, "expect_devices", None)
     if expected is not None and len(devices) != expected:
+        source = "found" if args.devices is None else "--devices names"
         print(
-            f"Refusing to switch: found {len(devices)} ConnectX-7 PCI devices, "
-            f"expected {expected}.",
+            f"Refusing to switch: {source} {len(devices)} ConnectX-7 PCI "
+            f"device(s), expected {expected}.",
             file=sys.stderr,
         )
         return 1
@@ -582,9 +631,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # A `set` that changes nothing unbinds nothing, so it is safe under a live
     # engine: the boot service can run again without a stop.
+    initial_states = [read_nic_state(d, sysfs_root=args.sysfs_root) for d in devices]
     will_switch = args.cmd == "reset" or any(
-        needs_switch(read_nic_state(d, sysfs_root=args.sysfs_root), args.mode)
-        for d in devices
+        needs_switch(st, args.mode) for st in initial_states
     )
     if will_switch and not args.dry_run and not args.allow_busy_rdma:
         try:
@@ -604,24 +653,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 1
 
-    # An SSH session over the fabric drops at the first unbind. Its SIGHUP must
-    # not stop the switch between an unbind and its bind.
-    if not args.dry_run:
-        signal.signal(signal.SIGHUP, signal.SIG_IGN)
-
     before_pt = read_sec_page_tables_kb()
     mode_seq: tuple[str, ...] = (
         ("DMA", "DMA-FQ") if args.cmd == "reset" else (args.mode,)
     )
-    actions, final_states, errors = apply_mode(
-        devices,
-        mode_seq,
-        sysfs_root=args.sysfs_root,
-        dry_run=args.dry_run,
-        force_when_already_set=(args.cmd == "reset"),
-        wait_seconds=args.wait_seconds,
-        check_link=not args.skip_link_verify,
-    )
+    # An SSH session over the fabric drops at the first unbind. Its SIGHUP must
+    # not stop the run between two cards.
+    with ignore_signals(signal.SIGHUP):
+        actions, final_states, errors = apply_mode(
+            initial_states,
+            mode_seq,
+            sysfs_root=args.sysfs_root,
+            dry_run=args.dry_run,
+            force_when_already_set=(args.cmd == "reset"),
+            wait_seconds=args.wait_seconds,
+            check_link=not args.skip_link_verify,
+        )
     for act in actions:
         prefix = "[dry-run] " if args.dry_run else ""
         print(f"{prefix}{act}")
