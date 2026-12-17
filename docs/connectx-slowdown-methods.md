@@ -418,6 +418,37 @@ instead of `identity`. To reset a bloated `DMA-FQ` domain without switching to
 NCCL_MAX_NCHANNELS=16`) to the container environment in test 1 so NCCL's host
 staging buffers fit in the NIC SMMU TCU TLB.
 
+### Keep it across reboots
+
+A reboot without this unit returns the cards to `DMA-FQ`.
+[`connectx-iommu-identity.service`](../hardware/Cortex-X925-128GB-GB10-x2/systemd/connectx-iommu-identity.service)
+sets `identity` at boot, before Docker starts. It expects four ConnectX-7
+functions, and checks their mode and driver. It does not check the links: the
+cables are direct, so a peer that is off would fail the unit. Read `status` for
+the links. Stop every engine, then run this on each
+node from the root of this repository. Connect over the LAN interface:
+
+```bash
+sudo install -o root -g root -m 644 scripts/connectx_iommu.py /usr/local/sbin/connectx_iommu.py
+sudo install -o root -g root -m 644 \
+  hardware/Cortex-X925-128GB-GB10-x2/systemd/connectx-iommu-identity.service \
+  /etc/systemd/system/connectx-iommu-identity.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now connectx-iommu-identity.service
+systemctl status --no-pager connectx-iommu-identity.service
+```
+
+After you reseat a cable, read `status` and restart the unit, because NVIDIA's
+hot-plug service removes the PCI devices and scans for them again.
+
+To revert, stop every engine, then disable the unit and switch the cards back.
+A stop of the unit alone does not change the mode:
+
+```bash
+sudo systemctl disable --now connectx-iommu-identity.service
+sudo /usr/bin/python3 -I /usr/local/sbin/connectx_iommu.py set --mode DMA-FQ
+```
+
 ## Independent verification protocol
 
 To independently verify the cause and fix on a pair of Sparks in either state
