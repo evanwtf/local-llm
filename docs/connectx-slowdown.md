@@ -3,15 +3,19 @@
 Tracker: [#1754](https://github.com/evanwtf/local-llm/issues/1754). Last
 updated: 2026-12-16. All times are EST.
 
-**The symptom.** The all-reduce between the two Sparks loses speed over days,
-and a reboot of the head brings back some or all of it. The two nodes share a
+**How to repeat the tests:** [exact commands, versions and
+parameters](connectx-slowdown-methods.md).
+
+**The symptom.** The all-reduce between the two Sparks loses speed, and a
+reboot of both nodes brings it back: about 194 to 197 Gb/s fresh, about 178
+slow. The two nodes share a
 direct cable with no switch, so the link itself has no reason to vary.
 
 **The short answer.** It shows up on the ConnectX link, but the evidence does
-not point to the ConnectX cards. Raw RDMA ran at full speed while the
-all-reduce was slow. The head's GPU memory was about 9% slow at the same time.
-The likely cause is memory fragmentation that model-server launches leave
-behind. That cause is **not proven**.
+not point to the cable or the cards. On 2026-12-16 heavy file work and builds
+brought on the slow state in under an hour, with no model server. GPU memory
+became more scattered and address translation misses rose at the same time.
+Memory fragmentation is therefore the leading explanation. It is **not proven**.
 
 ## Setup
 
@@ -41,6 +45,46 @@ The gate is a 1 GiB all-reduce (`scripts/cluster_allreduce.py`) above
 | 2026-12-15 07:42 | 1.9 days | 2.5 days | 180.9, 178.7, 183.0 | 180.9 |
 | 2026-12-16 15:12 | 3.2 days | 3.8 days | 177.1, 181.0, 179.4, 176.7, 179.1, 180.8 | 179.3 |
 | 2026-12-16 16:57 | 1 min | 3.9 days | 184.2, 191.0, 185.4, 182.6, 186.8, 184.3 | 184.8 |
+
+### Clean baseline and a reproduced slowdown, 2026-12-16
+
+No model server ran between the reboots and the last row. Median of 10
+all-reduce runs, or 8 for the last two rows.
+
+| state | all-reduce, 1 GiB | blocks in full 2 MiB regions, head | same, worker |
+|---|---|---|---|
+| both fresh, 17:48, head GPU clock stuck at 552 MHz | 196.9 | 72.4% | 75.7% |
+| both fresh, 17:58, clocks normal | 193.6 | 86.5% | 73.8% |
+| after 30 idle minutes, 18:33 | 196.1 | 82.4% | 72.3% |
+| **after image build, table packing, copies and compiles, 19:25** | **177.6** | 48.7% | 8.2% |
+| page cache dropped on both, 19:32 | 187.6 | 52.4% | 0.0% |
+| memory compacted on both, 19:36 | 185.1 | 52.4% | 0.0% |
+
+Then the 1214 model server ([#1745](https://github.com/evanwtf/local-llm/issues/1745))
+started once, answered three requests and stopped. Median of 6 all-reduce runs:
+
+| state | all-reduce, 1 GiB | in full 2 MiB regions, head | same, worker | GPU copy, head | GPU copy, worker |
+|---|---|---|---|---|---|
+| **after one server launch, 20:06** | 180.2 | 0.0% | 0.0% | 902.8 (1 run) | 910.1 (1 run) |
+| after a failed driver unload on the worker, 20:17 | 172.2 | not read | 0.0% | not read | 902.1 |
+| after a second failed unload, 20:21 | 172.2 | not read | 0.0% | not read | 907.2 |
+
+Before the launch the copy read about 974 on the head and 940 on the worker.
+After it, almost all free memory is of the Unmovable type: 108.8 GiB on the head
+and 107.4 GiB on the worker, against about 9 GiB and 8 GiB before.
+
+Address translation (SMMU TLB) misses per test window, mean of 5: head 43.3 M
+before the file work and 48.7 M after; worker 44.0 M and 47.5 M.
+
+By message size, medians of 24 slow runs before the reboots and of the 10 runs
+at 17:58:
+
+| size | slow | fast |
+|---|---|---|
+| 16 MiB | 144.1 | 145.5 |
+| 64 MiB | 173.6 | 172.9 |
+| 256 MiB | 147.5 | 154.7 |
+| 1 GiB | 179.2 | 193.6 |
 
 ### GPU-to-GPU copy on one node, 1 GiB
 
@@ -90,7 +134,9 @@ A download ran on the head during all three steps.
 
 1. **The link and the cards deliver full speed in the slow state.** Raw RDMA
    ran at 207 to 218 Gb/s, against a healthy 218.36. The RoCE sequence,
-   ordering and timeout error counters read 0 on both nodes.
+   ordering and timeout error counters read 0 on both nodes. **Limit:**
+   `ib_write_bw` reuses one small buffer, so it does not clear the path through
+   memory.
 2. **The head's GPU memory was slow, and a reboot fixed it.** Its copy speed
    went from 892.8 to 979.3 Gb/s, level with the worker.
 3. **A head reboot raised the all-reduce both times:** 175.9 to 194.9, then
@@ -118,6 +164,26 @@ A download ran on the head during all three steps.
 10. **The all-reduce can be slow while GPU copy speed is normal on both nodes:**
     median 178.1 on 2026-12-16 at 17:23, during a download on the head. Slow GPU
     memory is therefore not the only cause.
+11. **The clean baseline is about 194 to 197 Gb/s**, with both nodes fresh. A
+    fresh head with a worker up 3.9 days read 184.8, so the worker's state
+    matters too.
+12. **Thirty idle minutes do not slow the link:** 193.6 before, 196.1 after.
+13. **A model server is not needed.** File work and builds took the median from
+    196.1 to 177.6.
+14. **Only large messages are slower.** At 64 MiB and below, slow and fast read
+    about the same.
+15. **Copy speed on one node does not track the slow all-reduce.** One set of
+    three runs can also read about 4% low, then recover without a reboot.
+16. **One server launch scattered GPU memory on both nodes and cut the GPU copy
+    speed**, from about 974 to 903 Gb/s on the head and from about 940 to 910 on
+    the worker. This is one launch, so it needs a repeat.
+17. **Raw RDMA stays fast in the slow state with large buffers and both ways at
+    once.** Two runs each, four paths added: 1 MiB 213 and 219, 64 MiB 216 and
+    206, 1 GiB 203 and 203. Both ways: 1 MiB 387 and 387, 1 GiB 387 and 387.
+    There is no fast-state reference yet for the sizes above 1 MiB or for both
+    ways.
+18. **The login screen can block a driver reload.** On the slow worker, `Xorg`
+    and `gnome-shell` held the driver, and both tries failed.
 
 ## Likely, not proven
 
@@ -125,8 +191,8 @@ A download ran on the head during all three steps.
   memory with unmovable kernel pages, and that each engine launch leaves small
   free blocks which the next launch uses first. Our free-block counts fit. But a
   reboot resets much more than free memory, so this is a correlation.
-- **Launches drive it, not time.** The head runs all the single-Spark servers,
-  which fits. We have not logged speed per launch.
+- **Use drives it, not time.** Known 12 and 13 fit. Which kind of work does it is
+  open: file writes, network copies, builds or launches.
 - **It slows decode too.** Petronella measured 4.2% for one user and 5.0% for
   32 users on one rebooted unit. We have not measured decode before and after a
   reboot.
@@ -137,14 +203,16 @@ A download ran on the head during all three steps.
 |---|---|---|
 | U1 | Is fragmentation the cause? | log copy speed and `/proc/pagetypeinfo` before and after each engine launch |
 | U2 | Does a reload of the NVIDIA driver modules restore a **slow** node without a reboot? The reload itself works on the worker. | next time a node is slow: stop GPU users, reload, measure, and only then reboot |
-| U3 | Why did the all-reduce reach only 184.8 after the second reboot, against 194.9 after the first? Copy speed was back in full. | reboot the worker as well, then repeat the gate |
+| U3 | Why did the all-reduce reach only 184.8 after the second reboot, against 194.9 after the first? Copy speed was back in full. | **Mostly answered:** the worker's state matters. See known 11. |
 | U4 | Does GPU throttling play a part in the slow state? Clocks under load were read only after the reboot (1891 MHz on both nodes, no throttle reason). | read clocks during a copy on a slow node |
 | U5 | How much decode speed do our own stacks lose? | one stack, same prompts, before and after a reboot |
 | U6 | Which earlier results are affected? | compare each run's date and launch count with the node's boot time |
 | U7 | What free-memory figure marks a slow node? Petronella uses about 2 GiB of small Unmovable blocks. Our worker reads 3.1 GiB and is fast. | the log from U1 |
 | U8 | Did the core limit move NCCL's proxy threads to the fast cores? The container was limited, but the thread placement was not read back. | repeat with `NCCL_DEBUG=INFO` |
-| U9 | Does raw RDMA change after a reboot? It was measured only in the slow state. | repeat `ib_write_bw` on a fresh pair |
+| U9 | Does raw RDMA change after a reboot? It was measured only in the slow state. | **Answered:** no. Fresh 209 to 218, slow 207 to 218. |
 | U10 | Does other work on the head, such as a download or a full page cache, slow the all-reduce? | repeat the gate after the download, with the cache full and then dropped |
+| U11 | Which setup step brings on the slow state? | from a fresh pair: file writes alone, network copy alone, image build alone, with a full pass after each |
+| U12 | Does raw RDMA slow down when it touches more memory, or in both directions at once? Not in the slow state: see known 17. | repeat the 64 MiB, 1 GiB and `-b` runs on a fresh pair |
 
 ## Effect on benchmark results
 
@@ -168,25 +236,12 @@ operator to reboot the worker.
    `gpu-clock-cap.service`, and measure again.
 5. If that fails, ask the operator to reboot the slower node.
 
-The copy test, run inside the test image with `--gpus all`. It prints the
-median of 20 copies in Gb/s:
-
-```python
-import time, torch
-
-n = 1 << 30
-a = torch.empty(n, dtype=torch.uint8, device="cuda")
-b = torch.empty_like(a)
-times = []
-for _ in range(21):
-    start = time.perf_counter()
-    b.copy_(a)
-    torch.cuda.synchronize()
-    times.append(time.perf_counter() - start)
-print(round(n * 8 / sorted(times[1:])[10] / 1e9, 1))
-```
+The copy test is test 3 in
+[the methods page](connectx-slowdown-methods.md#test-3-memory-copy-on-one-node).
 
 ## Log
 
 - **2026-12-16:** slow gate investigated, head rebooted, sources checked, this
   page written. Driver reload tested on the worker.
+- **2026-12-16, evening:** both nodes rebooted, clean baseline measured, slow
+  state reproduced without a model server, methods page added.
