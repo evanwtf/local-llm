@@ -6032,7 +6032,7 @@ recipe_dir = "~/miaai-dsv41-1017"
 
 # #1745: the 1214 refresh on the 1017 pick's recipe. Approvals: docs/approved-sources.md.
 [backend.dsv41f1214v3tfmiaaidual2xrc]
-description = "DeepSeek V4.1 Flash 1214 EXL3 v3 2.9 bpw (Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw @d6b31baf10, mul1 codebook) plus unquantized 1214 Engram shards 47/48 (@1589ebaa) on MiaAI's TensorFold recipe (MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks @3f1096c, TensorFold 83b5b7f1, image tensorfold-dsv41:dsv41-mul1-tp2-a602cf1f5f27 built locally), BOTH Sparks, 1M-token pool, 4 streams, reasoning_effort low server-side (#1745)"
+description = "DeepSeek V4.1 Flash 1214 EXL3 v3 2.9 bpw (Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw @d6b31baf10, mul1 codebook) plus unquantized 1214 Engram shards 47/48 (@1589ebaa) on MiaAI's TensorFold recipe (MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks @e3eaf5b, TensorFold 83b5b7f1 plus the recipe's patches through 0093 (SESSION_MARKS off), image tensorfold-dsv41:dsv41-mul1-tp2-61b951c4bf15 built locally), BOTH Sparks, 1M-token pool, 4 streams, reasoning_effort low server-side (#1745)"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
 auth_token = "local"
