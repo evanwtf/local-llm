@@ -83,6 +83,7 @@ MAC = frozenset(
 NVIDIA = frozenset(
     {
         "ace_music_trial.py",
+        "connectx_iommu.py",
         "gpu_utilization.py",
         "memory_gate.py",
         "videogen/a14b_ab.py",

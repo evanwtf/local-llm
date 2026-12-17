@@ -350,7 +350,28 @@ fabric interfaces down for ~1–2 s while NetworkManager restores them. Confirm
 no model server or RDMA process holds `/dev/infiniband/*` first (`sudo fuser
 /dev/infiniband/*`).
 
-Run on each node:
+Run on each node using the committed, tested helper script
+([`scripts/connectx_iommu.py`](../scripts/connectx_iommu.py)), which discovers
+ConnectX-7 functions by PCI ID (`15b3:1021`), enforces the singleton IOMMU
+group, 64-bit DMA mask, and idle `/dev/infiniband/*` guards, and reads back
+IOMMU mode, link speed (200 Gb/s), MTU (9000), and RoCE v2 GID index 3 after
+rebinding:
+
+```bash
+# Inspect current state and SecPageTables (read-only, no root needed)
+uv run python scripts/connectx_iommu.py status
+
+# Switch all four ConnectX-7 functions to identity and verify read-back
+sudo uv run python scripts/connectx_iommu.py set --mode identity
+
+# Revert to DMA-FQ without a reboot
+sudo uv run python scripts/connectx_iommu.py set --mode DMA-FQ
+
+# Reset bloated DMA-FQ domains (DMA-FQ -> DMA -> DMA-FQ) without identity
+sudo uv run python scripts/connectx_iommu.py reset
+```
+
+Equivalent manual commands (for reproduction outside this repository):
 
 ```bash
 set -euo pipefail
@@ -391,6 +412,30 @@ instead of `identity`. To reset a bloated `DMA-FQ` domain without switching to
 `-e NCCL_BUFFSIZE=1048576` (or also `-e NCCL_MIN_NCHANNELS=16 -e
 NCCL_MAX_NCHANNELS=16`) to the container environment in test 1 so NCCL's host
 staging buffers fit in the NIC SMMU TCU TLB.
+
+## Independent verification protocol
+
+To independently verify the cause and fix on a pair of Sparks in either state
+(no reboot required):
+
+1. Check `uv run python scripts/connectx_iommu.py status` on both nodes and
+   verify GPU clocks under load (test 4: ~1891 MHz, `0x0000000000000000`).
+2. Run test 1 (unmodified gate, >= 3 runs) with per-SMMU PMCG counters (test 6)
+   and `ethtool -S` pause-frame deltas under `identity`: expect 1 GiB median
+   ~202–204 Gb/s, 256 MiB ~190 Gb/s, 0 NIC TBU misses (`13882`/`138c2`), and 0
+   TX/RX pause frames.
+3. Revert both nodes to `DMA-FQ` (`sudo uv run python scripts/connectx_iommu.py
+   set --mode DMA-FQ`, via LAN on the worker) and repeat test 1 (>= 3 runs)
+   with per-SMMU PMCG counters and `ethtool -S` pause deltas: expect NIC TCU
+   `13802` misses to jump back to ~22–24 M, TX/RX pause frames to return, and
+   1 GiB / 256 MiB bandwidth to drop (~174–181 / ~145 Gb/s).
+4. Optional control while in `DMA-FQ`: repeat test 1 (>= 3 runs) with
+   `-e NCCL_MIN_NCHANNELS=16 -e NCCL_MAX_NCHANNELS=16 -e NCCL_BUFFSIZE=1048576`
+   to confirm TCU misses drop to ~0.3–1.5 M and 1 GiB reaches ~204–206 Gb/s.
+5. Re-apply `identity` on both nodes (`sudo uv run python
+   scripts/connectx_iommu.py set --mode identity`), confirm all four links
+   return cleanly (`status`), and re-run test 1 (>= 3 runs) plus test 4 clock
+   check to confirm recovery to ~203 Gb/s.
 
 ## Order of a full pass
 

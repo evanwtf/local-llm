@@ -1,0 +1,582 @@
+"""Inspect and switch ConnectX-7 NIC IOMMU domain modes on DGX Spark (#1754).
+
+On the two-node DGX Spark (GB10) cluster with `iommu.passthrough=0`, the four
+ConnectX-7 PCIe functions (`15b3:1021`) default to translated `DMA-FQ` domains
+behind `arm-smmu-v3.0`. Default NCCL opens 64 channels with 4–4.69 MiB host
+staging buffers mapped as 4 KiB SMMU PTEs, triggering ~23–24 M TCU page-table
+walks per 1 GiB all-reduce gate, Ethernet pause frames, and unbounded
+`SecPageTables` growth (~12–14 MiB at boot to 32–34 MiB). The 1 GiB gate
+degrades from ~195 Gb/s to ~172 Gb/s without a reboot.
+
+Switching only the four ConnectX-7 singleton IOMMU groups to `identity`
+eliminates NIC SMMU TLB misses and pause frames, restores the unmodified 1 GiB
+all-reduce to ~203 Gb/s at zero memory cost, and holds across model server
+launches while leaving the GPU, LAN interface, and every other device on
+translated IOMMU domains.
+
+Run on each Spark (connect to the worker over the separate LAN interface, not
+the ConnectX fabric link, because unbinding `mlx5_core` drops the fabric links
+for ~1–2 s while NetworkManager restores them):
+
+    uv run python scripts/connectx_iommu.py status
+    sudo uv run python scripts/connectx_iommu.py set --mode identity
+    sudo uv run python scripts/connectx_iommu.py set --mode DMA-FQ   # revert
+    sudo uv run python scripts/connectx_iommu.py reset               # DMA-FQ cycle
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import pathlib
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Sequence
+
+CONNECTX7_VENDOR = "0x15b3"
+CONNECTX7_DEVICE = "0x1021"
+MLX5_DRIVER = "mlx5_core"
+VALID_MODES = ("identity", "DMA-FQ", "DMA")
+DEFAULT_EXPECTED_MTU = 9000
+DEFAULT_EXPECTED_SPEED_MBPS = 200000
+DEFAULT_GID_INDEX = 3
+
+
+@dataclasses.dataclass(frozen=True)
+class NicState:
+    """Observed sysfs state of one ConnectX-7 PCIe function."""
+
+    pci_addr: str
+    driver: str | None
+    iommu_group: str | None
+    iommu_type: str | None
+    group_device_count: int
+    dma_mask_bits: int | None
+    netdev: str | None
+    operstate: str | None
+    mtu: int | None
+    speed_mbps: int | None
+    hca: str | None
+    gid_type: str | None
+
+    def to_dict(self) -> dict[str, object]:
+        return dataclasses.asdict(self)
+
+
+def _read_text(path: pathlib.Path) -> str | None:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return None
+
+
+def _read_int(path: pathlib.Path) -> int | None:
+    raw = _read_text(path)
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
+def _first_child_name(directory: pathlib.Path) -> str | None:
+    if not directory.is_dir():
+        return None
+    names = sorted(p.name for p in directory.iterdir())
+    return names[0] if names else None
+
+
+def read_sec_page_tables_kb(
+    meminfo: pathlib.Path = pathlib.Path("/proc/meminfo"),
+) -> int | None:
+    """Return `SecPageTables` in KiB from `/proc/meminfo`, or None if absent."""
+    text = _read_text(meminfo)
+    if text is None:
+        return None
+    for line in text.splitlines():
+        if line.startswith("SecPageTables:"):
+            parts = line.split()
+            if len(parts) >= 2:
+                try:
+                    return int(parts[1])
+                except ValueError:
+                    return None
+    return None
+
+
+def discover_connectx7_devices(
+    sysfs_root: pathlib.Path = pathlib.Path("/sys"),
+    vendor: str = CONNECTX7_VENDOR,
+    device: str = CONNECTX7_DEVICE,
+) -> list[str]:
+    """Find PCI addresses matching ConnectX-7 vendor/device IDs under sysfs.
+
+    Matching by PCI vendor/device ID avoids ever touching the separate LAN NIC
+    or GPU even if bus numbers differ across machines.
+    """
+    pci_devices = sysfs_root / "bus" / "pci" / "devices"
+    if not pci_devices.is_dir():
+        return []
+    found: list[str] = []
+    want_vendor = vendor.lower()
+    want_device = device.lower()
+    for dev_dir in sorted(pci_devices.iterdir(), key=lambda p: p.name):
+        v = (_read_text(dev_dir / "vendor") or "").lower()
+        d = (_read_text(dev_dir / "device") or "").lower()
+        if v == want_vendor and d == want_device:
+            found.append(dev_dir.name)
+    return found
+
+
+def read_nic_state(
+    pci_addr: str,
+    sysfs_root: pathlib.Path = pathlib.Path("/sys"),
+    gid_index: int = DEFAULT_GID_INDEX,
+) -> NicState:
+    """Read IOMMU, DMA mask, link, and RoCE GID state for one PCI device."""
+    dev_dir = sysfs_root / "bus" / "pci" / "devices" / pci_addr
+    driver_link = dev_dir / "driver"
+    driver = driver_link.resolve().name if driver_link.exists() else None
+
+    iommu_link = dev_dir / "iommu_group"
+    iommu_group: str | None = None
+    iommu_type: str | None = None
+    group_device_count = 0
+    if iommu_link.exists():
+        group_dir = iommu_link.resolve()
+        iommu_group = group_dir.name
+        iommu_type = _read_text(group_dir / "type")
+        devs_dir = group_dir / "devices"
+        if devs_dir.is_dir():
+            group_device_count = sum(1 for _ in devs_dir.iterdir())
+
+    dma_mask_bits = _read_int(dev_dir / "dma_mask_bits")
+
+    netdev = _first_child_name(dev_dir / "net")
+    operstate: str | None = None
+    mtu: int | None = None
+    speed_mbps: int | None = None
+    if netdev is not None:
+        net_dir = dev_dir / "net" / netdev
+        operstate = _read_text(net_dir / "operstate")
+        mtu = _read_int(net_dir / "mtu")
+        speed_mbps = _read_int(net_dir / "speed")
+
+    hca = _first_child_name(dev_dir / "infiniband")
+    gid_type: str | None = None
+    if hca is not None:
+        gid_path = (
+            dev_dir
+            / "infiniband"
+            / hca
+            / "ports"
+            / "1"
+            / "gid_attrs"
+            / "types"
+            / str(gid_index)
+        )
+        gid_type = _read_text(gid_path)
+
+    return NicState(
+        pci_addr=pci_addr,
+        driver=driver,
+        iommu_group=iommu_group,
+        iommu_type=iommu_type,
+        group_device_count=group_device_count,
+        dma_mask_bits=dma_mask_bits,
+        netdev=netdev,
+        operstate=operstate,
+        mtu=mtu,
+        speed_mbps=speed_mbps,
+        hca=hca,
+        gid_type=gid_type,
+    )
+
+
+def safety_errors(state: NicState, target_mode: str) -> list[str]:
+    """Return reasons why switching this device is unsafe, or an empty list.
+
+    Two guards enforce the safety invariants from #1754:
+    - Singleton IOMMU group: writing `type` affects every device in the group,
+      so refuse any shared group to avoid changing unrelated PCIe devices.
+    - 64-bit DMA mask for `identity`: passthrough bypasses IOMMU address
+      translation, so the device must address all physical RAM directly.
+    """
+    errors: list[str] = []
+    if state.iommu_group is None:
+        errors.append(f"{state.pci_addr}: no IOMMU group")
+    elif state.group_device_count != 1:
+        errors.append(
+            f"{state.pci_addr}: IOMMU group {state.iommu_group} has "
+            f"{state.group_device_count} devices (expected singleton group)"
+        )
+    if target_mode == "identity" and state.dma_mask_bits != 64:
+        errors.append(
+            f"{state.pci_addr}: dma_mask_bits={state.dma_mask_bits} (expected 64 for identity mode)"
+        )
+    if state.driver is not None and state.driver != MLX5_DRIVER:
+        errors.append(
+            f"{state.pci_addr}: bound to {state.driver!r}, expected {MLX5_DRIVER!r}"
+        )
+    return errors
+
+
+def verify_restored(
+    state: NicState,
+    expected_mode: str,
+    *,
+    check_link: bool = True,
+    expected_mtu: int = DEFAULT_EXPECTED_MTU,
+    min_speed_mbps: int = DEFAULT_EXPECTED_SPEED_MBPS,
+) -> list[str]:
+    """Verify read-back state after switching IOMMU mode and rebinding."""
+    errors: list[str] = []
+    if state.iommu_type != expected_mode:
+        errors.append(
+            f"{state.pci_addr}: iommu_type={state.iommu_type!r}, expected {expected_mode!r}"
+        )
+    if state.driver != MLX5_DRIVER:
+        errors.append(
+            f"{state.pci_addr}: driver={state.driver!r}, expected {MLX5_DRIVER!r}"
+        )
+    if check_link:
+        if state.netdev is None:
+            errors.append(f"{state.pci_addr}: no netdev after rebind")
+        else:
+            if state.operstate != "up":
+                errors.append(
+                    f"{state.pci_addr} ({state.netdev}): operstate={state.operstate!r}, expected 'up'"
+                )
+            if state.mtu != expected_mtu:
+                errors.append(
+                    f"{state.pci_addr} ({state.netdev}): mtu={state.mtu}, expected {expected_mtu}"
+                )
+            if state.speed_mbps is None or state.speed_mbps < min_speed_mbps:
+                errors.append(
+                    f"{state.pci_addr} ({state.netdev}): speed={state.speed_mbps} Mb/s, expected >= {min_speed_mbps}"
+                )
+        if state.hca is None:
+            errors.append(f"{state.pci_addr}: no RDMA HCA after rebind")
+        elif state.gid_type != "RoCE v2":
+            errors.append(
+                f"{state.pci_addr} ({state.hca}): gid_type={state.gid_type!r}, expected 'RoCE v2'"
+            )
+    return errors
+
+
+def check_infiniband_idle(
+    dev_infiniband: pathlib.Path = pathlib.Path("/dev/infiniband"),
+) -> list[str]:
+    """Check whether any process currently holds `/dev/infiniband/*` open.
+
+    Unbinding `mlx5_core` while an engine or NCCL job holds an open RDMA handle
+    can hang or abort that job, so refuse to proceed when handles are open.
+    """
+    if not dev_infiniband.is_dir():
+        return []
+    nodes = sorted(str(p) for p in dev_infiniband.iterdir())
+    if not nodes:
+        return []
+    try:
+        proc = subprocess.run(
+            ["fuser", *nodes],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return []
+    if proc.returncode == 0 and proc.stdout.strip():
+        return proc.stdout.strip().split()
+    return []
+
+
+def switch_device_mode(
+    pci_addr: str,
+    mode_sequence: Sequence[str],
+    *,
+    sysfs_root: pathlib.Path = pathlib.Path("/sys"),
+    dry_run: bool = False,
+) -> list[str]:
+    """Unbind `mlx5_core`, write each IOMMU mode in order, and rebind.
+
+    Returns the list of actions performed (or planned under `dry_run`).
+    """
+    state = read_nic_state(pci_addr, sysfs_root=sysfs_root)
+    if not mode_sequence:
+        raise ValueError("mode_sequence must not be empty")
+    for mode in mode_sequence:
+        if mode not in VALID_MODES:
+            raise ValueError(
+                f"unsupported IOMMU mode {mode!r}; expected one of {VALID_MODES}"
+            )
+        errs = safety_errors(state, mode)
+        if errs:
+            raise RuntimeError("; ".join(errs))
+
+    assert state.iommu_group is not None
+    drv_dir = sysfs_root / "bus" / "pci" / "drivers" / MLX5_DRIVER
+    type_path = sysfs_root / "kernel" / "iommu_groups" / state.iommu_group / "type"
+    actions: list[str] = []
+
+    if state.driver == MLX5_DRIVER:
+        actions.append(f"unbind {pci_addr} from {MLX5_DRIVER}")
+        if not dry_run:
+            (drv_dir / "unbind").write_text(f"{pci_addr}\n")
+
+    for mode in mode_sequence:
+        actions.append(f"set iommu_group {state.iommu_group} ({pci_addr}) -> {mode}")
+        if not dry_run:
+            type_path.write_text(f"{mode}\n")
+
+    actions.append(f"bind {pci_addr} to {MLX5_DRIVER}")
+    if not dry_run:
+        (drv_dir / "bind").write_text(f"{pci_addr}\n")
+
+    return actions
+
+
+def apply_mode(
+    devices: Sequence[str],
+    mode_sequence: Sequence[str],
+    *,
+    sysfs_root: pathlib.Path = pathlib.Path("/sys"),
+    dry_run: bool = False,
+    force_when_already_set: bool = False,
+    wait_seconds: float = 8.0,
+    poll_interval: float = 0.5,
+    check_link: bool = True,
+    expected_mtu: int = DEFAULT_EXPECTED_MTU,
+    min_speed_mbps: int = DEFAULT_EXPECTED_SPEED_MBPS,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> tuple[list[str], list[NicState], list[str]]:
+    """Apply `mode_sequence` to `devices` and verify read-back state."""
+    target_mode = mode_sequence[-1]
+    all_actions: list[str] = []
+
+    # Validate every target device before mutating any of them.
+    initial_states = [read_nic_state(d, sysfs_root=sysfs_root) for d in devices]
+    pre_errors: list[str] = []
+    for st in initial_states:
+        for mode in mode_sequence:
+            pre_errors.extend(safety_errors(st, mode))
+    if pre_errors:
+        return [], initial_states, pre_errors
+
+    changed_any = False
+    for st in initial_states:
+        if (
+            not force_when_already_set
+            and len(mode_sequence) == 1
+            and st.iommu_type == target_mode
+            and st.driver == MLX5_DRIVER
+        ):
+            all_actions.append(f"skip {st.pci_addr}: already {target_mode}")
+            continue
+        all_actions.extend(
+            switch_device_mode(
+                st.pci_addr,
+                mode_sequence,
+                sysfs_root=sysfs_root,
+                dry_run=dry_run,
+            )
+        )
+        changed_any = True
+
+    if dry_run:
+        return all_actions, initial_states, []
+
+    deadline = time.monotonic() + (wait_seconds if changed_any else 0.0)
+    while True:
+        final_states = [read_nic_state(d, sysfs_root=sysfs_root) for d in devices]
+        verify_errors: list[str] = []
+        for st in final_states:
+            verify_errors.extend(
+                verify_restored(
+                    st,
+                    target_mode,
+                    check_link=check_link,
+                    expected_mtu=expected_mtu,
+                    min_speed_mbps=min_speed_mbps,
+                )
+            )
+        if not verify_errors or time.monotonic() >= deadline:
+            return all_actions, final_states, verify_errors
+        sleep_fn(poll_interval)
+
+
+def _format_table(states: Sequence[NicState], sec_pt_kb: int | None) -> str:
+    lines: list[str] = []
+    if sec_pt_kb is not None:
+        lines.append(f"SecPageTables: {sec_pt_kb} kB ({sec_pt_kb / 1024:.2f} MiB)")
+    header = f"{'PCI':<13} {'GROUP':<6} {'TYPE':<9} {'DMA':<4} {'DRIVER':<10} {'NETDEV':<14} {'LINK':<16} {'HCA':<13} {'GID3'}"
+    lines.append(header)
+    for st in states:
+        link = (
+            f"{st.operstate or '?'}/{st.speed_mbps or '?'}M/mtu{st.mtu or '?'}"
+            if st.netdev is not None
+            else "-"
+        )
+        lines.append(
+            f"{st.pci_addr:<13} {st.iommu_group or '-':<6} {st.iommu_type or '-':<9} "
+            f"{st.dma_mask_bits or '-'!s:<4} {st.driver or '-':<10} "
+            f"{st.netdev or '-':<14} {link:<16} {st.hca or '-':<13} {st.gid_type or '-'}"
+        )
+    return "\n".join(lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument(
+        "--sysfs-root",
+        type=pathlib.Path,
+        default=pathlib.Path("/sys"),
+        help="Sysfs mount root (default: /sys).",
+    )
+    p.add_argument(
+        "--devices",
+        nargs="+",
+        default=None,
+        help="Explicit PCI addresses to manage (default: auto-discover 15b3:1021 ConnectX-7).",
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    p_status = sub.add_parser(
+        "status", help="Show ConnectX-7 IOMMU groups, link state, and SecPageTables."
+    )
+    p_status.add_argument(
+        "--json", action="store_true", help="Emit JSON instead of a table."
+    )
+
+    p_set = sub.add_parser(
+        "set", help="Switch ConnectX-7 IOMMU group type and verify link restoration."
+    )
+    p_set.add_argument(
+        "--mode", choices=VALID_MODES, required=True, help="Target IOMMU group type."
+    )
+    p_set.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate guards and print actions without writing sysfs.",
+    )
+    p_set.add_argument(
+        "--wait-seconds",
+        type=float,
+        default=8.0,
+        help="Seconds to wait for links to restore (default: 8).",
+    )
+    p_set.add_argument(
+        "--skip-link-verify",
+        action="store_true",
+        help="Verify IOMMU mode and driver only, not link/MTU/GID3.",
+    )
+    p_set.add_argument(
+        "--allow-busy-rdma",
+        action="store_true",
+        help="Proceed even if processes hold /dev/infiniband/*.",
+    )
+
+    p_reset = sub.add_parser(
+        "reset",
+        help="Cycle DMA-FQ -> DMA -> DMA-FQ to clear accumulated L3 IOMMU page tables.",
+    )
+    p_reset.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate guards and print actions without writing sysfs.",
+    )
+    p_reset.add_argument(
+        "--wait-seconds",
+        type=float,
+        default=8.0,
+        help="Seconds to wait for links to restore (default: 8).",
+    )
+    p_reset.add_argument(
+        "--skip-link-verify",
+        action="store_true",
+        help="Verify IOMMU mode and driver only, not link/MTU/GID3.",
+    )
+    p_reset.add_argument(
+        "--allow-busy-rdma",
+        action="store_true",
+        help="Proceed even if processes hold /dev/infiniband/*.",
+    )
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    devices: list[str] = (
+        list(args.devices)
+        if args.devices is not None
+        else discover_connectx7_devices(sysfs_root=args.sysfs_root)
+    )
+    if not devices:
+        print("No ConnectX-7 PCI devices (15b3:1021) found.", file=sys.stderr)
+        return 1
+
+    if args.cmd == "status":
+        states = [read_nic_state(d, sysfs_root=args.sysfs_root) for d in devices]
+        sec_pt = read_sec_page_tables_kb()
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "sec_page_tables_kb": sec_pt,
+                        "devices": [st.to_dict() for st in states],
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            print(_format_table(states, sec_pt))
+        return 0
+
+    if not args.dry_run and not args.allow_busy_rdma:
+        busy_pids = check_infiniband_idle()
+        if busy_pids:
+            print(
+                f"Refusing to unbind mlx5_core: /dev/infiniband/* held by PID(s) {', '.join(busy_pids)}. "
+                "Stop RDMA/model processes first (or pass --allow-busy-rdma).",
+                file=sys.stderr,
+            )
+            return 1
+
+    before_pt = read_sec_page_tables_kb()
+    mode_seq: tuple[str, ...] = (
+        ("DMA", "DMA-FQ") if args.cmd == "reset" else (args.mode,)
+    )
+    actions, final_states, errors = apply_mode(
+        devices,
+        mode_seq,
+        sysfs_root=args.sysfs_root,
+        dry_run=args.dry_run,
+        force_when_already_set=(args.cmd == "reset"),
+        wait_seconds=args.wait_seconds,
+        check_link=not args.skip_link_verify,
+    )
+    for act in actions:
+        prefix = "[dry-run] " if args.dry_run else ""
+        print(f"{prefix}{act}")
+
+    after_pt = read_sec_page_tables_kb()
+    if not args.dry_run and before_pt is not None and after_pt is not None:
+        print(
+            f"SecPageTables: {before_pt} kB -> {after_pt} kB ({(after_pt - before_pt) / 1024:+.2f} MiB)"
+        )
+    print(_format_table(final_states, after_pt))
+
+    if errors:
+        for err in errors:
+            print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
