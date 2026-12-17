@@ -3,6 +3,10 @@
 Tracker: [#1754](https://github.com/evanwtf/local-llm/issues/1754). Last
 updated: 2026-12-16. All times are EST.
 
+**The finished write-up** (problem, data, fix, risks, prior work):
+[`dgx-spark-connectx-iommu.md`](dgx-spark-connectx-iommu.md). This page is
+the investigation log.
+
 **How to repeat the tests:** [exact commands, versions and
 parameters](connectx-slowdown-methods.md).
 
