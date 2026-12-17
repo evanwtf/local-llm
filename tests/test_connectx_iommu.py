@@ -354,3 +354,138 @@ def test_failed_mode_write_still_rebinds(tmp_path: pathlib.Path) -> None:
         )
     bind = tmp_path / "bus" / "pci" / "drivers" / "mlx5_core" / "bind"
     assert bind.read_text().strip() == "0000:01:00.0"
+
+
+NicSpec = tuple[str, str, str, str, str, int, str]
+
+
+def _nic(index: int, iommu_type: str) -> NicSpec:
+    return (
+        f"0000:01:00.{index}",
+        str(7 + index),
+        iommu_type,
+        f"eth{index}",
+        f"rocep1s0f{index}",
+        64,
+        "mlx5_core",
+    )
+
+
+def _sysfs_writes(root: pathlib.Path) -> str:
+    """Return all that was written to the fake driver's bind and unbind files."""
+    drv = root / "bus" / "pci" / "drivers" / "mlx5_core"
+    return (drv / "unbind").read_text() + (drv / "bind").read_text()
+
+
+def _group_types(root: pathlib.Path) -> list[str]:
+    groups = sorted((root / "kernel" / "iommu_groups").iterdir())
+    return [(group / "type").read_text().strip() for group in groups]
+
+
+@pytest.mark.parametrize("command", [["set", "--mode", "identity"], ["reset"]])
+@pytest.mark.parametrize("found", [0, 1])
+def test_device_count_mismatch_writes_nothing(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: list[str],
+    found: int,
+) -> None:
+    """A card function that did not enumerate must not read as success."""
+    _make_fake_sysfs(tmp_path, devices=[_nic(i, "DMA-FQ") for i in range(found)])
+    monkeypatch.setattr(connectx_iommu, "rdma_holder_pids", list)
+    args = ["--sysfs-root", str(tmp_path), *command, "--expect-devices", "4"]
+    assert connectx_iommu.main(args) == 1
+    err = capsys.readouterr().err
+    assert f"found {found} " in err
+    assert "expected 4" in err
+    assert _sysfs_writes(tmp_path) == ""
+    if found:
+        assert _group_types(tmp_path) == ["DMA-FQ"]
+
+
+def test_device_count_match_proceeds(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_fake_sysfs(tmp_path, devices=[_nic(0, "DMA-FQ"), _nic(1, "DMA-FQ")])
+    monkeypatch.setattr(connectx_iommu, "rdma_holder_pids", list)
+    args = ["--sysfs-root", str(tmp_path), "set", "--mode", "identity"]
+    assert connectx_iommu.main([*args, "--expect-devices", "2"]) == 0
+    assert _group_types(tmp_path) == ["identity", "identity"]
+
+
+def test_noop_set_succeeds_while_rdma_is_held(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The boot service must be safe to run again under a live engine."""
+    _make_fake_sysfs(tmp_path, devices=[_nic(0, "identity"), _nic(1, "identity")])
+    monkeypatch.setattr(connectx_iommu, "rdma_holder_pids", lambda: ["4242"])
+    args = ["--sysfs-root", str(tmp_path), "set", "--mode", "identity"]
+    assert connectx_iommu.main(args) == 0
+    assert "skip 0000:01:00.0: already identity" in capsys.readouterr().out
+    assert _sysfs_writes(tmp_path) == ""
+
+
+def test_noop_set_still_verifies_the_link(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _make_fake_sysfs(tmp_path, devices=[_nic(0, "identity")])
+    net = tmp_path / "bus" / "pci" / "devices" / "0000:01:00.0" / "net" / "eth0"
+    (net / "mtu").write_text("1500\n")
+    args = ["--sysfs-root", str(tmp_path), "set", "--mode", "identity"]
+    assert connectx_iommu.main(args) == 1
+    assert "mtu=1500" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("change", ["mode", "driver"])
+def test_one_device_to_change_still_refuses_while_rdma_is_held(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    second = "DMA-FQ" if change == "mode" else "identity"
+    _make_fake_sysfs(tmp_path, devices=[_nic(0, "identity"), _nic(1, second)])
+    if change == "driver":
+        (tmp_path / "bus/pci/devices/0000:01:00.1/driver").unlink()
+    monkeypatch.setattr(connectx_iommu, "rdma_holder_pids", lambda: ["4242"])
+    args = ["--sysfs-root", str(tmp_path), "set", "--mode", "identity"]
+    assert connectx_iommu.main(args) == 1
+    assert _sysfs_writes(tmp_path) == ""
+    assert _group_types(tmp_path) == ["identity", second]
+
+
+def test_switch_refuses_when_holders_are_unreadable(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def deny() -> list[str]:
+        raise PermissionError(13, "Permission denied", "/proc/1/fd")
+
+    _make_fake_sysfs(tmp_path, devices=[_nic(0, "DMA-FQ")])
+    monkeypatch.setattr(connectx_iommu, "rdma_holder_pids", deny)
+    args = ["--sysfs-root", str(tmp_path), "set", "--mode", "identity"]
+    assert connectx_iommu.main(args) == 1
+    assert _sysfs_writes(tmp_path) == ""
+
+
+def test_reset_refuses_while_rdma_is_held(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_fake_sysfs(tmp_path, devices=[_nic(0, "DMA-FQ")])
+    monkeypatch.setattr(connectx_iommu, "rdma_holder_pids", lambda: ["4242"])
+    assert connectx_iommu.main(["--sysfs-root", str(tmp_path), "reset"]) == 1
+    assert _sysfs_writes(tmp_path) == ""
+
+
+def test_boot_unit_command_parses() -> None:
+    """A renamed flag must fail here, not at the next boot."""
+    unit = (
+        pathlib.Path(__file__).resolve().parent.parent
+        / "hardware/Cortex-X925-128GB-GB10-x2/systemd/connectx-iommu-identity.service"
+    )
+    (line,) = [
+        text for text in unit.read_text().splitlines() if text.startswith("ExecStart=")
+    ]
+    command, _, script_args = line.partition("/usr/local/sbin/connectx_iommu.py ")
+    assert command == "ExecStart=/usr/bin/python3 -I "
+    args = connectx_iommu.build_parser().parse_args(script_args.split())
+    assert (args.cmd, args.mode, args.expect_devices) == ("set", "identity", 4)

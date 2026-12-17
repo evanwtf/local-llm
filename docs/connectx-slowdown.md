@@ -372,7 +372,7 @@ A download ran on the head during all three steps.
 | U10 | Does other work on the head, such as a download or a full page cache, slow the all-reduce? | repeat the gate with the cache full and dropped (with `identity` active) |
 | U11 | Which setup step ages the `DMA-FQ` NIC IOMMU domain or creates `Unmovable` scraps? | from a fresh pair: file writes alone, network copy alone, image build alone, logging `SecPageTables`, `pagetype.sh`, and `copybw.py` after each |
 | U12 | Does raw RDMA slow down when it touches more memory, or in both directions at once? Not in the slow state: see known 17. | repeat the 64 MiB, 1 GiB and `-b` runs on a fresh pair |
-| U13 | Should ConnectX-7 `identity` mode be persisted at boot (e.g. via a systemd unit or udev rule), while keeping `iommu.passthrough=0` for all other devices? | operator decision; runtime procedure is reversible in seconds without reboot |
+| U13 | Should ConnectX-7 `identity` mode be persisted at boot (e.g. via a systemd unit or udev rule), while keeping `iommu.passthrough=0` for all other devices? | **Answered:** yes, operator decision 2026-12-16, by [`connectx-iommu-identity.service`](../hardware/Cortex-X925-128GB-GB10-x2/systemd/connectx-iommu-identity.service) on both nodes. |
 
 ## Effect on benchmark results
 
@@ -384,27 +384,27 @@ and U6 are answered.
 
 ## What to do when the gate fails
 
-The standing rule in the
-[operator prompt](../hardware/agent-opener-prompt.md) is still to ask the
-operator before rebooting a node, but a reboot is **no longer needed** to
-recover the all-reduce gate:
+The standing rule is in the
+[operator prompt](../hardware/agent-opener-prompt.md) (step 2b; operator,
+2026-12-16). First put the cards in `identity` mode. Ask the operator for a
+reboot only if the gate still fails with all four functions on `identity` on
+both nodes.
 
 1. Check that the GPU clock cap is active and reads ~1891 MHz under load
    ([test 4](connectx-slowdown-methods.md#test-4-gpu-clock-under-load)).
 2. Check ConnectX-7 IOMMU status on both nodes with
-   `uv run python scripts/connectx_iommu.py status`. If the four ConnectX-7
-   functions read `DMA-FQ` instead of `identity`, switch both nodes to
-   `identity` without a reboot using
-   `sudo uv run python scripts/connectx_iommu.py set --mode identity`
-   (see [methods](connectx-slowdown-methods.md#fix-connectx-7-nic-iommu-identity-mode-no-reboot);
-   connect to the worker over the separate LAN interface, not the fabric link)
-   and re-run the gate. Expect ~202–204 Gb/s.
+   `uv run python scripts/connectx_iommu.py status`. If any of the four
+   functions is not `identity`, stop every engine. Then run
+   `sudo systemctl restart connectx-iommu-identity.service` on each node
+   ([install](connectx-slowdown-methods.md#keep-it-across-reboots)). Connect to
+   the worker over the separate LAN interface, not the fabric link. Run the gate
+   again. Expect ~202–204 Gb/s.
 3. If root changes are unavailable for a given run, a userspace-only workaround
    is `NCCL_BUFFSIZE=1048576` (optionally with `NCCL_MIN_NCHANNELS=16
    NCCL_MAX_NCHANNELS=16`), which reaches ~199–205 Gb/s even in `DMA-FQ`.
 4. If the gate still fails under `identity`, run `ib_write_bw` on all four
    interfaces; under ~200 Gb/s, check the link
-   ([cluster setup](dgx-cluster-setup.md)).
+   ([cluster setup](dgx-cluster-setup.md)). Then ask the operator for a reboot.
 5. If single-node GPU copy speed (`copybw.py`,
    [test 3](connectx-slowdown-methods.md#test-3-memory-copy-on-one-node)) is
    under ~930 Gb/s, save `/proc/pagetypeinfo`; draining `Unmovable` orders 4–9
@@ -425,3 +425,5 @@ recover the all-reduce gate:
 - **2026-12-16, 22:00:** independent audit. Fix confirmed, U3 open again,
   `SecPageTables` figures corrected (kB had been divided by 1000), and the RDMA
   guard in `scripts/connectx_iommu.py` fixed to see containers.
+- **2026-12-16, after the audit:** the operator approved `identity` at boot on
+  both nodes (U13). Unit file added, and the rule for a failed gate changed.

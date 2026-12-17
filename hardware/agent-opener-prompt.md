@@ -1114,15 +1114,21 @@ the turn with the chat heartbeat when it is due (§3a).
   | link, each cabled interface | 200000Mb/s, `Link detected: yes` | all cabled interfaces up |
   | `rdma link show` | ACTIVE on every cabled device | count equals the cabled interfaces |
   | ping RTT, average | 0.3–1.2 ms observed | **< 2 ms** |
-  | two-node all-reduce, 1 GiB | 187–196 Gb/s observed | **> 180 Gb/s** |
+  | two-node all-reduce, 1 GiB | 187–196 Gb/s observed; about 202–204 in `identity` mode (#1754) | **> 180 Gb/s** |
 
   **The collective is the gate; RTT alone decides nothing.** A node once passed
   every functional check while it ran the collective at 13% of the link. A
   reboot fixed it; `nmcli con down/up` did not. So run
   `scripts/cluster_allreduce.py` and read the 1 GiB figure. Over 180 Gb/s, the
-  fabric is fine whatever the RTT says. Under it, stop and ask the operator
-  to reboot the worker (operator, 2026-11-11), and measure again before you
-  blame the engine.
+  fabric is fine whatever the RTT says. Under it, run
+  `uv run python scripts/connectx_iommu.py status` on both nodes (operator,
+  2026-12-16; this replaces the 2026-11-11 reboot rule):
+  - **Any of the four functions is not `identity`:** stop every engine. Then run
+    `sudo systemctl restart connectx-iommu-identity.service` on each node, and
+    run the gate again. Reach the worker by its LAN name, not a fabric address:
+    the switch drops the fabric links.
+  - **All four are `identity` on both nodes and the gate still fails:** ask the
+    operator for a reboot, and measure again before you blame the engine.
 - **Step 3.** Also `gh issue list --label wip --state open`. The lock lives on
   the head. **The client container claims both nodes for a two-node batch**
   (#680): it ssh's to the head and the worker, takes a `machine_claim.py`

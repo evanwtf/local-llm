@@ -21,6 +21,10 @@ in turn for ~2 s; some path is down for ~15 s per node):
     sudo uv run python scripts/connectx_iommu.py set --mode identity
     sudo uv run python scripts/connectx_iommu.py set --mode DMA-FQ   # revert
     sudo uv run python scripts/connectx_iommu.py reset               # DMA-FQ cycle
+
+A reboot returns the cards to `DMA-FQ`. `connectx-iommu-identity.service` (in
+`hardware/Cortex-X925-128GB-GB10-x2/systemd/`) sets `identity` at each boot. It
+runs a copy of this file with `python3 -I`, so keep the imports to the stdlib.
 """
 
 from __future__ import annotations
@@ -350,6 +354,11 @@ def switch_device_mode(
     return actions
 
 
+def needs_switch(state: NicState, target_mode: str) -> bool:
+    """Return True if a `set` to `target_mode` must unbind or bind this device."""
+    return state.iommu_type != target_mode or state.driver != MLX5_DRIVER
+
+
 def apply_mode(
     devices: Sequence[str],
     mode_sequence: Sequence[str],
@@ -382,8 +391,7 @@ def apply_mode(
         if (
             not force_when_already_set
             and len(mode_sequence) == 1
-            and st.iommu_type == target_mode
-            and st.driver == MLX5_DRIVER
+            and not needs_switch(st, target_mode)
         ):
             all_actions.append(f"skip {st.pci_addr}: already {target_mode}")
             continue
@@ -487,6 +495,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Verify IOMMU mode and driver only, not link/MTU/GID3.",
     )
     p_set.add_argument(
+        "--expect-devices",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Fail before any write unless N devices are found (default: no check).",
+    )
+    p_set.add_argument(
         "--allow-busy-rdma",
         action="store_true",
         help="Proceed even if processes hold /dev/infiniband/*.",
@@ -513,6 +528,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Verify IOMMU mode and driver only, not link/MTU/GID3.",
     )
     p_reset.add_argument(
+        "--expect-devices",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Fail before any write unless N devices are found (default: no check).",
+    )
+    p_reset.add_argument(
         "--allow-busy-rdma",
         action="store_true",
         help="Proceed even if processes hold /dev/infiniband/*.",
@@ -527,6 +549,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.devices is not None
         else discover_connectx7_devices(sysfs_root=args.sysfs_root)
     )
+    # A card function that does not enumerate is absent here, not an error. A boot
+    # service would then report success with a cable missing.
+    expected: int | None = getattr(args, "expect_devices", None)
+    if expected is not None and len(devices) != expected:
+        print(
+            f"Refusing to switch: found {len(devices)} ConnectX-7 PCI devices, "
+            f"expected {expected}.",
+            file=sys.stderr,
+        )
+        return 1
     if not devices:
         print("No ConnectX-7 PCI devices (15b3:1021) found.", file=sys.stderr)
         return 1
@@ -548,7 +580,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(_format_table(states, sec_pt))
         return 0
 
-    if not args.dry_run and not args.allow_busy_rdma:
+    # A `set` that changes nothing unbinds nothing, so it is safe under a live
+    # engine: the boot service can run again without a stop.
+    will_switch = args.cmd == "reset" or any(
+        needs_switch(read_nic_state(d, sysfs_root=args.sysfs_root), args.mode)
+        for d in devices
+    )
+    if will_switch and not args.dry_run and not args.allow_busy_rdma:
         try:
             busy_pids = rdma_holder_pids()
         except PermissionError as denied:
