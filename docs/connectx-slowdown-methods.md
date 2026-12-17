@@ -242,13 +242,155 @@ sudo cat /proc/pagetypeinfo | awk '/^Node/ && /zone +Normal, type/ && NF>10 {
 
 ## Test 6: address translation misses
 
-Run this on both nodes just before you start test 1. It counts for 14 s, which
-covers the whole run, container start included. So compare the counts only
-between runs of the same test.
+Run this on both nodes just before you start test 1. It counts for 14–16 s,
+which covers the whole run, container start included. So compare the counts
+only between runs of the same test.
+
+Total across all SMMU units:
 
 ```bash
 sudo perf stat -a -e smmuv3_pmcg/tlb_miss/,smmuv3_pmcg/transaction/,smmuv3_pmcg/trans_table_walk_access/ -- sleep 14
 ```
+
+To separate the ConnectX-7 NIC SMMU (`arm-smmu-v3.0`, base `0x13800000`: TCU
+`13802`, PCIe root-port TBUs `13882` and `138c2`) from the GB10 GPU SMMU
+(`arm-smmu-v3.1`, base `0x13000000`: TCU `13002`), query the individual PMCGs:
+
+```bash
+NIC_EV="smmuv3_pmcg_13802/tlb_miss/,smmuv3_pmcg_13802/transaction/,smmuv3_pmcg_13802/trans_table_walk_access/"
+NIC_EV+=",smmuv3_pmcg_13882/tlb_miss/,smmuv3_pmcg_13882/transaction/"
+NIC_EV+=",smmuv3_pmcg_138c2/tlb_miss/,smmuv3_pmcg_138c2/transaction/"
+GPU_EV="smmuv3_pmcg_13002/tlb_miss/,smmuv3_pmcg_13002/transaction/"
+sudo perf stat -a -x, -e "${NIC_EV},${GPU_EV}" -- sleep 16
+```
+
+Note that `trans_table_walk_access` exists only on the TCU PMCGs (`13802`,
+`13002`), not the TBU PMCGs (`13882`, `138c2`). Also record IOMMU secondary
+page tables before and after a pass:
+
+```bash
+grep -E '^(SecPageTables|PageTables):' /proc/meminfo
+```
+
+## Test 7: memory ballast isolation
+
+To test whether `Unmovable` order 4–9 scraps cause single-node GPU copy loss
+in one process (`ballast_copy.py`), allocate `N` GiB of GPU memory first and
+compare a 1 GiB copy between two new tensors against the first two ballast
+tensors:
+
+```bash
+cat > $OUT/ballast_copy.py <<'PY'
+import sys, time, torch
+
+gib = int(sys.argv[1])
+hold = [torch.empty(1 << 30, dtype=torch.uint8, device="cuda") for _ in range(gib)]
+n = 1 << 30
+a = torch.empty(n, dtype=torch.uint8, device="cuda")
+b = torch.empty_like(a)
+
+
+def speed(dst, src):
+    times = []
+    for _ in range(21):
+        t0 = time.perf_counter()
+        dst.copy_(src)
+        torch.cuda.synchronize()
+        times.append(time.perf_counter() - t0)
+    return round(n * 8 / sorted(times[1:])[10] / 1e9, 1)
+
+
+first = speed(hold[1], hold[0]) if gib >= 2 else None
+print(f"ballast={gib}GiB new_tensors={speed(b, a)} first_ballast_pair={first}")
+PY
+for gib in 0 4 8 16; do
+  for run in 1 2 3; do
+    docker run --rm --gpus all --ipc host -v $OUT:/s:ro $IMG python /s/ballast_copy.py $gib
+  done
+done
+```
+
+For cross-process GPU or host (`Movable`) ballast while running tests 1, 3, or
+5 in another container:
+
+```bash
+cat > $OUT/hold.py <<'PY'
+import sys, time, torch
+h = [torch.empty(1 << 30, dtype=torch.uint8, device="cuda") for _ in range(int(sys.argv[1]))]
+print("held", flush=True)
+time.sleep(100000)
+PY
+
+cat > $OUT/hold_host.py <<'PY'
+import mmap, sys, time
+bufs = []
+for _ in range(int(sys.argv[1])):
+    m = mmap.mmap(-1, 1 << 30)
+    for off in range(0, 1 << 30, 4096):
+        m[off] = 1
+    bufs.append(m)
+print("held_host", flush=True)
+time.sleep(100000)
+PY
+```
+
+## Fix: ConnectX-7 NIC IOMMU `identity` mode (no reboot)
+
+On the DGX Spark, the four ConnectX-7 PCIe functions (`0000:01:00.0`,
+`0000:01:00.1`, `0002:01:00.0`, `0002:01:00.1`) each occupy a singleton IOMMU
+group (groups `7, 8, 10, 11`), support 64-bit DMA, and are separate from the
+LAN interface (`0007:01:00.0`) and the GPU (`000f:01:00.0`). Switching only
+these four functions from `DMA-FQ` to `identity` eliminates NIC SMMU TLB
+misses and restores the unmodified all-reduce gate without a reboot and at zero
+memory cost.
+
+**Important:** run the worker command over the separate LAN interface, not over
+the ConnectX fabric link, because unbinding `mlx5_core` temporarily takes the
+fabric interfaces down for ~1–2 s while NetworkManager restores them. Confirm
+no model server or RDMA process holds `/dev/infiniband/*` first (`sudo fuser
+/dev/infiniband/*`).
+
+Run on each node:
+
+```bash
+set -euo pipefail
+for dev in 0000:01:00.0 0000:01:00.1 0002:01:00.0 0002:01:00.1; do
+  grp=$(basename "$(readlink -f "/sys/bus/pci/devices/$dev/iommu_group")")
+  # Verify singleton group and 64-bit DMA before touching the device
+  [ "$(ls "/sys/kernel/iommu_groups/$grp/devices" | wc -l)" -eq 1 ]
+  [ "$(cat "/sys/bus/pci/devices/$dev/dma_mask_bits")" -eq 64 ]
+  if [ "$(cat "/sys/kernel/iommu_groups/$grp/type")" != "identity" ]; then
+    echo "$dev" | sudo tee /sys/bus/pci/drivers/mlx5_core/unbind >/dev/null
+    echo identity | sudo tee "/sys/kernel/iommu_groups/$grp/type" >/dev/null
+    echo "$dev" | sudo tee /sys/bus/pci/drivers/mlx5_core/bind >/dev/null
+  fi
+done
+sleep 5
+```
+
+Verify immediately on both nodes that every fabric interface came back at
+200 Gb/s, MTU 9000, RoCE v2 on GID index 3, and `identity` mode:
+
+```bash
+for dev in 0000:01:00.0 0000:01:00.1 0002:01:00.0 0002:01:00.1; do
+  echo "$dev type=$(cat "/sys/bus/pci/devices/$dev/iommu_group/type")"
+done
+for i in ${NICS//,/ }; do
+  echo "$i mtu=$(cat /sys/class/net/$i/mtu) speed=$(cat /sys/class/net/$i/speed)"
+done
+for h in ${HCAS//,/ }; do
+  echo "$h gid3=$(cat /sys/class/infiniband/$h/ports/1/gid_attrs/types/3)"
+done
+```
+
+To revert back to `DMA-FQ` without a reboot, run the same loop writing `DMA-FQ`
+instead of `identity`. To reset a bloated `DMA-FQ` domain without switching to
+`identity`, cycle `DMA` then `DMA-FQ` between `unbind` and `bind`.
+
+**Userspace-only fallback (no root, works in `DMA-FQ`):** add
+`-e NCCL_BUFFSIZE=1048576` (or also `-e NCCL_MIN_NCHANNELS=16 -e
+NCCL_MAX_NCHANNELS=16`) to the container environment in test 1 so NCCL's host
+staging buffers fit in the NIC SMMU TCU TLB.
 
 ## Order of a full pass
 
