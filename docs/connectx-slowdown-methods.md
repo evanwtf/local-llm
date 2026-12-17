@@ -346,9 +346,14 @@ memory cost.
 
 **Important:** run the worker command over the separate LAN interface, not over
 the ConnectX fabric link, because unbinding `mlx5_core` temporarily takes the
-fabric interfaces down for ~1–2 s while NetworkManager restores them. Confirm
-no model server or RDMA process holds `/dev/infiniband/*` first (`sudo fuser
-/dev/infiniband/*`).
+fabric interfaces down, each for about 2 s in turn. Some path is down for about
+15 s per node, and the command takes about 17 s. Confirm
+no model server or RDMA process holds an RDMA device first. `fuser` cannot see a
+process in a container, so read the fd links instead; no output means idle:
+
+```bash
+sudo find /proc/[0-9]*/fd -lname '/dev/infiniband/*' 2>/dev/null
+```
 
 Run on each node using the committed, tested helper script
 ([`scripts/connectx_iommu.py`](../scripts/connectx_iommu.py)), which discovers

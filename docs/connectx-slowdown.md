@@ -19,8 +19,8 @@ separated:
    ConnectX-7 NIC SMMU (`arm-smmu-v3.0`), not the GPU SMMU. Default NCCL opens
    64 channels with 4–4.69 MiB host staging buffers mapped as 4 KiB SMMU PTEs,
    triggering ~23–24 M TCU page-table walks per gate and Ethernet pause frames
-   as the `DMA-FQ` IOVA domain ages (`SecPageTables` grows from ~12–14 MiB at
-   boot to 32–34 MiB). Switching only the four ConnectX-7 singleton IOMMU
+   (`SecPageTables` also grows, from 11.9 / 13.8 MiB fresh to 27.4 / 33.4
+   MiB). Why a fresh pair is faster in the same `DMA-FQ` mode is still open (U3). Switching only the four ConnectX-7 singleton IOMMU
    groups to `identity` (unbind `mlx5_core`, write `identity`, rebind) cuts NIC
    SMMU TBU misses to **0**, drops pause frames to **0**, raises the unmodified
    1 GiB gate from 174.4 to **203.4 Gb/s** (256 MiB from 144.7 to **190.7
@@ -165,10 +165,10 @@ arm, Gb/s):
 
 | state (no reboot, unmodified gate) | 1 GiB runs (Gb/s) | median | 256 MiB median | NIC TBU misses (head / worker) | NIC TCU `13802` (head / worker) | `SecPageTables` (head / worker) |
 |---|---|---|---|---|---|---|
-| slow baseline (`DMA-FQ`) | 173.3, 174.4, 174.8 | **174.4** | 144.7 | 25.4 M / 25.8 M | 23.2 M / 23.3 M | 32.1 / 34.2 MiB |
-| after NIC IOMMU reset (`DMA-FQ → DMA → DMA-FQ`) | 181.1, 182.5, 174.5, 177.4, 184.7, 180.5 | **180.8** | 145.1 | 24.9 M / 24.3 M | 23.0 M / 22.2 M | 16.3→19.4 / 18.7→22.2 MiB |
-| **ConnectX-7 groups `7, 8, 10, 11` set to `identity`** | 202.4, 203.9, 203.8, 202.4, 204.2, 202.7, 203.3, 203.4, 203.8, 203.4 | **203.4** | **190.7** | **0 / 0** | **0.013 M / 0.014 M** | **11.9 / 14.4 MiB** |
-| **same, after full 1214 model launch + 3 requests + stop** | 203.0, 202.6, 202.9, 203.1, 203.7, 203.1 | **203.1** | **190.8** | **0 / 0** | **0.027 M / 0.031 M** | **14.1 / 14.4 MiB** |
+| slow baseline (`DMA-FQ`) | 173.3, 174.4, 174.8 | **174.4** | 144.7 | 25.4 M / 25.8 M | 23.2 M / 23.3 M | 27.4 / 33.4 MiB |
+| after NIC IOMMU reset (`DMA-FQ → DMA → DMA-FQ`) | 181.1, 182.5, 174.5, 177.4, 184.7, 180.5 | **180.8** | 145.1 | 24.9 M / 24.3 M | 23.0 M / 22.2 M | 15.9→19.0 / 18.2→21.6 MiB |
+| **ConnectX-7 groups `7, 8, 10, 11` set to `identity`** | 202.4, 203.9, 203.8, 202.4, 204.2, 202.7, 203.3, 203.4, 203.8, 203.4 | **203.4** | **190.7** | **0 / 0** | **0.013 M / 0.014 M** | **11.6 / 14.1 MiB** |
+| **same, after full 1214 model launch + 3 requests + stop** | 203.0, 202.6, 202.9, 203.1, 203.7, 203.1 | **203.1** | **190.8** | **0 / 0** | **0.027 M / 0.031 M** | **13.7 / 14.1 MiB** |
 
 Under `identity`:
 - `ethtool -S` pause-frame deltas across a 1 GiB gate dropped from +78–91 TX
@@ -316,8 +316,8 @@ A download ran on the head during all three steps.
 20. **ConnectX-7 NIC SMMU (`arm-smmu-v3.0`) TLB thrashing causes the all-reduce
     slowdown, and `identity` mode on groups `7, 8, 10, 11` eliminates it without
     a reboot.** ~94% of SMMU misses hit the NIC SMMU (~23–24 M TCU walks per
-    gate) and `SecPageTables` grows from ~12–14 MiB at boot to 32–34 MiB.
-    Resetting the NIC `DMA-FQ` domains frees ~16 MiB of `SecPageTables` and
+    gate). Resetting the NIC `DMA-FQ` domains frees 11.5 / 15.2 MiB of
+    `SecPageTables` (head / worker) and
     recovers 174.4 → 180.8 Gb/s; switching the four 64-bit-DMA ConnectX-7
     functions to `identity` drops NIC TBU misses and Ethernet pause frames to 0,
     reaches **203.4 Gb/s** on the unmodified gate, and holds at **203.1 Gb/s**
@@ -329,6 +329,22 @@ A download ran on the head during all three steps.
 22. **Neither `drop_caches` + `compact_memory` nor a 96 GiB `vm.nr_hugepages`
     cycle clears `Unmovable` GPU memory scraps.** Both leave `in_full_2MiB` at
     0.0% and single-node `d2d` copy at ~913 / 898 Gb/s.
+23. **An independent A/B/A run confirms the `identity` fix, but not the aging
+    explanation** (2026-12-16 22:00, no reboot, default gate unless noted):
+
+    | arm, in order | 1 GiB runs (Gb/s) | median | 256 MiB median | NIC TCU misses per run | pause frames per port, per run |
+    |---|---|---|---|---|---|
+    | `identity` | 203.1, 202.6, 204.3, 203.7, 201.8, 202.9 | 203.0 | 192.2 | 0.01–0.26 M | 0 |
+    | `DMA-FQ`, new domains | 180.1, 175.4, 175.7, 182.8, 176.0, 180.6 | 178.1 | 145.6 | 21.9–23.4 M | 24–101 |
+    | `DMA-FQ`, 16 channels, 1 MiB buffers | 205.0, 205.7, 206.0, 206.0 | 205.9 | 200.6 | 0.11–1.64 M | 0 |
+    | `DMA-FQ`, default again | 179.0, 176.0, 183.8 | 179.0 | 148.7 | 21.8–22.9 M | 37–87 |
+    | `identity` again | 202.1, 203.1, 203.8, 203.2, 203.6, 201.9 | 203.2 | 191.8 | 0.01 M | 0 |
+
+    New domains start with small page tables and still read about 178, against
+    193.6 to 196.9 for a fresh pair. So `identity` removes a cost that `DMA-FQ`
+    has from the start. What makes that cost grow after a boot is not known.
+    `SecPageTables` growth slowed from 2.3 / 2.7 MiB in the first gate to 0.1 /
+    0.2 MiB in the sixth (head / worker).
 
 ## Likely, not proven
 
@@ -344,9 +360,9 @@ A download ran on the head during all three steps.
 
 | # | question | test that answers it |
 |---|---|---|
-| U1 | Is fragmentation the cause? | **Answered and separated:** `Unmovable` order 4–8 fragmentation causes the single-node GPU copy loss (proven by cross-process `hold.py 24`); ConnectX-7 NIC SMMU (`arm-smmu-v3.0`, `DMA-FQ`) TLB thrashing and `SecPageTables` growth cause the all-reduce slowdown (eliminated by NIC `identity` mode or smaller NCCL staging buffers). |
+| U1 | Is fragmentation the cause? | **Answered and separated:** `Unmovable` order 4–8 fragmentation causes the single-node GPU copy loss (proven by cross-process `hold.py 24`); ConnectX-7 NIC SMMU (`arm-smmu-v3.0`, `DMA-FQ`) TLB misses limit the all-reduce (eliminated by NIC `identity` mode or smaller NCCL staging buffers). |
 | U2 | Does a reload of the NVIDIA driver modules restore single-node GPU copy speed on a slow node without a reboot? | stop GPU users (including `gdm`, with operator approval), reload, measure `copybw.py` and `pagetype.sh`, or test RM registry keys (`RMSysmemPageSize` / `RMAllowSysmemLargePages`) |
-| U3 | Why did the all-reduce reach only 184.8 after the second reboot, against 194.9 after the first? Copy speed was back in full. | **Answered:** the worker's NIC SMMU `DMA-FQ` domain had been up 3.9 days. See known 11 and 20. |
+| U3 | Why did the all-reduce reach only 184.8 after the second reboot, against 194.9 after the first? Copy speed was back in full. | **Open again (2026-12-16 audit).** An old `DMA-FQ` domain does not explain it: new domains on both nodes still read 175.4 to 183.8 (known 23). No per-SMMU reading exists from a fresh boot. Test: per-SMMU counters right after a reboot, then after each setup step. |
 | U4 | Does GPU throttling play a part in the slow state? | **Answered:** no. Clocks under load (`copyload.py`) read 1891 MHz with `0x0000000000000000` (no throttle reasons) on both nodes across every slow-state pass. |
 | U5 | How much decode speed do our own stacks lose from single-node GPU memory fragmentation? | one stack, same prompts, before and after a reboot (with ConnectX-7 `identity` active in both) |
 | U6 | Which earlier results are affected? | compare each run's date and launch count with the node's boot time |
@@ -406,3 +422,6 @@ recover the all-reduce gate:
   TLB thrashing; verified ConnectX-7 `identity` IOMMU mode (174.4 → 203.4 Gb/s
   unmodified gate, held at 203.1 Gb/s through a full 1214 model server launch
   and stop) and NCCL working-set fallback (198.7–205.4 Gb/s in `DMA-FQ`).
+- **2026-12-16, 22:00:** independent audit. Fix confirmed, U3 open again,
+  `SecPageTables` figures corrected (kB had been divided by 1000), and the RDMA
+  guard in `scripts/connectx_iommu.py` fixed to see containers.

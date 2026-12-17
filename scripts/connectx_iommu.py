@@ -4,8 +4,7 @@ On the two-node DGX Spark (GB10) cluster with `iommu.passthrough=0`, the four
 ConnectX-7 PCIe functions (`15b3:1021`) default to translated `DMA-FQ` domains
 behind `arm-smmu-v3.0`. Default NCCL opens 64 channels with 4–4.69 MiB host
 staging buffers mapped as 4 KiB SMMU PTEs, triggering ~23–24 M TCU page-table
-walks per 1 GiB all-reduce gate, Ethernet pause frames, and unbounded
-`SecPageTables` growth (~12–14 MiB at boot to 32–34 MiB). The 1 GiB gate
+walks per 1 GiB all-reduce gate and Ethernet pause frames. The 1 GiB gate
 degrades from ~195 Gb/s to ~172 Gb/s without a reboot.
 
 Switching only the four ConnectX-7 singleton IOMMU groups to `identity`
@@ -15,8 +14,8 @@ launches while leaving the GPU, LAN interface, and every other device on
 translated IOMMU domains.
 
 Run on each Spark (connect to the worker over the separate LAN interface, not
-the ConnectX fabric link, because unbinding `mlx5_core` drops the fabric links
-for ~1–2 s while NetworkManager restores them):
+the ConnectX fabric link, because unbinding `mlx5_core` drops each fabric link
+in turn for ~2 s; some path is down for ~15 s per node):
 
     uv run python scripts/connectx_iommu.py status
     sudo uv run python scripts/connectx_iommu.py set --mode identity
@@ -29,8 +28,9 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import os
 import pathlib
-import subprocess
+import signal
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -267,31 +267,37 @@ def verify_restored(
     return errors
 
 
-def check_infiniband_idle(
-    dev_infiniband: pathlib.Path = pathlib.Path("/dev/infiniband"),
+def rdma_holder_pids(
+    proc_root: pathlib.Path = pathlib.Path("/proc"),
+    dev_prefix: str = "/dev/infiniband/",
 ) -> list[str]:
-    """Check whether any process currently holds `/dev/infiniband/*` open.
+    """Return the PIDs that hold an RDMA device open, containers included.
 
-    Unbinding `mlx5_core` while an engine or NCCL job holds an open RDMA handle
-    can hang or abort that job, so refuse to proceed when handles are open.
+    Unbinding `mlx5_core` while an engine or NCCL job holds an RDMA handle can
+    hang or abort that job. `fuser /dev/infiniband/*` cannot see a container:
+    `docker --device` makes a new device node there, with its own inode, and
+    `fuser` matches inodes. It read idle while a gate container held all four
+    uverbs devices (#1754). The fd link target is the same path in both.
+
+    Raises PermissionError when another user's fds cannot be read, so a check
+    that could not look does not pass as idle.
     """
-    if not dev_infiniband.is_dir():
-        return []
-    nodes = sorted(str(p) for p in dev_infiniband.iterdir())
-    if not nodes:
-        return []
-    try:
-        proc = subprocess.run(
-            ["fuser", *nodes],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except FileNotFoundError:
-        return []
-    if proc.returncode == 0 and proc.stdout.strip():
-        return proc.stdout.strip().split()
-    return []
+    holders: list[str] = []
+    for proc in sorted(proc_root.iterdir(), key=lambda p: p.name):
+        if not proc.name.isdigit():
+            continue
+        try:
+            for fd in (proc / "fd").iterdir():
+                try:
+                    target = os.readlink(fd)
+                except FileNotFoundError:
+                    continue  # closed since the listing
+                if target.startswith(dev_prefix):
+                    holders.append(proc.name)
+                    break
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # the process ended
+    return holders
 
 
 def switch_device_mode(
@@ -327,14 +333,19 @@ def switch_device_mode(
         if not dry_run:
             (drv_dir / "unbind").write_text(f"{pci_addr}\n")
 
-    for mode in mode_sequence:
-        actions.append(f"set iommu_group {state.iommu_group} ({pci_addr}) -> {mode}")
+    # Rebind even when a mode write fails: a refused mode must not also leave
+    # the node without this fabric link.
+    try:
+        for mode in mode_sequence:
+            actions.append(
+                f"set iommu_group {state.iommu_group} ({pci_addr}) -> {mode}"
+            )
+            if not dry_run:
+                type_path.write_text(f"{mode}\n")
+    finally:
+        actions.append(f"bind {pci_addr} to {MLX5_DRIVER}")
         if not dry_run:
-            type_path.write_text(f"{mode}\n")
-
-    actions.append(f"bind {pci_addr} to {MLX5_DRIVER}")
-    if not dry_run:
-        (drv_dir / "bind").write_text(f"{pci_addr}\n")
+            (drv_dir / "bind").write_text(f"{pci_addr}\n")
 
     return actions
 
@@ -538,7 +549,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if not args.dry_run and not args.allow_busy_rdma:
-        busy_pids = check_infiniband_idle()
+        try:
+            busy_pids = rdma_holder_pids()
+        except PermissionError as denied:
+            print(
+                f"Refusing to unbind mlx5_core: cannot read {denied.filename}, so "
+                "RDMA holders are unknown. Run as root.",
+                file=sys.stderr,
+            )
+            return 1
         if busy_pids:
             print(
                 f"Refusing to unbind mlx5_core: /dev/infiniband/* held by PID(s) {', '.join(busy_pids)}. "
@@ -546,6 +565,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
+
+    # An SSH session over the fabric drops at the first unbind. Its SIGHUP must
+    # not stop the switch between an unbind and its bind.
+    if not args.dry_run:
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
     before_pt = read_sec_page_tables_kb()
     mode_seq: tuple[str, ...] = (
