@@ -844,15 +844,19 @@ The cause is **not established**. No NVIDIA staff member has confirmed a cause
 or named a fix. Two theories compete; the research is in
 [#1677's research comment](https://github.com/evanwtf/local-llm/issues/1677#issuecomment-7848432338).
 
-- **EC clock-write latch** (one forum author, thread 391208). The kernel writes
-  the hardware clock (RTC) through UEFI to the embedded controller (EC) after
-  the first NTP sync and then every 11 minutes (`chrony` `rtcsync`). The
-  author says this collides with fan and thermal traffic in the same EC
-  mailbox. Signature: `rtc0`/`rtc1` stop advancing, the fan tach reads
-  `0` RPM, about 611–617 MHz at 12.5–14 W.
-- **USB-C power delivery** (many users, threads 361294 and 361296). Signature:
-  about 500–650 MHz at 7–14 W, with the `SW Power Cap` reason active or its
-  counter rising.
+- **EC clock-write latch** (one forum author, thread 391208). The author's
+  analysis, from static analysis of one firmware image: the kernel writes the
+  hardware clock (RTC) through UEFI to the embedded controller (EC) after the
+  first NTP sync and then every 11 minutes (`chrony` `rtcsync`), and the write
+  collides with fan and thermal traffic in the same EC mailbox. Signs he
+  reports (not verified here): `rtc0`/`rtc1` stop advancing, the fan tach
+  reads `0` RPM, no `nvidia-smi` throttle reason, the SoC falls back to
+  20 W / 30 W limits, about 611–617 MHz at 12.5–14 W. In his bench test, 20 of
+  300 concurrent writes failed with `EINVAL`.
+- **USB-C power delivery** (many users, threads 361294 and 361296). Signs
+  reported: about 500–650 MHz at 7–14 W, with the GPU held at a power cap.
+  The `SW Power Cap` flag and its counter are not enough on their own: both
+  also show at idle (below).
 
 The same author later saw the latch twice in 122 warm reboots on a machine
 with `rtcsync` already off, with the RTC running. So removing `rtcsync`
@@ -871,26 +875,39 @@ first, on the head, while the load still runs:
 uv run python scripts/stuck_clock_capture.py --node both
 ```
 
-It reads both nodes twice, 5 s apart (`--window`), and writes a JSON file to
-`~/bench-logs/stuck-clock-capture-<time>.json`. It only reads: it starts no
-GPU load, writes no system file, and never reboots. Attach the JSON to #1677.
+It reads both nodes twice, 5 s apart (`--window`, at least 2 s), and writes a
+JSON file to `~/bench-logs/stuck-clock-capture-<time>.json`. It rewrites the
+file after each node, so an interrupt keeps the head. It only reads: it starts
+no GPU load, writes no system file, and never reboots. Attach the JSON to
+#1677.
+
+The RTC and fan reads go to the EC, and a wedged EC can make a read fail or
+hang. So the capture reads each RTC's `since_epoch` once per snapshot, last,
+and counts a failed or hung read as an EC sign. If the capture times out, the
+JSON keeps what it read and names the hung clock.
 
 | classification | meaning |
 |---|---|
-| `ec-latch signature` | an RTC did not advance, or a fan reads 0 RPM |
-| `power-delivery signature` | under load with a clock below 1,500 MHz, `SW Power Cap` is active or its counter rose |
+| `ec-latch signature` | an RTC did not advance, failed to read or hung; or a fan reads 0 RPM in both snapshots or cannot be read |
+| `power-delivery signature` | under load with a clock below 1,000 MHz, the `SW Power Capping` counter rose for ≥ 90% of the window and `SW Power Cap` is active in both snapshots; no EC sign |
 | `both` | both of the above |
 | `normal` | under load (≥ 50% utilization) at ≥ 1,500 MHz, no EC sign |
-| `inconclusive` | anything else, including any idle reading |
+| `inconclusive` | anything else: any idle reading, 1,000–1,500 MHz under load, or a low clock with neither signature |
 
 The clock means something only under load; the summary warns when
-utilization is low. At idle the `SW Power Capping` counter rises by 1.3–2.9 s
-in every 5 s on both nodes, and the `SW Power Cap` flag reads Active at times
-(driver 580.178.04, 2026-12-18). Neither is a fault sign at idle.
+utilization is low. At idle the `SW Power Capping` counter rises up to about
+3 s per 5 s window, and the `SW Power Cap` flag often reads Active (both
+nodes, driver 580.178.04, 2026-12-18). Neither is a fault sign at idle.
+
+The SoC power caps cannot be read on these nodes: every `nvidia-smi` power
+limit reads `N/A`, and no hwmon device exposes a cap. So the capture cannot
+check the 20 W / 30 W fallback. It records `power.draw` and names it in the
+summary as a supporting sign only.
 
 The two nodes run different firmware (2026-12-18): the head has BIOS
 `5.36_0ACUM027`, EC `3.5.8`, PD `5.22/4.10`; the worker has BIOS
-`5.36_0ACUM028`, EC `3.13.7`, PD `5.25/5.22`. Record which node wedges.
+`5.36_0ACUM028`, EC `3.13.7`, PD `5.25/5.22`. The forum author's caught
+event was on BIOS `0ACUM028` with EC `3.13.7`. Record which node wedges.
 
 **Host mitigation (operator decision only):** turning `rtcsync` off in
 `/etc/chrony/chrony.conf` stops the 11-minute RTC writes. The RTC then drifts
