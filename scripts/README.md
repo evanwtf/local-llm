@@ -151,6 +151,7 @@ Each script explains itself in full at the top of its own file -- what it comput
 | `stamp_dir_era.py` | any | Stamp the `--dir` era onto the #355 orphan rows, once (#393). |
 | `strip_ab_report.py` | any | Read out the #112 strip-toggle A/B. |
 | `strip_toggle_ab.py` | mac | Does echoing the shim's own scaffolding back carry the tool-call loop? #112 |
+| `stuck_clock_capture.py` | nvidia | Capture the readings that tell the two stuck-GPU-clock theories apart (#1677). |
 | `sync_sandbox_targets.py` | any | Clone the harness's own copies of the task repositories into `sandbox/`. |
 | `tail_events.py` | any | Count num_turns > 20 events across the ledger, by task and by backend (#191). |
 | `targets_ab.py` | any | Does the sandbox target layout change the pass rate? #146 |
