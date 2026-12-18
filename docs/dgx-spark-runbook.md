@@ -836,34 +836,84 @@ This needs an SSH credential, so the operator does it:
    With the head's role set to Head, the moved-engine watch probes the
    worker's `llmPorts` once a minute (`server/sparks/LlmMovedToWorker.js`).
 
-## Stuck GPU clock near 600 MHz (`chrony` `rtcsync` / EC mailbox, #1677)
+## Stuck GPU clock near 600 MHz (#1677)
 
-A GB10 DGX Spark can silently wedge its GPU graphics clock at **500–850 MHz**
-under load even with a persistent clock cap (`nvidia-smi -lgc`, #1319) active.
-The NVIDIA developer forum root cause links it to Linux's periodic 11-minute
-hardware-clock (RTC) write colliding over UEFI with the embedded controller
-(EC) fan/thermal mailbox without queueing.
+A GB10 DGX Spark can wedge its GPU graphics clock at **500–850 MHz** under
+load. The persistent clock cap (`nvidia-smi -lgc`, #1319) does not prevent it.
+The cause is **not established**. No NVIDIA staff member has confirmed a cause
+or named a fix. Two theories compete; the research is in
+[#1677's research comment](https://github.com/evanwtf/local-llm/issues/1677#issuecomment-7848432338).
 
-**Symptoms of a wedged EC mailbox:**
+- **EC clock-write latch** (one forum author, thread 391208). The author's
+  analysis, from static analysis of one firmware image: the kernel writes the
+  hardware clock (RTC) through UEFI to the embedded controller (EC) after the
+  first NTP sync and then every 11 minutes (`chrony` `rtcsync`), and the write
+  collides with fan and thermal traffic in the same EC mailbox. Signs he
+  reports (not verified here): `rtc0`/`rtc1` stop advancing, the fan tach
+  reads `0` RPM, no `nvidia-smi` throttle reason, the SoC falls back to
+  20 W / 30 W limits, about 611–617 MHz at 12.5–14 W. In his bench test, 20 of
+  300 concurrent writes failed with `EINVAL`.
+- **USB-C power delivery** (many users, threads 361294 and 361296). Signs
+  reported: about 500–650 MHz at 7–14 W, with the GPU held at a power cap.
+  The `SW Power Cap` flag and its counter are not enough on their own: both
+  also show at idle (below).
 
-- Fan RPM reads `0` while GPU graphics clock stalls at `500–850 MHz` under load.
-- Package power sits near a `20 W` floor (`~30 W` at the outlet) with no
-  `nvidia-smi` throttle reason (`clocks_event_reasons.active = 0x0`).
-- Neither `nvidia-smi -lgc` nor a warm reboot reliably clears the wedge; a cold
-  power cycle (`1–5 min` unplugged) is required once triggered.
+The same author later saw the latch twice in 122 warm reboots on a machine
+with `rtcsync` already off, with the RTC running. So removing `rtcsync`
+removes at most one trigger.
 
-**Read-only check on each Spark:**
+Our one episode (2026-12-16) came after a warm reboot. The fans read 2,160
+and 3,240 RPM, and a power cycle cleared it. We did not record the RTC, the
+throttle counter or the firmware, so it fits neither theory for certain.
+
+### Capture before any power cycle
+
+A power cycle clears the fault and destroys the evidence. Run the capture
+first, on the head, while the load still runs:
 
 ```sh
-grep -n 'rtcsync' /etc/chrony/chrony.conf /etc/chrony/conf.d/* 2>/dev/null
-nvidia-smi --query-gpu=clocks.gr,power.draw,temperature.gpu,clocks_event_reasons.active --format=csv
+uv run python scripts/stuck_clock_capture.py --node both
 ```
 
-**Host mitigation (operator config management):** disable `rtcsync` in
-`/etc/chrony/chrony.conf` on both Sparks (keeping `chrony` active and
-`systemd-timesyncd` off) so the kernel stops issuing 11-minute RTC writes until
-NVIDIA ships an EC/UEFI firmware fix. Never modify `/etc/chrony/chrony.conf`
-directly from an agent session on an externally managed host.
+It reads both nodes twice, 5 s apart (`--window`, at least 2 s), and writes a
+JSON file to `~/bench-logs/stuck-clock-capture-<time>.json`. It rewrites the
+file after each node, so an interrupt keeps the head. It only reads: it starts
+no GPU load, writes no system file, and never reboots. Attach the JSON to
+#1677.
+
+The RTC and fan reads go to the EC, and a wedged EC can make a read fail or
+hang. So the capture reads each RTC's `since_epoch` once per snapshot, last,
+and counts a failed or hung read as an EC sign. If the capture times out, the
+JSON keeps what it read and names the hung clock.
+
+| classification | meaning |
+|---|---|
+| `ec-latch signature` | an RTC did not advance, failed to read or hung; or a fan reads 0 RPM in both snapshots or cannot be read |
+| `power-delivery signature` | under load with a clock below 1,000 MHz, the `SW Power Capping` counter rose for ≥ 90% of the window and `SW Power Cap` is active in both snapshots; no EC sign |
+| `both` | both of the above |
+| `normal` | under load (≥ 50% utilization) at ≥ 1,500 MHz, no EC sign |
+| `inconclusive` | anything else: any idle reading, 1,000–1,500 MHz under load, or a low clock with neither signature |
+
+The clock means something only under load; the summary warns when
+utilization is low. At idle the `SW Power Capping` counter rises up to about
+3 s per 5 s window, and the `SW Power Cap` flag often reads Active (both
+nodes, driver 580.178.04, 2026-12-18). Neither is a fault sign at idle.
+
+The SoC power caps cannot be read on these nodes: every `nvidia-smi` power
+limit reads `N/A`, and no hwmon device exposes a cap. So the capture cannot
+check the 20 W / 30 W fallback. It records `power.draw` and names it in the
+summary as a supporting sign only.
+
+The two nodes run different firmware (2026-12-18): the head has BIOS
+`5.36_0ACUM027`, EC `3.5.8`, PD `5.22/4.10`; the worker has BIOS
+`5.36_0ACUM028`, EC `3.13.7`, PD `5.25/5.22`. The forum author's caught
+event was on BIOS `0ACUM028` with EC `3.13.7`. Record which node wedges.
+
+**Host mitigation (operator decision only):** turning `rtcsync` off in
+`/etc/chrony/chrony.conf` stops the 11-minute RTC writes. The RTC then drifts
+until `chrony` syncs at boot. It does not prevent the warm-reboot latch.
+Never modify `/etc/chrony/chrony.conf` directly from an agent session on an
+externally managed host.
 
 ## Packages added beyond the base image
 

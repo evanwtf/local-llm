@@ -86,6 +86,7 @@ NVIDIA = frozenset(
         "connectx_iommu.py",
         "gpu_utilization.py",
         "memory_gate.py",
+        "stuck_clock_capture.py",
         "videogen/a14b_ab.py",
         "videogen/lora_check.py",
         "videogen/make_clip.py",
