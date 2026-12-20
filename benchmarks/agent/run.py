@@ -2003,7 +2003,9 @@ def argv_gaps(
 
 #: The reasoning effort in a server's argv: `--reasoning-effort low`, and
 #: `{"reasoning_effort":"low"}` inside `--default-chat-template-kwargs`.
-_ARGV_EFFORT = re.compile(r"""reasoning[-_]effort[\\"'=:\s]+([a-z]+)""", re.IGNORECASE)
+_ARGV_EFFORT = re.compile(
+    r"""reasoning[-_]effort[\\"'=:\s]+([a-z0-9][\w.]*)""", re.IGNORECASE
+)
 
 #: What `argv_effort` returns for an argv that names no effort: the server then
 #: runs its own default.
@@ -2020,6 +2022,7 @@ def server_effort_gaps(
     env_for: Mapping[str, Mapping[str, Any]],
     backends: Mapping[str, Mapping[str, Any]],
     history: Iterable[dict[str, Any]],
+    clients: Sequence[str],
 ) -> list[str]:
     """The refusals for a server whose reasoning effort is the wrong one (#1783).
 
@@ -2028,8 +2031,12 @@ def server_effort_gaps(
     joined 258 rows at `low`, and the verdict blamed the recipe and the client.
 
     A backend's `server_effort` in tasks.toml decides. Without one, the newest
-    row of the backend that records an argv does. A server with no recorded
-    argv is `argv_gaps`' case, not this one.
+    row of the backend that records an argv does. That second rule only warns
+    when OpenCode sends the effort itself (`client_effort`): the server's value
+    is then a default that no request uses.
+
+    An effort that an environment variable or a chat template sets is not in
+    the argv, so it reads as `EFFORT_UNSET` here.
     """
     recorded: dict[str, str] = {}
     for row in history:
@@ -2041,10 +2048,17 @@ def server_effort_gaps(
     gaps = []
     for name, b in backends.items():
         argv = env_for[name].get("server_argv")
+        declared = b.get("server_effort")
         if not argv:
+            if declared:
+                logger.warning(
+                    "backend %s declares server_effort %r, but its server argv is "
+                    "not recorded, so the effort is not checked (#1783)",
+                    name,
+                    declared,
+                )
             continue
         got = argv_effort(str(argv))
-        declared = b.get("server_effort")
         want = declared or recorded.get(name)
         if want is None or got == want:
             continue
@@ -2053,12 +2067,35 @@ def server_effort_gaps(
             if declared
             else "its newest recorded row has"
         )
-        gaps.append(
+        why = (
             f"backend {name!r} runs at server reasoning effort {got!r}, but "
-            f"{source} {want!r} (#1783). Relaunch the server at {want!r}, or "
-            "measure the other effort under its own backend name."
+            f"{source} {want!r} (#1783)."
+        )
+        client_sends = b.get("client_effort") not in (None, EFFORT_UNSET)
+        if not declared and client_sends and set(clients) == {"opencode"}:
+            logger.warning("%s OpenCode sends its own effort, so the run goes on.", why)
+            continue
+        gaps.append(
+            f"{why} Relaunch the server at {want!r}, or measure the other effort "
+            f"under its own backend name. If {got!r} is right for this backend, "
+            "declare it as server_effort in tasks.toml."
         )
     return gaps
+
+
+def series_ledger(
+    asked: pathlib.Path, server_facts: dict[str, Any] | None
+) -> pathlib.Path:
+    """The ledger that holds this batch's earlier rows, for a dry run too.
+
+    A dry run writes to a scratch file (#703), which has no history. `asked` is
+    `--results` before that redirect.
+    """
+    if asked != RESULTS:
+        return asked
+    if server_facts is None:
+        return RESULTS
+    return remote.results_path(HERE.parents[1], server_facts)
 
 
 def llamacpp_argv(ps_text: str, port: int | str) -> str | None:
@@ -7875,6 +7912,7 @@ def finish_row(
 def main() -> None:
     args = build_parser().parse_args()
     early_stop_off = check_early_stop_args(args)
+    asked_results = args.results
     args.results = dry_run_results(
         args.results, RESULTS, args.dry_run, time.strftime("%Y%m%dT%H%M%S")
     )
@@ -8359,7 +8397,8 @@ def main() -> None:
             logger.warning("dry run: %s", gap)
 
     # #1783: the server runs at the effort this backend's series ran at.
-    if gaps := server_effort_gaps(env_for, backends, results.trials(args.results)):
+    earlier = results.trials(series_ledger(asked_results, server_facts))
+    if gaps := server_effort_gaps(env_for, backends, earlier, clients):
         if not args.dry_run:
             raise SystemExit("\n".join(gaps))
         for gap in gaps:

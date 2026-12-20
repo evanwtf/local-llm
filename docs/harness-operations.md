@@ -129,7 +129,10 @@ Historical multi-client rows stay valid.
   `tasks.toml` decides; without one, the backend's newest recorded row does. A
   recipe's default can change the effort between two launches: on #1745, 93 rows
   at `high` joined 258 rows at `low`. Measure another effort under its own
-  backend name.
+  backend name. `"unset"` is a valid value: the argv names no effort. Limits: an
+  effort set by an environment variable or a chat template is not seen, and a
+  first run with no declaration is not checked. When OpenCode sends the effort
+  (`client_effort`), a change from the recorded row only warns.
 - **A backend states who owns the reasoning effort with `client_effort`.**
   `"unset"`: the server owns it, and the OpenCode entry must send none (#1503).
   `"low"`: the model's `options` in the OpenCode entry must send
