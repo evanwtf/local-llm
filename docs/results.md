@@ -59,7 +59,7 @@ other is telling you something.
 
 ### Cortex-X925-128GB-GB10
 
-*Generated from `hardware/Cortex-X925-128GB-GB10/results.jsonl` — 6520 rows, sha256 b1135db6059e.*
+*Generated from `hardware/Cortex-X925-128GB-GB10/results.jsonl` — 6562 rows, sha256 207bc9bfbc99.*
 
 #### Every stack measured under OpenCode
 
@@ -181,6 +181,7 @@ Excision tasks only; `script-*` excluded because they are a different class.
 | qwen38fnq3nothinkb11642rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.29) | 20/21 | 413s | 1570s | 2.6x | 1.3x | 19.9x |
 | qwen38fnq3nothinkkv8b11827rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.3) | 10/14 | 416s | 1349s | 1.3x | 1.1x | 16.7x |
 | nemotron35boltdflashnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.30) | 19/21 | 436s | 1380s | 1.5x | 1.3x | 34.9x |
+| museglimmer15nvfp4dflashdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.4 uv=0.14.0) | 21/21 | 456s | 882s | 3.5x | 1.3x | 14.8x |
 | qwen3827bsglangdflash2nothink1021dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.4) | 20/20 | 494s | 1094s | 9.0x | 1.9x | 34.6x |
 | nemotron35bolttfnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.32 uv=0.13.1 python=3.14.8 ripgrep=15.2.0) | 20/21 | 497s | 945s | 3.7x | 1.3x | 51.6x |
 | qwen3827bsglangdflash2nothink1017dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.0 uv=0.13.3) | 20/21 | 500s | 1432s | 5.9x | 1.8x | 24.8x |
@@ -190,7 +191,7 @@ Excision tasks only; `script-*` excluded because they are a different class.
 | qwen38fnq3nothinkkv8b11700rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.31) | 12/14 | 639s | 1661s | 1.5x | 1.2x | 19.0x |
 | qwen435ba3bfp8tfmiaainothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.0 uv=0.13.13) | 10/14 | 854s | 1570s | 3.4x | 1.6x | 136.6x |
 
-**Rows here were not all taken under one client.** nemotron35ltf1010c262rcdgx, nemotron35lvllm262rcdgx under 1.19.0; nemotron35ltf1011c262rcdgx, qwen38fnq3nothinkb11642rcdgx under opencode v2.0.29; nemotron35boltdflashnothinkrcdgx, nemotron35supervldflashnothinkrcdgx under opencode v2.0.30; qwen38fnq3nothinkkv8b11700rcdgx under opencode v2.0.31; comet60bnvfp4mtpnothinkrcdgx, nemotron35bolttfnothinkrcdgx, qwen36a3bsglang1017dgx, qwen38fnfp4localnothinkrcdgx under opencode v2.0.32; qwen3827bsglangdflash2nothink1017dgx under opencode v2.1.0; qwen38fnfp4localtfnothinkrcdgx under opencode v2.1.1; qwen36a3bnvfp4vllm032dgx, qwen38fnq3nothinkkv8b11827rcdgx under opencode v2.1.3; qwen3827bnvfp4headsglangdflash2nothink1021dgx, qwen3827bsglangdflash2nothink1021dgx under opencode v2.1.4; qwen435ba3bfp8tfmiaainothinkrcdgx under opencode v2.5.0; the rest under opencode v2.5.1. A comparison across that split also compares the client ([#137](https://github.com/evanwtf/local-llm/issues/137)). No (backend, task) cell here holds both versions, so the client's own effect is unmeasured on this machine — there is nothing to correct for, only a boundary to name. Measured under more than one: qwen36a3bsglang1017dgx (opencode v2.0.32, opencode v2.5.1).
+**Rows here were not all taken under one client.** nemotron35ltf1010c262rcdgx, nemotron35lvllm262rcdgx under 1.19.0; nemotron35ltf1011c262rcdgx, qwen38fnq3nothinkb11642rcdgx under opencode v2.0.29; nemotron35boltdflashnothinkrcdgx, nemotron35supervldflashnothinkrcdgx under opencode v2.0.30; qwen38fnq3nothinkkv8b11700rcdgx under opencode v2.0.31; comet60bnvfp4mtpnothinkrcdgx, nemotron35bolttfnothinkrcdgx, qwen36a3bsglang1017dgx, qwen38fnfp4localnothinkrcdgx under opencode v2.0.32; qwen3827bsglangdflash2nothink1017dgx under opencode v2.1.0; qwen38fnfp4localtfnothinkrcdgx under opencode v2.1.1; qwen36a3bnvfp4vllm032dgx, qwen38fnq3nothinkkv8b11827rcdgx under opencode v2.1.3; qwen3827bnvfp4headsglangdflash2nothink1021dgx, qwen3827bsglangdflash2nothink1021dgx under opencode v2.1.4; qwen435ba3bfp8tfmiaainothinkrcdgx under opencode v2.5.0; museglimmer15nvfp4dflashdgx under opencode v2.6.4; the rest under opencode v2.5.1. A comparison across that split also compares the client ([#137](https://github.com/evanwtf/local-llm/issues/137)). No (backend, task) cell here holds both versions, so the client's own effect is unmeasured on this machine — there is nothing to correct for, only a boundary to name. Measured under more than one: qwen36a3bsglang1017dgx (opencode v2.0.32, opencode v2.5.1).
 
 Seven commits from gmail-archive's history, 60-600 changed lines each. The target repo is public, so a pass may be partly recall; see each row's `replay` record.
 
@@ -222,10 +223,11 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 | qwen38fnq3nothinkkv8b11827rcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.3) | 7/12 | 1/12 | 834s | 1486s | 2.2x | 1.1x | 4.2x |
 | qwen38fnfp4localnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.32 uv=0.13.1 python=3.14.8 ripgrep=15.2.0) | 11/17 | 1/17 | 940s | 1597s | 4.9x | 1.3x | 9.4x |
 | qwen3827bsglangdflash2nothink1017dgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.0 uv=0.13.3) | 16/21 | 0/21 | 946s | 1781s | 4.0x | 2.5x | 9.2x |
+| museglimmer15nvfp4dflashdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.4 uv=0.14.0) | 15/21 | 6/21 | 955s | 1279s | 1.4x | 1.2x | 3.1x |
 | qwen38fnfp4localtfnothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.1.1 uv=0.13.4) | 7/14 | 1/14 | 1150s | 1604s | 2.0x | 1.9x | 5.5x |
 | qwen435ba3bfp8tfmiaainothinkrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.5.0 uv=0.13.13) | 8/14 | 2/14 | 1296s | 1743s | 2.1x | 1.6x | 8.0x |
 
-**Rows here were not all taken under one client.** nemotron35ltf1011c262rcdgx, qwen38fnq3nothinkb11642rcdgx under opencode v2.0.29; nemotron35boltdflashnothinkrcdgx, nemotron35supervldflashnothinkrcdgx under opencode v2.0.30; qwen38fnq3nothinkkv8b11700rcdgx under opencode v2.0.31; comet60bnvfp4mtpnothinkrcdgx, nemotron35bolttfnothinkrcdgx, qwen36a3bsglang1017dgx, qwen38fnfp4localnothinkrcdgx under opencode v2.0.32; qwen3827bsglangdflash2nothink1017dgx under opencode v2.1.0; qwen38fnfp4localtfnothinkrcdgx under opencode v2.1.1; qwen36a3bnvfp4vllm032dgx, qwen38fnq3nothinkkv8b11827rcdgx under opencode v2.1.3; qwen3827bnvfp4headsglangdflash2nothink1021dgx, qwen3827bsglangdflash2nothink1021dgx under opencode v2.1.4; qwen435ba3bfp8tfmiaainothinkrcdgx under opencode v2.5.0; the rest under opencode v2.5.1. A comparison across that split also compares the client ([#137](https://github.com/evanwtf/local-llm/issues/137)). No (backend, task) cell here holds both versions, so the client's own effect is unmeasured on this machine — there is nothing to correct for, only a boundary to name. Measured under more than one: qwen36a3bsglang1017dgx (opencode v2.0.32, opencode v2.5.1).
+**Rows here were not all taken under one client.** nemotron35ltf1011c262rcdgx, qwen38fnq3nothinkb11642rcdgx under opencode v2.0.29; nemotron35boltdflashnothinkrcdgx, nemotron35supervldflashnothinkrcdgx under opencode v2.0.30; qwen38fnq3nothinkkv8b11700rcdgx under opencode v2.0.31; comet60bnvfp4mtpnothinkrcdgx, nemotron35bolttfnothinkrcdgx, qwen36a3bsglang1017dgx, qwen38fnfp4localnothinkrcdgx under opencode v2.0.32; qwen3827bsglangdflash2nothink1017dgx under opencode v2.1.0; qwen38fnfp4localtfnothinkrcdgx under opencode v2.1.1; qwen36a3bnvfp4vllm032dgx, qwen38fnq3nothinkkv8b11827rcdgx under opencode v2.1.3; qwen3827bnvfp4headsglangdflash2nothink1021dgx, qwen3827bsglangdflash2nothink1021dgx under opencode v2.1.4; qwen435ba3bfp8tfmiaainothinkrcdgx under opencode v2.5.0; museglimmer15nvfp4dflashdgx under opencode v2.6.4; the rest under opencode v2.5.1. A comparison across that split also compares the client ([#137](https://github.com/evanwtf/local-llm/issues/137)). No (backend, task) cell here holds both versions, so the client's own effect is unmeasured on this machine — there is nothing to correct for, only a boundary to name. Measured under more than one: qwen36a3bsglang1017dgx (opencode v2.0.32, opencode v2.5.1).
 
 `passed` is the tests the agent could see. **`hidden passed` is tests it never saw**, run only by the oracle, over the trials whose task holds tests out; a dash means none did. Kept apart from the table above so its seven tasks stay comparable.
 
@@ -301,12 +303,12 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 | qwen38fnq3nothinkub2048dgx | 63s |
 | qwen38fnexl3nomtpnothinkdgx | 66s |
 | qwen38fnq3nothinkrcdgx @ Corei3-7100-16GB+image | 69s |
-| museglimmer15nvfp4dflashdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.4 uv=0.14.0) | 70s |
 | qwen38fnq3nothinkkv8dgx | 71s |
 | qwen38fnq3nothinktopkdgx | 71s |
 | qwen36codinggguf | 73s |
 | qwen38fnq3rcdgx @ Corei3-7100-16GB | 73s |
 | qwen38fnq3nothinkdgx | 73s |
+| museglimmer15nvfp4dflashdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.4 uv=0.14.0) | 74s |
 | qwen38fnfp4localrcdgx @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.32 uv=0.13.1 python=3.14.8 ripgrep=15.2.0) | 75s |
 | nemotron3super120bdgx | 75s |
 | qwen3827bnvfp4miaainothinkdgx | 81s |
