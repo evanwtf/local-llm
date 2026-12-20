@@ -539,7 +539,8 @@ def test_read_instance_asks_the_health_route_at_the_server_root():
         return TF_HEALTH
 
     got = remote.read_instance("http://srv:8888/v1", "tensorfold", fetch)
-    assert asked == ["http://srv:8888/health"]
+    # /metrics first, for a start time (#1784); this build has none.
+    assert asked == ["http://srv:8888/metrics", "http://srv:8888/health"]
     assert got == {"engine": "tensorfold", "kind": "counter", "value": 2304}
 
 
@@ -563,7 +564,7 @@ def test_fetch_sends_the_backend_token_when_it_has_one(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     got = remote.read_instance("http://srv:8888/v1", "tensorfold", token="local")
-    assert seen == ["Bearer local"]
+    assert set(seen) == {"Bearer local"}
     assert got == {"engine": "tensorfold", "kind": "counter", "value": 2304}
     remote.read_instance("http://srv:8888/v1", "tensorfold")
     assert seen[-1] is None
@@ -627,7 +628,7 @@ def test_read_instance_falls_back_to_metrics_when_health_has_no_counter():
         return '{"status": "ok"}' if url.endswith("/health") else TF_NATIVE_METRICS
 
     got = remote.read_instance("http://srv:8030/v1", "tensorfold", fetch)
-    assert asked == ["http://srv:8030/health", "http://srv:8030/metrics"]
+    assert asked[-2:] == ["http://srv:8030/health", "http://srv:8030/metrics"]
     assert got == {"engine": "tensorfold", "kind": "counter", "value": 416}
 
 
@@ -863,6 +864,54 @@ def test_hyperflare_uptime_without_timestamp_refuses():
     live = {"engine": "hyperflare", "kind": "uptime", "value": 240.0, "at": 1012.0}
     why = remote.instance_mismatch(saved, live, "hyperflare")
     assert why is not None and "timestamp" in why
+
+
+#: From the live two-Spark DeepSeek 1214 server (TensorFold zig 83b5b7f1),
+#: 2026-12-17 (#1784).
+TF_ZIG_METRICS = """\
+# HELP tensorfold:process_start_time_seconds Unix time the server process started.
+# TYPE tensorfold:process_start_time_seconds gauge
+tensorfold:process_start_time_seconds 1797556663
+tensorfold:requests_started_total 227
+"""
+
+
+def test_tensorfold_zig_yields_its_start_time_before_its_counter():
+    got = remote.read_instance(
+        "http://srv:8888", "tensorfold", lambda url, timeout: TF_ZIG_METRICS
+    )
+    assert got == {"engine": "tensorfold", "kind": "start_time", "value": 1797556663.0}
+
+
+def test_check_instance_refuses_a_tensorfold_restart_that_served_more_requests():
+    """#1784: the counter passes here, because it only grew."""
+    facts = {"backend": "b", "instance": _inst(1797556663.0, "start_time")}
+    backends = {"b": {"engine": "tensorfold", "base_url": "http://srv:8888"}}
+    remote.check_instance(facts, backends, lambda url, timeout: TF_ZIG_METRICS)
+    later = TF_ZIG_METRICS.replace("1797556663", "1797560000").replace("227", "900")
+    with pytest.raises(SystemExit, match="restarted"):
+        remote.check_instance(facts, backends, lambda url, timeout: later)
+
+
+def test_one_failed_request_does_not_lose_the_start_time():
+    """A counter here would refuse a healthy server for its marker's kind."""
+    answers = iter([None, '{"status": "ok"}', TF_ZIG_METRICS + TF_NATIVE_METRICS])
+
+    def fetch(url, timeout):
+        if (text := next(answers)) is None:
+            raise TimeoutError("timed out")
+        return text
+
+    got = remote.read_instance("http://srv:8888", "tensorfold", fetch)
+    assert got == {"engine": "tensorfold", "kind": "start_time", "value": 1797556663.0}
+
+
+def test_check_instance_refuses_when_the_start_time_is_gone():
+    """A start time in the facts and only a counter now: not comparable."""
+    facts = {"backend": "b", "instance": _inst(1797556663.0, "start_time")}
+    backends = {"b": {"engine": "tensorfold", "base_url": "http://srv:8888"}}
+    with pytest.raises(SystemExit, match=r"server_facts\.py again"):
+        remote.check_instance(facts, backends, lambda url, timeout: TF_HEALTH)
 
 
 def test_check_instance_refuses_a_restarted_tensorfold():

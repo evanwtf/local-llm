@@ -427,6 +427,17 @@ INSTANCE_FALLBACKS: dict[str, tuple[str, str]] = {
 }
 
 
+#: A stronger marker that only some builds of an engine export (#1784), asked
+#: first. A counter cannot see a restart once the new server has served as many
+#: requests as the old one; a start time can. TensorFold zig exports
+#: `tensorfold:process_start_time_seconds` (zig/src/server/load_metrics.zig:25
+#: at 83b5b7f1). Builds before that file keep the counter and its weakness:
+#: v0.6.0, v1.1.2, native 1.0.x and 1.1.3, and the Python builds.
+INSTANCE_PREFERRED: dict[str, tuple[str, str]] = {
+    "tensorfold": ("start_time", "/metrics"),
+}
+
+
 def parse_instance(kind: str, text: str) -> float | None:
     """The instance marker in a server's answer, or None if it is unreadable."""
     if kind == "start_time":
@@ -575,8 +586,13 @@ def _uptime(metrics: str) -> float | None:
     return found[0]
 
 
+_START_TIME_NAMES = frozenset(
+    {"process_start_time_seconds", "tensorfold:process_start_time_seconds"}
+)
+
+
 def _start_time(metrics: str) -> float | None:
-    """`process_start_time_seconds` from a Prometheus text page, or None.
+    """The server process's start from a Prometheus text page, or None.
 
     The API server's own start, in Unix seconds: one value per server
     instance, and a new one after a restart. Two values, as a multiprocess
@@ -585,7 +601,7 @@ def _start_time(metrics: str) -> float | None:
     found = []
     for line in metrics.splitlines():
         name, _, value = line.partition(" ")
-        if name.split("{", 1)[0] == "process_start_time_seconds":
+        if name.split("{", 1)[0] in _START_TIME_NAMES:
             try:
                 found.append(float(value.split()[0]))
             except (ValueError, IndexError):
@@ -639,18 +655,39 @@ def read_instance(
             return _fetch(url, timeout, token)
 
     parts = urllib.parse.urlsplit(base_url)
-    url = urllib.parse.urlunsplit((parts.scheme, parts.netloc, route, "", ""))
-    try:
-        value = parse_instance(kind, fetch(url, timeout))
-    except (OSError, urllib.error.URLError, ValueError):
-        value = None
-    fallback = INSTANCE_FALLBACKS.get(engine)
-    if value is None and fallback is not None and fallback[0] == kind:
-        url = urllib.parse.urlunsplit((parts.scheme, parts.netloc, fallback[1], "", ""))
+
+    def page(route: str) -> str:
+        """The route's text, or "" (which holds no marker) if it fails."""
+        url = urllib.parse.urlunsplit((parts.scheme, parts.netloc, route, "", ""))
         try:
-            value = parse_instance(kind, fetch(url, timeout))
+            return fetch(url, timeout)
         except (OSError, urllib.error.URLError, ValueError):
-            value = None
+            return ""
+
+    # One entry per request: the route, and the kinds its page can hold, best
+    # first. The last request reads the preferred kind again, so one failed
+    # request does not turn a start time into a counter and refuse a healthy
+    # server for a marker of another kind.
+    asks = [(route, [kind])]
+    fallback = INSTANCE_FALLBACKS.get(engine)
+    if fallback is not None and fallback[0] == kind:
+        asks.append((fallback[1], [kind]))
+    preferred = INSTANCE_PREFERRED.get(engine)
+    if preferred is not None:
+        for asked_route, kinds in asks:
+            if asked_route == preferred[1]:
+                kinds.insert(0, preferred[0])
+        asks.insert(0, (preferred[1], [preferred[0]]))
+    value = None
+    for asked_route, kinds in asks:
+        text = page(asked_route)
+        for candidate in kinds:
+            value = parse_instance(candidate, text)
+            if value is not None:
+                kind = candidate
+                break
+        if value is not None:
+            break
     record: dict[str, object] = {"engine": engine, "kind": kind, "value": value}
     if kind == "uptime" and value is not None:
         record["at"] = round(time.time() if now is None else now, 3)
@@ -686,7 +723,10 @@ def instance_mismatch(
     if saved.get("kind") != live.get("kind"):
         return (
             f"the server facts record a {saved.get('kind')!r} marker, but {engine} "
-            f"answers with a {live.get('kind')!r} one (#948)"
+            f"answers with a {live.get('kind')!r} one (#948). Bring the checkouts "
+            "on the server and the client to the same commit, run "
+            "scripts/server_facts.py again on the server, and copy the new file "
+            "to the client."
         )
     if saved.get("kind") == "start_time" and live["value"] != saved["value"]:
         return (
