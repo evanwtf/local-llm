@@ -167,8 +167,9 @@ PYTHON_SERVERS = ("vllm", "sglang", "tensorfold")
 
 #: ACE Music's Python processes (#1732): `python -m acemusic.engine`, and the
 #: model workers `python -m acemusic.backend.<...>` that it starts. The workers
-#: hold the memory, and they can outlive the service. The package's other
-#: modules (`acemusic.profile`) are clients, so the package name is not enough.
+#: hold the memory, and they can outlive the service. The package also has
+#: modules that hold no model themselves (`acemusic.profile` starts workers that
+#: match here), so the package name is not enough.
 ACEMUSIC_MODULE = re.compile(r"acemusic\.(engine|backend\..+)")
 
 # The tool shim's script name. The shim is not an inference process, but it

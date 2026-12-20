@@ -254,17 +254,44 @@ def read(host: str = node_image.WORKER_IP, run: Runner | None = None) -> WorkerC
     return claim
 
 
+#: A recorded server below this holds no model. The same bar as
+#: `machine_state.RESIDENT_GIB`; a test pins the two equal.
+RESIDENT_GIB = 8.0
+
+
+def _occupies(claim: Mapping[str, Any]) -> bool:
+    """True for a GPU occupant that no lock explains.
+
+    A record that names a server does not clear it (#1732). The peer file can
+    name an idle Ollama daemon, whose status then reads RUNNING; a model that
+    it loads later counts as the daemon's memory. The run lock is left out:
+    `refusal` has already judged the claim, and this launch may own it.
+    """
+    if claim.get("status") == "UNRECORDED":
+        return True
+    gib = claim.get("resident_gib")
+    return (
+        claim.get("source") != "run-lock"
+        and claim.get("status") == "RUNNING"
+        and isinstance(gib, (int, float))
+        and gib >= RESIDENT_GIB
+    )
+
+
 def _unrecorded_refusal(host: str, state: Mapping[str, Any]) -> str | None:
-    """Refusal when `machine_state.py --json` sees an unrecorded GPU occupant."""
-    unrecorded = [
-        c
-        for c in state.get("claims") or ()
-        if isinstance(c, Mapping) and c.get("status") == "UNRECORDED"
+    """Refusal when `machine_state.py --json` sees a GPU occupant without a lock."""
+    occupants = [
+        c for c in state.get("claims") or () if isinstance(c, Mapping) and _occupies(c)
     ]
-    if not unrecorded:
+    if not occupants:
         return None
+    kind = (
+        "an unrecorded GPU occupant"
+        if any(c.get("status") == "UNRECORDED" for c in occupants)
+        else "a loaded model server that no lock names"
+    )
     parts = []
-    for c in unrecorded:
+    for c in occupants:
         what = scrub(str(c.get("what") or "unknown"))
         pid = c.get("pid")
         gib = c.get("resident_gib")
@@ -276,7 +303,7 @@ def _unrecorded_refusal(host: str, state: Mapping[str, Any]) -> str | None:
         suffix = f" ({', '.join(meta)})" if meta else ""
         parts.append(f"{what}{suffix}")
     return (
-        f"the worker ({host}) has an unrecorded GPU occupant: {', '.join(parts)} "
+        f"the worker ({host}) has {kind}: {', '.join(parts)} "
         f"(#1572). Stop it on the worker or inspect with "
         f"`ssh {host} uv run python scripts/machine_state.py`."
     )

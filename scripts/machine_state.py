@@ -566,15 +566,20 @@ def with_gpu_memory(
 
     A server that descends from another server is part of it, so the two fold
     into the outermost one and their memory adds up. ACE Music splits its model
-    across two workers (8.2 and 5.5 GiB on the GPU, 2026-12-20), and each one
-    can sit under RESIDENT_GIB while the service holds more than it (#1732).
+    across two workers. While it loaded, they held 5.3 and 5.2 GiB on the GPU
+    (2026-12-20): each under RESIDENT_GIB, the service over it (#1732).
     `preflight.check` folds the same way (#565).
+
+    The folded server takes the age of the member that holds the most. A model
+    that an Ollama daemon loaded two minutes ago has held the GPU for two
+    minutes, not for the daemon's three days (#265).
     """
     parents = parents or {}
     servers_ = {p.pid for p in procs}
 
-    def owner(pid: int) -> int | None:
-        """The outermost ancestor of `pid` (or itself) that is a server."""
+    def chain(pid: int) -> tuple[list[int], bool]:
+        """The servers among `pid` and its ancestors, nearest first, and
+        whether the walk ended in a cycle."""
         seen: set[int] = set()
         found: list[int] = []
         at: int | None = pid
@@ -583,11 +588,20 @@ def with_gpu_memory(
                 found.append(at)
             seen.add(at)
             at = parents.get(at)
+        return found, at is not None
+
+    def nearest(pid: int) -> int | None:
+        found, _ = chain(pid)
+        return found[0] if found else None
+
+    def owner(pid: int) -> int | None:
+        """The outermost ancestor of `pid` (or itself) that is a server."""
+        found, cycle = chain(pid)
         if not found:
             return None
-        # `at` is set only for a cycle in the listing, where every member is an
-        # ancestor of every other. One fixed choice keeps the tree counted once.
-        return min(found) if at is not None else found[-1]
+        # In a cycle every member is an ancestor of every other. One fixed
+        # choice keeps the tree counted once.
+        return min(found) if cycle else found[-1]
 
     rss: dict[int, float] = {}
     for p in procs:
@@ -599,8 +613,28 @@ def with_gpu_memory(
         top = owner(pid)
         if top is not None:
             held[top] = held.get(top, 0.0) + gib
+    # Each server's own share, before the fold: its RSS, or the GPU memory of
+    # the processes for which it is the nearest server.
+    share: dict[int, float] = {p.pid: p.rss_gib for p in procs}
+    near: dict[int, float] = {}
+    for pid, gib in gpu.items():
+        server = nearest(pid)
+        if server is not None:
+            near[server] = near.get(server, 0.0) + gib
+    for pid, gib in near.items():
+        share[pid] = max(share[pid], gib)
+    main: dict[int, preflight.Proc] = {}
+    for p in procs:
+        top = owner(p.pid)
+        if top is not None and (top not in main or share[p.pid] > share[main[top].pid]):
+            main[top] = p
     return [
-        dataclasses.replace(p, rss_gib=rss[p.pid], gpu_gib=held.get(p.pid, 0.0))
+        dataclasses.replace(
+            p,
+            rss_gib=rss[p.pid],
+            gpu_gib=held.get(p.pid, 0.0),
+            age_s=main[p.pid].age_s,
+        )
         for p in procs
         if p.pid in rss
     ]

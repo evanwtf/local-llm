@@ -857,6 +857,17 @@ def test_a_worker_that_outlives_its_service_is_still_resident() -> None:
     assert [c.pid for c in ms.unrecorded([], procs)] == [81689, 81691]
 
 
+def test_a_folded_server_has_held_since_its_model_loaded() -> None:
+    """#265: an Ollama daemon is days old, and its model's runner is not."""
+    daemon = dataclasses.replace(proc(10, 0.1, "ollama serve"), age_s=273_600)
+    runner = dataclasses.replace(proc(11, 0.9, "llama-server --port 1"), age_s=120)
+    parents = {11: 10, 10: 1}
+    got = ms.with_gpu_memory([daemon, runner], {11: 19.0}, parents)
+    assert [(p.pid, p.gpu_gib, p.age_s) for p in got] == [(10, 19.0, 120)]
+    idle = ms.with_gpu_memory([daemon], {}, parents)
+    assert idle[0].age_s == 273_600
+
+
 def test_a_cycle_of_servers_is_counted_once() -> None:
     procs = [proc(10, 5.0, "vllm serve a"), proc(11, 5.0, "vllm serve a")]
     got = ms.with_gpu_memory(procs, {11: 3.0}, {10: 11, 11: 10})
