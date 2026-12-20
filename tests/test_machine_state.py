@@ -810,6 +810,59 @@ def test_a_process_outside_the_server_tree_is_not_credited() -> None:
     assert got[0].gpu_gib == 30.0
 
 
+#: The ACE Music service with its models loaded, read off the DGX head on
+#: 2026-12-20 (#1732): `ps` RSS in KiB, `nvidia-smi` memory in MiB, and the
+#: parents. Home paths are shortened and long arguments are cut.
+ACE_PS = """\
+  PID    RSS  ELAPSED COMMAND
+81660 6568 02:54 /opt/u/ace/target/release/acemusic serve --models models --port 23765
+81664 62448 02:54 /opt/u/ace/.venv/bin/python -m acemusic.engine --models /m
+81689 2113784 02:54 /opt/u/ace/.venv/bin/python -m acemusic.backend.pytorch.lm --checkpoint /m/lm
+81691 8659388 02:54 /opt/u/ace/.venv/bin/python -m acemusic.backend.pytorch.worker --dit /m/dit
+82539 3898572 02:43 VLLM::EngineCore
+"""
+ACE_GPU = {81691: 6718 / 1024, 82539: 8440 / 1024}
+ACE_PARENTS = {82539: 81689, 81689: 81664, 81691: 81664, 81664: 81660, 81660: 2212}
+
+
+def test_an_ace_music_service_makes_the_machine_busy(tmp_path) -> None:
+    """#1732: machine_state said FREE while this service held the memory."""
+    procs = ms.with_gpu_memory(preflight.parse_ps(ACE_PS), ACE_GPU, ACE_PARENTS)
+    assert [(p.pid, p.short) for p in procs] == [(81660, "acemusic")]
+    assert procs[0].gpu_gib == pytest.approx(14.80, abs=0.01)
+    got = ms.survey(
+        lock_path=tmp_path / "no-lock.json",
+        peer_path=tmp_path / "no-peer.json",
+        unit_dir=tmp_path / "no-units",
+        procs=procs,
+    )
+    assert got["verdict"] == ms.BUSY
+    assert "acemusic" in got["occupant_line"]
+
+
+def test_workers_under_the_bar_count_as_one_service() -> None:
+    """While the models load, no process held 8 GiB but the service did."""
+    ps = ACE_PS.replace("8659388", "3016744")
+    gpu = {81691: 5369 / 1024, 82539: 5411 / 1024}
+    procs = ms.with_gpu_memory(preflight.parse_ps(ps), gpu, ACE_PARENTS)
+    assert max(gpu.values()) < ms.RESIDENT_GIB
+    assert [c.status for c in ms.unrecorded([], procs)] == [ms.UNRECORDED]
+
+
+def test_a_worker_that_outlives_its_service_is_still_resident() -> None:
+    """A dead service leaves its workers to init; each is then its own server."""
+    lines = [x for x in ACE_PS.splitlines(True) if not x.startswith(("81660", "81664"))]
+    parents = {82539: 81689, 81689: 1, 81691: 1}
+    procs = ms.with_gpu_memory(preflight.parse_ps("".join(lines)), ACE_GPU, parents)
+    assert [c.pid for c in ms.unrecorded([], procs)] == [81689, 81691]
+
+
+def test_a_cycle_of_servers_is_counted_once() -> None:
+    procs = [proc(10, 5.0, "vllm serve a"), proc(11, 5.0, "vllm serve a")]
+    got = ms.with_gpu_memory(procs, {11: 3.0}, {10: 11, 11: 10})
+    assert [(p.pid, p.rss_gib, p.gpu_gib) for p in got] == [(10, 10.0, 3.0)]
+
+
 def test_a_parent_cycle_does_not_hang_the_census() -> None:
     """A pid reused mid-listing can make `ps` report a loop."""
     parents = {11: 12, 12: 11}

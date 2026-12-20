@@ -563,29 +563,47 @@ def with_gpu_memory(
     memory sits in `VLLM::Worker_*`, two levels below the `vllm serve` process
     the census recognises, and without it a serving vLLM read 0.9 GiB and was
     dropped as not resident (#680 finding 20).
+
+    A server that descends from another server is part of it, so the two fold
+    into the outermost one and their memory adds up. ACE Music splits its model
+    across two workers (8.2 and 5.5 GiB on the GPU, 2026-12-20), and each one
+    can sit under RESIDENT_GIB while the service holds more than it (#1732).
+    `preflight.check` folds the same way (#565).
     """
     parents = parents or {}
     servers_ = {p.pid for p in procs}
 
     def owner(pid: int) -> int | None:
-        """The first ancestor of `pid` (or itself) that is a server."""
+        """The outermost ancestor of `pid` (or itself) that is a server."""
         seen: set[int] = set()
-        while pid not in seen:
-            if pid in servers_:
-                return pid
-            seen.add(pid)
-            parent = parents.get(pid)
-            if parent is None:
-                return None
-            pid = parent
-        return None  # a cycle in the listing
+        found: list[int] = []
+        at: int | None = pid
+        while at is not None and at not in seen:
+            if at in servers_:
+                found.append(at)
+            seen.add(at)
+            at = parents.get(at)
+        if not found:
+            return None
+        # `at` is set only for a cycle in the listing, where every member is an
+        # ancestor of every other. One fixed choice keeps the tree counted once.
+        return min(found) if at is not None else found[-1]
 
-    total: dict[int, float] = {}
+    rss: dict[int, float] = {}
+    for p in procs:
+        top = owner(p.pid)
+        if top is not None:
+            rss[top] = rss.get(top, 0.0) + p.rss_gib
+    held: dict[int, float] = {}
     for pid, gib in gpu.items():
         top = owner(pid)
         if top is not None:
-            total[top] = total.get(top, 0.0) + gib
-    return [dataclasses.replace(p, gpu_gib=total.get(p.pid, 0.0)) for p in procs]
+            held[top] = held.get(top, 0.0) + gib
+    return [
+        dataclasses.replace(p, rss_gib=rss[p.pid], gpu_gib=held.get(p.pid, 0.0))
+        for p in procs
+        if p.pid in rss
+    ]
 
 
 def parent_pids(ps_text: str) -> dict[int, int]:

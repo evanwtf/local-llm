@@ -93,6 +93,9 @@ logger = logging.getLogger(__name__)
 # substring counted `cloudflared`, a cargo `build-script-build` in a
 # hyperflare-inference tree, a Python in a Hyperflare venv and `flare download`
 # as servers (#1529 item 2).
+# `acemusic` is the ACE Music service's Rust binary, `acemusic serve` (#1732).
+# It held 25.8 GiB on the DGX head while machine_state said FREE. It is matched
+# by exact name and subcommand, like `flare`: `acemusic run` is a client.
 INFERENCE = (
     "llama-server",
     "ollama",
@@ -104,6 +107,7 @@ INFERENCE = (
     "tf-dsv41-m1",
     "tensorfold-native",
     "flare",
+    "acemusic",
 )
 
 #: The global options of flare's top-level CLI that take a value as the next
@@ -137,13 +141,17 @@ def flare_server(tokens: Sequence[str]) -> bool:
 
 def _marker_matches(marker: str, command: str) -> bool:
     """The executable carries `marker`, by substring; `flare` must be exactly
-    `flare run` (#1529 item 2). Hyperflare's CLI does many jobs; only `run`
-    serves."""
+    `flare run` (#1529 item 2) and `acemusic` exactly `acemusic serve` (#1732).
+    Those two CLIs do many jobs; only one subcommand of each serves."""
     tokens = command.split()
     if not tokens:
         return False
     if marker == "flare":
         return flare_server(tokens)
+    if marker == "acemusic":
+        # `serve` is the first argument: the only global option is `--version`
+        # (src/crates/acemusic/src/args.rs at bcd16f84).
+        return pathlib.PurePath(tokens[0]).name == marker and tokens[1:2] == ["serve"]
     return marker in tokens[0]
 
 
@@ -156,6 +164,12 @@ def _marker_matches(marker: str, command: str) -> bool:
 # `pytest test_vllm_spec.py` stay what they are. Only with the default
 # `INFERENCE` markers: a caller asking for its own list gets only that list.
 PYTHON_SERVERS = ("vllm", "sglang", "tensorfold")
+
+#: ACE Music's Python processes (#1732): `python -m acemusic.engine`, and the
+#: model workers `python -m acemusic.backend.<...>` that it starts. The workers
+#: hold the memory, and they can outlive the service. The package's other
+#: modules (`acemusic.profile`) are clients, so the package name is not enough.
+ACEMUSIC_MODULE = re.compile(r"acemusic\.(engine|backend\..+)")
 
 # The tool shim's script name. The shim is not an inference process, but it
 # knows where the real server lives: its --upstream names the port that a
@@ -532,7 +546,7 @@ def _is_python(executable: str) -> bool:
 
 
 def python_server(command: str) -> str | None:
-    """The `PYTHON_SERVERS` engine this command line runs, else None.
+    """The `PYTHON_SERVERS` engine (or ACE Music) this command runs, else None.
 
     `python3 -m vllm.entrypoints.openai.api_server` is vLLM by its module;
     `/usr/bin/python3 /usr/local/bin/tensorfold serve` is TensorFold by its
@@ -557,7 +571,10 @@ def python_server(command: str) -> str | None:
     if not rest:
         return None
     if rest[0] == "-m":
-        target = rest[1].split(".")[0] if len(rest) > 1 else ""
+        module = rest[1] if len(rest) > 1 else ""
+        if ACEMUSIC_MODULE.fullmatch(module):
+            return "acemusic"
+        target = module.split(".")[0]
     else:
         target = pathlib.PurePath(rest[0]).name
     return target if target in PYTHON_SERVERS else None
