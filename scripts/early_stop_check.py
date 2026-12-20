@@ -10,8 +10,8 @@ operator can stop it by hand when the rule says so.
 The run is the latest one of ``--backend`` in ``--set`` (replay groups the
 replay and hard tasks, as one launch runs both). The leader is
 ``--leader`` if given, else the machine's ``[early_stop.leader]`` pin in
-``tasks.toml``, else the automatic choice on the run's client version
-(``screening.choose_leader``, #1735). The planned tasks are the
+``tasks.toml``, else the automatic choice, on the run's client version when
+there is one (``screening.choose_leader``, #1735). The planned tasks are the
 leader's tasks in that set, and the planned trials ``--trials`` per task.
 
 Exit status: 0 keep going, 3 the rule says stop, 1 no leader or no run.
@@ -82,21 +82,28 @@ def check(
     key, mine = run
     ids = {id(r) for r in mine}
     history = [r for r in rows if id(r) not in ids]
+    version = screening.client_version_of(mine[0])
     pool = screening.leader_pool(history, pinned, suites) if pinned else history
-    family_rows = [r for r in pool if screening._family(r, suites) == family]
-    tasks = sorted({r["task"] for r in family_rows if r.get("client") == client})
+    family_rows = [
+        r
+        for r in pool
+        if screening._family(r, suites) == family and r.get("client") == client
+    ]
+    # The tasks come from the same client version as the leader, when it has
+    # rows there: another version can have run more tasks (#1735).
+    same = [r for r in family_rows if screening.client_version_of(r) == version]
+    tasks = sorted({r["task"] for r in same or family_rows})
     lead, caution = screening.choose_leader(
         history,
         tasks,
         client,
-        screening.client_version_of(mine[0]),
+        version,
         pinned=pinned,
         timeout=timeout,
         suites=suites,
     )
     if lead is None:
-        why = caution or f"no leader ran all {len(tasks)} {family} tasks on {client}"
-        return 1, why
+        return 1, f"no leader ran all {len(tasks)} {family} tasks on {client}"
     stop, reason = screening.should_stop(
         mine, lead, tasks, len(tasks) * trials, timeout
     )

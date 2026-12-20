@@ -1010,6 +1010,8 @@ cannot see."""
 # which on the single Spark was a 2026-09-19 SGLang run at 300.0 s that every
 # current stack tripped in round 1, 10/10 passes included (S3, Bolt, Super VL,
 # 251-792%). The operator chose the current pick instead, 2026-10-16: "s3".
+# A pin applies on every client version (#1735): the run warns when the pin has
+# no run on its own version.
 [early_stop.leader]
 "Cortex-X925-128GB-GB10" = "qwen38fnq3nothinkb11642rcdgx"
 

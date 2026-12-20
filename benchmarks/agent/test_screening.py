@@ -463,27 +463,42 @@ def _two_versions():
     return _on_version(old, "opencode v2.0.32") + _on_version(new, "opencode v2.5.1")
 
 
-def test_the_automatic_leader_is_on_the_runs_own_client_version() -> None:
+def test_the_leader_is_on_the_runs_own_client_version() -> None:
     history = _two_versions()
     # "old" is faster, and the version decides first.
     lead, caution = sc.choose_leader(history, TASKS14, "opencode", "2.5.1")
     assert lead is not None and lead.batch == "new"
+    assert lead.client_version == "2.5.1"
     assert caution is None
-    lead, _ = sc.choose_leader(history, TASKS14, "opencode", "2.0.32")
+    lead, caution = sc.choose_leader(history, TASKS14, "opencode", "2.0.32")
     assert lead is not None and lead.batch == "old"
+    assert caution is None
 
 
-def test_no_leader_on_this_version_means_no_early_stop_and_says_so() -> None:
+def test_a_new_client_version_keeps_the_best_leader_and_says_so() -> None:
+    """A client release must not turn the early stop off."""
     lead, caution = sc.choose_leader(_two_versions(), TASKS14, "opencode", "2.6.4")
-    assert lead is None
-    assert caution is not None and "no leader on opencode 2.6.4" in caution
+    assert lead is not None and lead.batch == "old"
+    assert caution is not None
+    assert "opencode 2.0.32" in caution and "2.6.4" in caution
+
+
+def test_a_run_that_was_cut_short_does_not_replace_a_full_leader() -> None:
+    """The 1214 stack on 2.6.3: its first run stopped at 23 of 42 trials, and
+    it would have become the bar for the next run on 2.6.3."""
+    full = leader_rows(TASKS14, 3, secs=100.0, batch="full")
+    cut = leader_rows(TASKS14, 3, secs=300.0, batch="cut")[:23]
+    history = _on_version(full, "2.5.1") + _on_version(cut, "2.6.3")
+    lead, caution = sc.choose_leader(history, TASKS14, "opencode", "2.6.3")
+    assert lead is not None and (lead.batch, lead.rows) == ("full", 42)
+    assert caution is not None and "2.5.1" in caution
 
 
 def test_an_unrecorded_version_matches_no_version() -> None:
     """Two unknown versions are not the same version."""
     history = leader_rows(TASKS14, 3)  # rows with no client_version
     lead, caution = sc.choose_leader(history, TASKS14, "opencode", sc.UNRECORDED)
-    assert lead is None and caution is not None
+    assert lead is not None and caution is not None
 
 
 def test_an_empty_ledger_has_no_leader_and_no_version_warning() -> None:
@@ -499,13 +514,12 @@ def test_a_pin_prefers_its_run_on_this_client_version() -> None:
     assert caution is None
 
 
-def test_a_pin_on_another_client_version_still_applies_with_a_warning() -> None:
-    """The operator's pin survives a client release; the warning names it."""
+def test_a_pin_is_never_replaced_by_a_run_outside_it() -> None:
     lead, caution = sc.choose_leader(
-        _two_versions(), TASKS14, "opencode", "2.6.4", pinned="old"
+        _two_versions(), TASKS14, "opencode", "2.5.1", pinned="old"
     )
     assert lead is not None and lead.batch == "old"
-    assert caution is not None and "no full run on opencode 2.6.4" in caution
+    assert caution is not None and "2.0.32" in caution
 
 
 def test_the_dgx_default_leader_is_s3() -> None:
