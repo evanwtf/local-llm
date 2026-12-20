@@ -893,6 +893,19 @@ def test_check_instance_refuses_a_tensorfold_restart_that_served_more_requests()
         remote.check_instance(facts, backends, lambda url, timeout: later)
 
 
+def test_one_failed_request_does_not_lose_the_start_time():
+    """A counter here would refuse a healthy server for its marker's kind."""
+    answers = iter([None, '{"status": "ok"}', TF_ZIG_METRICS + TF_NATIVE_METRICS])
+
+    def fetch(url, timeout):
+        if (text := next(answers)) is None:
+            raise TimeoutError("timed out")
+        return text
+
+    got = remote.read_instance("http://srv:8888", "tensorfold", fetch)
+    assert got == {"engine": "tensorfold", "kind": "start_time", "value": 1797556663.0}
+
+
 def test_check_instance_refuses_when_the_start_time_is_gone():
     """A start time in the facts and only a counter now: not comparable."""
     facts = {"backend": "b", "instance": _inst(1797556663.0, "start_time")}
