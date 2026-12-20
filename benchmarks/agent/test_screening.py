@@ -448,6 +448,66 @@ def test_an_unknown_pin_selects_nothing() -> None:
     assert sc.leader_pool(leader_rows(TASKS14, 1), "no-such-stack") == []
 
 
+# --- the leader's client version (#1735) ------------------------------------
+
+
+def _on_version(rows, version):
+    for r in rows:
+        r["client_version"] = version
+    return rows
+
+
+def _two_versions():
+    old = leader_rows(TASKS14, 3, secs=90.0, batch="old")
+    new = leader_rows(TASKS14, 3, secs=100.0, batch="new")
+    return _on_version(old, "opencode v2.0.32") + _on_version(new, "opencode v2.5.1")
+
+
+def test_the_automatic_leader_is_on_the_runs_own_client_version() -> None:
+    history = _two_versions()
+    # "old" is faster, and the version decides first.
+    lead, caution = sc.choose_leader(history, TASKS14, "opencode", "2.5.1")
+    assert lead is not None and lead.batch == "new"
+    assert caution is None
+    lead, _ = sc.choose_leader(history, TASKS14, "opencode", "2.0.32")
+    assert lead is not None and lead.batch == "old"
+
+
+def test_no_leader_on_this_version_means_no_early_stop_and_says_so() -> None:
+    lead, caution = sc.choose_leader(_two_versions(), TASKS14, "opencode", "2.6.4")
+    assert lead is None
+    assert caution is not None and "no leader on opencode 2.6.4" in caution
+
+
+def test_an_unrecorded_version_matches_no_version() -> None:
+    """Two unknown versions are not the same version."""
+    history = leader_rows(TASKS14, 3)  # rows with no client_version
+    lead, caution = sc.choose_leader(history, TASKS14, "opencode", sc.UNRECORDED)
+    assert lead is None and caution is not None
+
+
+def test_an_empty_ledger_has_no_leader_and_no_version_warning() -> None:
+    assert sc.choose_leader([], TASKS14, "opencode", "2.6.4") == (None, None)
+
+
+def test_a_pin_prefers_its_run_on_this_client_version() -> None:
+    history = _two_versions()
+    for r in history:
+        r["backend"] = "s3"
+    lead, caution = sc.choose_leader(history, TASKS14, "opencode", "2.5.1", pinned="s3")
+    assert lead is not None and lead.batch == "new"
+    assert caution is None
+
+
+def test_a_pin_on_another_client_version_still_applies_with_a_warning() -> None:
+    """The operator's pin survives a client release; the warning names it."""
+    lead, caution = sc.choose_leader(
+        _two_versions(), TASKS14, "opencode", "2.6.4", pinned="old"
+    )
+    assert lead is not None and lead.batch == "old"
+    assert caution is not None and "no full run on opencode 2.6.4" in caution
+
+
 def test_the_dgx_default_leader_is_s3() -> None:
     import pathlib
     import tomllib

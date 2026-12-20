@@ -6,9 +6,9 @@ is a primary goal (operator, 2026-09-27). #762's thresholds were settled on
 full 8-9 hours, and the failure rule, applied afterwards, would have fired at
 trial 34 of 42 and at trial 40 of 41.
 
-Two stops, both against the **leader**: the best stack on the same task set and
-client in this machine's ledger (highest pass rate, then the smallest sum of
-per-task medians).
+Two stops, both against the **leader**: the best stack on the same task set,
+client and client version (``choose_leader``) in this machine's ledger (highest
+pass rate, then the smallest sum of per-task medians).
 
 - **Failure stop**, after every trial: ``ceil(0.30 x leader passes)``, with the
   leader's pass rate scaled to this run's planned trials. The operator's
@@ -36,6 +36,7 @@ import datetime
 import json
 import math
 import pathlib
+import re
 import statistics
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -214,6 +215,37 @@ def _row_image(row: Row) -> str | None:
     return image if isinstance(image, str) else None
 
 
+UNRECORDED = "unrecorded"
+_VERSION = re.compile(r"v?(\d+(?:\.\d+)+[0-9A-Za-z.+\-]*)")
+
+
+def normalize_version(raw: str) -> str:
+    """``opencode v2.5.1`` -> ``2.5.1``; a pre-release suffix is kept.
+
+    OpenCode 1.x prints ``1.18.34`` and 2.x prints ``opencode v2.5.1``; both
+    are stored as printed (``results.client_version``). Only the tool name and
+    the ``v`` go: ``2.6.0-beta.1`` stays apart from ``2.6.0``. A string with
+    no version number stays as written.
+    """
+    found = _VERSION.search(raw)
+    return found.group(1) if found else raw.strip()
+
+
+def client_version_of(row: Row) -> str:
+    """The row's client version (``normalize_version``), or ``unrecorded``.
+
+    A row without ``client_version`` falls back to its ``env`` entry for the
+    client.
+    """
+    raw = row.get("client_version")
+    if not (isinstance(raw, str) and raw.strip()):
+        env = row.get("env")
+        raw = env.get(row.get("client", "opencode")) if isinstance(env, dict) else None
+    if not (isinstance(raw, str) and raw.strip()):
+        return UNRECORDED
+    return normalize_version(raw)
+
+
 def leader_pool(
     history: Iterable[Row], selector: str, suites: dict[str, str] | None = None
 ) -> list[Row]:
@@ -280,6 +312,58 @@ def pick_leader(
     if not candidates:
         return None
     return max(candidates, key=lambda c: (c.passes / c.rows, -c.total))
+
+
+def choose_leader(
+    history: Iterable[Row],
+    tasks: Sequence[str],
+    client: str,
+    version: str,
+    *,
+    pinned: str | None = None,
+    exclude_batch: str | None = None,
+    timeout: float = 1800.0,
+    suites: dict[str, str] | None = None,
+    tools_broken: bool | None = None,
+) -> tuple[Leader | None, str | None]:
+    """The early-stop leader for a run on ``client`` ``version``, and a warning.
+
+    The client version moves a stack's time by itself: one stack took 4,358.7 s
+    on OpenCode 2.0.32 and 4,104.4 s on 2.3.2 (#1735). So the automatic leader
+    comes only from rows on this run's own version, as ``screen_stacks.py``
+    ranks. With none, there is no early stop, and the warning says so.
+
+    A pinned leader (``leader_pool``) is the operator's choice, and OpenCode
+    releases often. It also prefers rows on this version, but falls back to its
+    other rows with a warning: dropping it would turn the operator's early stop
+    off at each client release.
+    """
+    rows = list(history)
+    pool = leader_pool(rows, pinned, suites) if pinned else rows
+
+    def pick(candidates: list[Row]) -> Leader | None:
+        return pick_leader(
+            candidates, tasks, client, exclude_batch, timeout, suites, tools_broken
+        )
+
+    known = version != UNRECORDED
+    same = [r for r in pool if known and client_version_of(r) == version]
+    lead = pick(same)
+    if lead is not None:
+        return lead, None
+    other = pick(pool)
+    if other is None:
+        return None, None
+    if pinned:
+        return other, (
+            f"the pinned leader {other.batch} has no full run on {client} {version}; "
+            "its time is from another client version (#1735)"
+        )
+    return None, (
+        f"no leader on {client} {version} ran all {len(tasks)} tasks; "
+        f"{other.batch} did on another client version, which does not compare "
+        "(#1735). --early-stop-leader pins one for this run"
+    )
 
 
 def should_stop(

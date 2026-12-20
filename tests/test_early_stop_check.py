@@ -109,3 +109,21 @@ def test_record_abort_writes_nothing_when_the_run_continues(tmp_path) -> None:
     rows = LEADER + cand([150.0, 150.0])
     status, _ = esc.check(rows, "cand", "replay", SUITES, "lead", abort_path=out)
     assert status == 0 and not out.exists()
+
+
+def test_the_automatic_leader_is_on_the_runs_client_version() -> None:
+    """#1735: without a pin, another client version's leader does not judge."""
+    lead = [{**r, "client_version": "2.0.32"} for r in LEADER]
+    slow = [{**r, "client_version": "2.5.1"} for r in cand([200.0, 200.0])]
+    status, reason = esc.check(lead + slow, "cand", "replay", SUITES, None)
+    assert status == 1 and "no leader on opencode 2.5.1" in reason
+    same = [{**r, "client_version": "2.0.32"} for r in cand([200.0, 200.0])]
+    status, reason = esc.check(lead + same, "cand", "replay", SUITES, None)
+    assert status == esc.STOP and "time stop" in reason
+
+
+def test_a_pinned_leader_on_another_version_judges_with_a_warning() -> None:
+    lead = [{**r, "client_version": "2.0.32"} for r in LEADER]
+    slow = [{**r, "client_version": "2.5.1"} for r in cand([200.0, 200.0])]
+    status, reason = esc.check(lead + slow, "cand", "replay", SUITES, "lead")
+    assert status == esc.STOP and "another client version" in reason

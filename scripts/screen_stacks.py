@@ -46,7 +46,6 @@ import dataclasses
 import datetime
 import logging
 import pathlib
-import re
 import statistics
 import sys
 import tomllib
@@ -132,35 +131,11 @@ def before(rows: Iterable[Row], bound: str) -> list[Row]:
     return _split(rows, bound, "--before")[0]
 
 
-UNRECORDED = "unrecorded"
-_VERSION = re.compile(r"v?(\d+(?:\.\d+)+[0-9A-Za-z.+\-]*)")
-
-
-def normalize_version(raw: str) -> str:
-    """``opencode v2.5.1`` -> ``2.5.1``; a pre-release suffix is kept.
-
-    OpenCode 1.x prints ``1.18.34`` and 2.x prints ``opencode v2.5.1``; both
-    are stored as printed (``results.client_version``). Only the tool name and
-    the ``v`` go: ``2.6.0-beta.1`` stays apart from ``2.6.0``. A string with
-    no version number stays as written.
-    """
-    found = _VERSION.search(raw)
-    return found.group(1) if found else raw.strip()
-
-
-def client_version_of(row: Row) -> str:
-    """The row's client version (``normalize_version``), or ``unrecorded``.
-
-    A row without ``client_version`` falls back to its ``env`` entry for the
-    client.
-    """
-    raw = row.get("client_version")
-    if not (isinstance(raw, str) and raw.strip()):
-        env = row.get("env")
-        raw = env.get(row.get("client", "opencode")) if isinstance(env, dict) else None
-    if not (isinstance(raw, str) and raw.strip()):
-        return UNRECORDED
-    return normalize_version(raw)
+# The run-time early stop groups by the same versions (#1735), so the helpers
+# live in `screening`.
+UNRECORDED = screening.UNRECORDED
+normalize_version = screening.normalize_version
+client_version_of = screening.client_version_of
 
 
 def _version_key(version: str) -> tuple[int, tuple[int, ...], int, str]:

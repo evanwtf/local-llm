@@ -590,8 +590,10 @@ the leader on the same task set and client in the machine's ledger
   reason. Without a leader in the ledger, the run logs that and the stop stays
   off.
 - **The leader** is the machine's `[early_stop.leader]` pin in `tasks.toml`
-  when it has one, else the best pass rate on the same task set and client,
-  then the fastest. `--early-stop-leader` overrides both for one run. A pin
+  when it has one, else the best pass rate on the same task set, client and
+  client version (#1735), then the fastest. With no such leader, the run says
+  so and has no early stop. A pin with no run on this client version still
+  applies, with a warning. `--early-stop-leader` overrides both for one run. A pin
   exists because an unpinned best can be an old run that every current stack
   trips.
 - **A stop on a first run means "check the configuration" before it means

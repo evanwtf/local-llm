@@ -8316,22 +8316,23 @@ def main() -> None:
             pinned = args.early_stop_leader or screening.default_leader(
                 cfg, pathlib.Path(args.results).parent.name
             )
-            pool = (
-                screening.leader_pool(history, pinned, screening.suite_map(cfg))
-                if pinned
-                else history
-            )
-            leaders[client] = screening.pick_leader(
-                pool,
+            # #1735: a leader on this batch's own client version, as each row
+            # will record it.
+            leaders[client], caution = screening.choose_leader(
+                history,
                 task_names,
                 client,
-                args.batch,
-                args.timeout,
+                screening.client_version_of({"client": client, "env": versions}),
+                pinned=pinned,
+                exclude_batch=args.batch,
+                timeout=args.timeout,
                 suites=screening.suite_map(cfg),
                 # #992: a leader from a client whose tools worked like ours.
                 tools_broken=screening.image_tools_broken(preflight.client_image()),
             )
             lead = leaders[client]
+            if caution:
+                logger.warning("early stop for %s: %s", client, caution)
             if lead is None:
                 logger.warning(
                     "early stop OFF for %s: no leader in %s ran all %d tasks (#762)",

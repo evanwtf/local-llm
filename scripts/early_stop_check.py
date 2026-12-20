@@ -10,7 +10,8 @@ operator can stop it by hand when the rule says so.
 The run is the latest one of ``--backend`` in ``--set`` (replay groups the
 replay and hard tasks, as one launch runs both). The leader is
 ``--leader`` if given, else the machine's ``[early_stop.leader]`` pin in
-``tasks.toml``, else the automatic choice. The planned tasks are the
+``tasks.toml``, else the automatic choice on the run's client version
+(``screening.choose_leader``, #1735). The planned tasks are the
 leader's tasks in that set, and the planned trials ``--trials`` per task.
 
 Exit status: 0 keep going, 3 the rule says stop, 1 no leader or no run.
@@ -84,9 +85,18 @@ def check(
     pool = screening.leader_pool(history, pinned, suites) if pinned else history
     family_rows = [r for r in pool if screening._family(r, suites) == family]
     tasks = sorted({r["task"] for r in family_rows if r.get("client") == client})
-    lead = screening.pick_leader(pool, tasks, client, None, timeout, suites=suites)
+    lead, caution = screening.choose_leader(
+        history,
+        tasks,
+        client,
+        screening.client_version_of(mine[0]),
+        pinned=pinned,
+        timeout=timeout,
+        suites=suites,
+    )
     if lead is None:
-        return 1, f"no leader ran all {len(tasks)} {family} tasks on {client}"
+        why = caution or f"no leader ran all {len(tasks)} {family} tasks on {client}"
+        return 1, why
     stop, reason = screening.should_stop(
         mine, lead, tasks, len(tasks) * trials, timeout
     )
@@ -103,7 +113,8 @@ def check(
             first_run=False,
             when=datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         )
-    return (STOP if stop else 0), f"{key}: {len(mine)} rows; {reason}"
+    note = f"; {caution}" if caution else ""
+    return (STOP if stop else 0), f"{key}: {len(mine)} rows; {reason}{note}"
 
 
 def main() -> int:
