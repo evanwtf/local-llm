@@ -566,7 +566,8 @@ download nothing.
    launch at `low`).
 
 **Stage 1: one full run, with the early stop on.** `run.py` stops a run against
-the leader on the same task set and client in the machine's ledger
+the leader on the same task set and client in the machine's ledger, on the
+same client version when there is one
 (`benchmarks/agent/screening.py`):
 
 - **Failure stop**, checked after every trial, from the first: at
@@ -594,6 +595,11 @@ the leader on the same task set and client in the machine's ledger
   then the fastest. `--early-stop-leader` overrides both for one run. A pin
   exists because an unpinned best can be an old run that every current stack
   trips.
+- **The client version** decides between runs of the leader's rank (#1735): a
+  run on this batch's own version leads when it has as many trials as the best
+  run. Otherwise the best run leads, and the log names its version. The stop
+  stays on because OpenCode releases every few days, and because the limit is
+  200% while a version change moved one stack by about 6%.
 - **A stop on a first run means "check the configuration" before it means
   "veto":** the chat template, the reasoning and tool-call parsers, the
   reasoning effort, the context length, the sampler. It becomes a veto only

@@ -7062,6 +7062,61 @@ def _series_run_arg(text: str) -> int:
     return n
 
 
+def batch_leader(
+    cfg: dict[str, Any],
+    args: argparse.Namespace,
+    history: Sequence[dict[str, Any]],
+    task_names: Sequence[str],
+    client: str,
+    versions: Mapping[str, Any],
+) -> screening.Leader | None:
+    """The #762 early-stop leader for one client of this batch, logged.
+
+    ``versions`` is the env that each row of the batch records, so the version
+    compared here is the version that the new rows carry (#1735).
+    """
+    # #762: a leader the operator pinned (the flag, else the machine's default
+    # in tasks.toml) beats the automatic one.
+    pinned = args.early_stop_leader or screening.default_leader(
+        cfg, pathlib.Path(args.results).parent.name
+    )
+    lead, caution = screening.choose_leader(
+        history,
+        task_names,
+        client,
+        screening.client_version_of({"client": client, "env": versions}),
+        pinned=pinned,
+        exclude_batch=args.batch,
+        timeout=args.timeout,
+        suites=screening.suite_map(cfg),
+        # #992: a leader from a client whose tools worked like ours.
+        tools_broken=screening.image_tools_broken(preflight.client_image()),
+    )
+    if lead is None:
+        logger.warning(
+            "early stop OFF for %s: no leader in %s ran all %d tasks (#762)",
+            client,
+            args.results,
+            len(task_names),
+        )
+        return None
+    if caution:
+        logger.warning("early stop for %s: %s", client, caution)
+    planned = len(task_names) * args.trials
+    logger.info(
+        "early stop ON for %s: leader %s passed %d/%d; failure stop at "
+        "%d of %d planned trials, time stop at %.0f%% (#762)",
+        client,
+        lead.batch,
+        lead.passes,
+        lead.rows,
+        screening.failure_threshold(lead.passes, lead.rows, planned),
+        planned,
+        100 * screening.TIME_MULTIPLE,
+    )
+    return lead
+
+
 def is_first_run(
     series_run: int | None,
     history: Sequence[Mapping[str, Any]],
@@ -7434,7 +7489,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="BATCH",
         help="compare against this batch, run key (backend@YYYY-MM-DDTHH:MM) or "
         "backend instead of the automatic leader (the best pass rate on the same "
-        "task set and client, then the fastest). Default: the machine's "
+        "task set and client, then the fastest; on this client version when it has "
+        "a comparable run, #1735). Default: the machine's "
         "[early_stop.leader] entry in tasks.toml, if any (#762).",
     )
     return p
@@ -8311,48 +8367,9 @@ def main() -> None:
     leaders: dict[str, screening.Leader | None] = {}
     if not args.no_early_stop and not args.dry_run:
         for client in clients:
-            # #762: a leader the operator pinned (the flag, else the machine's
-            # default in tasks.toml) beats the automatic one.
-            pinned = args.early_stop_leader or screening.default_leader(
-                cfg, pathlib.Path(args.results).parent.name
+            leaders[client] = batch_leader(
+                cfg, args, history, task_names, client, versions
             )
-            pool = (
-                screening.leader_pool(history, pinned, screening.suite_map(cfg))
-                if pinned
-                else history
-            )
-            leaders[client] = screening.pick_leader(
-                pool,
-                task_names,
-                client,
-                args.batch,
-                args.timeout,
-                suites=screening.suite_map(cfg),
-                # #992: a leader from a client whose tools worked like ours.
-                tools_broken=screening.image_tools_broken(preflight.client_image()),
-            )
-            lead = leaders[client]
-            if lead is None:
-                logger.warning(
-                    "early stop OFF for %s: no leader in %s ran all %d tasks (#762)",
-                    client,
-                    args.results,
-                    len(task_names),
-                )
-            else:
-                logger.info(
-                    "early stop ON for %s: leader %s passed %d/%d; failure stop at "
-                    "%d of %d planned trials, time stop at %.0f%% (#762)",
-                    client,
-                    lead.batch,
-                    lead.passes,
-                    lead.rows,
-                    screening.failure_threshold(
-                        lead.passes, lead.rows, cb_planned_per_backend
-                    ),
-                    cb_planned_per_backend,
-                    100 * screening.TIME_MULTIPLE,
-                )
     for trial in range(1, args.trials + 1):
         # #130: alternate which backend runs first. Throughput declines across
         # a measurement window, so a fixed order penalises whichever backend

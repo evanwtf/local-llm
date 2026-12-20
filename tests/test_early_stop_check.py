@@ -109,3 +109,28 @@ def test_record_abort_writes_nothing_when_the_run_continues(tmp_path) -> None:
     rows = LEADER + cand([150.0, 150.0])
     status, _ = esc.check(rows, "cand", "replay", SUITES, "lead", abort_path=out)
     assert status == 0 and not out.exists()
+
+
+def on_version(rows, version):
+    return [{**r, "client_version": version} for r in rows]
+
+
+def test_a_leader_on_another_version_judges_with_a_warning() -> None:
+    """#1735, with a pin and without one."""
+    rows = on_version(LEADER, "2.0.32") + on_version(cand([200.0, 200.0]), "2.5.1")
+    for pin in ("lead", None):
+        status, reason = esc.check(rows, "cand", "replay", SUITES, pin)
+        assert status == esc.STOP and "time stop" in reason
+        assert "ran on opencode 2.0.32, this run is on 2.5.1" in reason
+
+
+def test_the_task_list_comes_from_the_runs_own_version() -> None:
+    """Another version that ran more tasks must not widen this run's plan: round
+    1 of a task that this run never had would hold the time stop open."""
+    old = on_version(LEADER, "2.0.32")
+    lead = [{**r, "backend": "new-lead"} for r in LEADER if r["task"] == "replay-a"]
+    mine = [r for r in cand([250.0, 250.0]) if r["task"] == "replay-a"]
+    rows = old + on_version(lead, "2.5.1") + on_version(mine, "2.5.1")
+    status, reason = esc.check(rows, "cand", "replay", SUITES, None)
+    assert status == esc.STOP
+    assert "new-lead@" in reason and "250.0%" in reason

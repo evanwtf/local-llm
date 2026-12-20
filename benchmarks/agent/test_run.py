@@ -9,6 +9,7 @@ losing a half-hour trial to a provenance bug is worse.
 
 from __future__ import annotations
 
+import argparse
 import functools
 import inspect
 import io
@@ -4366,6 +4367,68 @@ def test_no_early_stop_with_a_reason_is_accepted() -> None:
         ]
     )
     assert run.check_early_stop_args(args) == "leader baseline for the new pin"
+
+
+def _leader_args(tmp_path, pin=None):
+    return argparse.Namespace(
+        early_stop_leader=pin,
+        results=str(tmp_path / "some-machine" / "results.jsonl"),
+        batch="now",
+        timeout=1800.0,
+        trials=1,
+    )
+
+
+def _leader_row(batch, version, secs):
+    return {
+        "batch": batch,
+        "backend": batch,
+        "client": "opencode",
+        "client_version": version,
+        "task": "t",
+        "trial": 1,
+        "started": "2026-12-01T10:00:00-0500",
+        "passed": True,
+        "wall_seconds": secs,
+        "touched_tests": False,
+    }
+
+
+def test_the_batch_leader_is_chosen_on_the_version_the_rows_will_record(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    """#1735: the call in run.py, with an env shaped as `capture_versions`
+    returns it."""
+    monkeypatch.setattr(preflight, "client_image", lambda: None)
+    history = [
+        _leader_row("old", "opencode v2.0.32", 90.0),
+        _leader_row("new", "opencode v2.5.1", 100.0),
+    ]
+    args = _leader_args(tmp_path)
+
+    def pick(version):
+        env = {"opencode": version, "client": "opencode"}
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            return run.batch_leader({}, args, history, ["t"], "opencode", env)
+
+    lead = pick("opencode v2.5.1")
+    assert lead is not None and lead.batch == "new"
+    assert "this run is on" not in caplog.text
+    lead = pick("opencode v2.6.4")
+    assert lead is not None and lead.batch == "old"
+    assert "this run is on 2.6.4" in caplog.text
+    assert "early stop OFF" not in caplog.text
+
+
+def test_a_batch_with_no_leader_logs_that_the_stop_is_off(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    monkeypatch.setattr(preflight, "client_image", lambda: None)
+    env = {"opencode": "opencode v2.5.1"}
+    args = _leader_args(tmp_path)
+    assert run.batch_leader({}, args, [], ["t"], "opencode", env) is None
+    assert "early stop OFF" in caplog.text
 
 
 def test_the_early_stop_is_on_by_default() -> None:

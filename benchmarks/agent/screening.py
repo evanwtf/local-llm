@@ -8,7 +8,8 @@ trial 34 of 42 and at trial 40 of 41.
 
 Two stops, both against the **leader**: the best stack on the same task set and
 client in this machine's ledger (highest pass rate, then the smallest sum of
-per-task medians).
+per-task medians), on the same client version when there is one
+(``choose_leader``).
 
 - **Failure stop**, after every trial: ``ceil(0.30 x leader passes)``, with the
   leader's pass rate scaled to this run's planned trials. The operator's
@@ -36,6 +37,7 @@ import datetime
 import json
 import math
 import pathlib
+import re
 import statistics
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -78,9 +80,19 @@ class Leader:
     times: dict[tuple[str, int], float] = field(default_factory=dict)
     #: task -> median seconds, for a (task, trial) the leader never ran
     medians: dict[str, float] = field(default_factory=dict)
+    #: The run's client version (``client_version_of``), or several joined by "+".
+    client_version: str = "unrecorded"
 
     def time_for(self, task: str, trial: int) -> float:
         return self.times.get((task, trial), self.medians[task])
+
+    @property
+    def trial_counts(self) -> dict[str, int]:
+        """task -> how many trials of it this run has."""
+        counts: dict[str, int] = {}
+        for task, _ in self.times:
+            counts[task] = counts.get(task, 0) + 1
+        return counts
 
     @property
     def total(self) -> float:
@@ -100,6 +112,7 @@ def leader_from_rows(
         rows=len(rows),
         times=times,
         medians={t: statistics.median(v) for t, v in by_task.items()},
+        client_version="+".join(sorted({client_version_of(r) for r in rows})),
     )
 
 
@@ -214,6 +227,37 @@ def _row_image(row: Row) -> str | None:
     return image if isinstance(image, str) else None
 
 
+UNRECORDED = "unrecorded"
+_VERSION = re.compile(r"v?(\d+(?:\.\d+)+[0-9A-Za-z.+\-]*)")
+
+
+def normalize_version(raw: str) -> str:
+    """``opencode v2.5.1`` -> ``2.5.1``; a pre-release suffix is kept.
+
+    OpenCode 1.x prints ``1.18.34`` and 2.x prints ``opencode v2.5.1``; both
+    are stored as printed (``results.client_version``). Only the tool name and
+    the ``v`` go: ``2.6.0-beta.1`` stays apart from ``2.6.0``. A string with
+    no version number stays as written.
+    """
+    found = _VERSION.search(raw)
+    return found.group(1) if found else raw.strip()
+
+
+def client_version_of(row: Row) -> str:
+    """The row's client version (``normalize_version``), or ``unrecorded``.
+
+    A row without ``client_version`` falls back to its ``env`` entry for the
+    client.
+    """
+    raw = row.get("client_version")
+    if not (isinstance(raw, str) and raw.strip()):
+        env = row.get("env")
+        raw = env.get(row.get("client", "opencode")) if isinstance(env, dict) else None
+    if not (isinstance(raw, str) and raw.strip()):
+        return UNRECORDED
+    return normalize_version(raw)
+
+
 def leader_pool(
     history: Iterable[Row], selector: str, suites: dict[str, str] | None = None
 ) -> list[Row]:
@@ -248,12 +292,16 @@ def pick_leader(
     timeout: float = 1800.0,
     suites: dict[str, str] | None = None,
     tools_broken: bool | None = None,
+    at_least: dict[str, int] | None = None,
 ) -> Leader | None:
     """The best earlier run that ran every one of ``tasks`` on ``client``.
 
     ``tools_broken``, when given, keeps only runs whose client's tools worked
     the same way as this run's (``image_tools_broken``). Without it, the
     cluster judged fixed-client runs against a broken-client leader (#992).
+
+    ``at_least``, when given, maps a task to the fewest trials of it that a run
+    needs (``choose_leader``).
 
     None when no run qualifies; the caller runs without an early stop.
     """
@@ -277,9 +325,69 @@ def pick_leader(
     # 0, which stops a new run after its first trial, a pass included. It is
     # no bar to clear, so it is no leader (code review, 2026-10-05).
     candidates = [c for c in candidates if c.passes > 0]
+    if at_least is not None:
+        candidates = [
+            c
+            for c in candidates
+            if all(c.trial_counts.get(t, 0) >= n for t, n in at_least.items())
+        ]
     if not candidates:
         return None
     return max(candidates, key=lambda c: (c.passes / c.rows, -c.total))
+
+
+def choose_leader(
+    history: Iterable[Row],
+    tasks: Sequence[str],
+    client: str,
+    version: str,
+    *,
+    pinned: str | None = None,
+    exclude_batch: str | None = None,
+    timeout: float = 1800.0,
+    suites: dict[str, str] | None = None,
+    tools_broken: bool | None = None,
+) -> tuple[Leader | None, str | None]:
+    """The early-stop leader for a run on ``client`` ``version``, and a warning.
+
+    The client version moves a stack's time by itself: one stack took 4,358.7 s
+    on OpenCode 2.0.32 and 4,104.4 s on 2.3.2 (#1735). So a run on this run's
+    own version leads, when it has at least as many trials of each task as the
+    best run of all. Without that condition a run that the early stop itself cut
+    short becomes the bar for the next one.
+
+    With no such run, the best one leads anyway and the warning names its
+    version. OpenCode releases every few days. Dropping the leader would turn
+    the stop off after each release, and the stop needs 200% of the leader's
+    time, far more than the 6% that the client moved. The same rule holds for a
+    pinned leader (``leader_pool``), inside the pin's own runs.
+    """
+    rows = list(history)
+    pool = leader_pool(rows, pinned, suites) if pinned else rows
+    best = pick_leader(
+        pool, tasks, client, exclude_batch, timeout, suites, tools_broken
+    )
+    if best is None or (version != UNRECORDED and best.client_version == version):
+        return best, None
+    same = [
+        r for r in pool if version != UNRECORDED and client_version_of(r) == version
+    ]
+    lead = pick_leader(
+        same,
+        tasks,
+        client,
+        exclude_batch,
+        timeout,
+        suites,
+        tools_broken,
+        at_least=best.trial_counts,
+    )
+    if lead is not None:
+        return lead, None
+    return best, (
+        f"leader {best.batch} ran on {client} {best.client_version}, this run is on "
+        f"{version}; no comparable run on {version} exists (#1735)"
+    )
 
 
 def should_stop(
@@ -353,7 +461,12 @@ def write_abort(
         "tasks": list(tasks),
         "trials_done": len(counted),
         "failure_kinds": kinds,
-        "leader": {"batch": leader.batch, "passes": leader.passes, "rows": leader.rows},
+        "leader": {
+            "batch": leader.batch,
+            "passes": leader.passes,
+            "rows": leader.rows,
+            "client_version": leader.client_version,
+        },
         "reason": reason,
         "state": (
             "check the configuration before a veto (first run)"
