@@ -1,0 +1,267 @@
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 2026-12-20T13:44:46Z (08:44:46 EST) | harness 5183450
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   machine: aarch64, ?, 20 cores, 121.7 GiB, NVIDIA GB10, [N/A], confinement bwrap
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] Hugging Face sweep since 2026-12-08T11:44:46Z (290h)
+
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] == Qwen3.8-Flash-Next -- our fastest stack (llama.cpp Q3, and the 112 GB MLX build)
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? rkcth/Qwen3.8-Flash-Next-Radiance-Omni                     2026-12-20T13:05         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/Qwen3.8-Flash-Next-Strata-tt-model                2026-12-20T11:57         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? AXERA-TECH/Qwen3.8-Flash-Next-AX8860-llama.cpp             2026-12-20T11:29         dl=1660
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     taurusduan/Qwen3.8-Flash-Next-DGX-Spark-GGUF               2026-12-20T10:54         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? eval-apply/silvann_tq_D8E4_qwen3.8_flash_next              2026-12-20T10:07         dl=122
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? mlboydaisuke/Qwen3.8-Flash-Next-LiteRT-LM                  2026-12-20T07:00         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Shockem/Qwen3.8-Flash-Next-UD-abliterated-IQ3_XXS-Q8PLE-Ba 2026-12-20T06:01         dl=24112
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Shockem/Qwen3.8-Flash-Next-UD-IQ3_XXS-Q8PLE-Basalt         2026-12-20T06:01         dl=2590
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Shockem/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-Q8PLE-Basalt      2026-12-20T06:01         dl=3449
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Shockem/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-Q8PLE 2026-12-20T06:01         dl=388360
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     jcgamingonlinux/Qwen3.8-Flash-Next-Uncensored-IK3K-Avalon- 2026-12-20T04:19         dl=1846
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Maximilian228/Geode-Qwen3.8-Flash-Next                     2026-12-20T00:16         dl=204
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     mradermacher/Qwen3.8-Flash-Next-Uncensored-i1-GGUF         2026-12-19T22:36         dl=135397
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     mradermacher/Qwen3.8-Flash-Next-Uncensored-GGUF            2026-12-19T18:04         dl=140953
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? peonist-ai/halogen-qwen3.8-flash-next                      2026-12-19T17:15         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? vok-sh/Qwen3.8-Flash-Next-Vok                              2026-12-19T16:33         dl=68
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Bleyn/Qwen3.8-Flash-Next-Gyro-Basalt                       2026-12-19T15:52         dl=6103
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Lumnus/Qwen3.8-Flash-Next-W4A8-AutoRound                   2026-12-19T15:22         dl=141
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? san-digital/Qwen3.8-Flash-Next-DFlash2                     2026-12-19T15:10         dl=1168
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     san-digital/Qwen3.8-Flash-Next-Q4_K-Tokspur-GGUF           2026-12-19T15:10         dl=4742
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? latentport/LPCompact-Qwen3.8-Flash-Next                    2026-12-19T09:24         dl=133
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? latentport/LPCombine-Qwen3.8-Flash-Next                    2026-12-19T09:23         dl=91
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     dad-vibes/Qwen3.8-Flash-Next-GSQ-RCO-Coder-IQ1_M-MTP-rad   2026-12-19T01:03         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? jesdga/Qwen3.8-Flash-Next-Basalt                           2026-12-18T21:16         dl=8083619
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     kusurichan/Huihui-Qwen3.8-Flash-Next-abliterated-EXL3-INT8 2026-12-18T20:54         dl=23
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     DarkKitsune/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S_G8- 2026-12-18T20:35         dl=16096
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? infosave/Qwen3.8-Flash-Next-Fast-Code-cmf                  2026-12-18T19:41         dl=21
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? infosave/Qwen3.8-Flash-Next-hot-cmf                        2026-12-18T19:41         dl=24
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? infosave/Qwen3.8-Flash-Next-cmf                            2026-12-18T19:40         dl=4022
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] == DeepSeek-V4-Flash -- our only independent lineage; ds4 serves it
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? OpenSiOQ/DeepSeek-V4.1-Flash-1214                          2026-12-20T13:42         dl=107
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? soumyarupsarkar/DeepSeek-V4.1-Flash-1214-DERISKED-Penance  2026-12-20T13:37         dl=90
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     jeff2air/DeepSeek-V4.1-Flash-1214-StageC-MXFP8-MXFP4-EXL3- 2026-12-20T13:32         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     jones46/DeepSeek-V4.1-Flash-1214-Obliterated-EXL3-2.80bpw  2026-12-20T13:16         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     74k1/DeepSeek-V4.1-Flash-1214-EXL3-YAQA-ablit              2026-12-20T13:11         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     74k1/DeepSeek-V4.1-Flash-1214-EXL3-YAQA                    2026-12-20T13:11         dl=545
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/DeepSeek-V4.1-Flash-1214-Uncensored-GGUF          2026-12-20T12:55         dl=10566
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Muoniolalusta/DeepSeek-V4.1-Flash-1214-DERISKED-aff        2026-12-20T12:55         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     thundron/DeepSeek-V4.1-Flash-1214-MixedBit-EXL3            2026-12-20T12:54         dl=492
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? cudabenchmarktest/DeepSeek-V4.1-Flash-1214-obliterated     2026-12-20T12:54         dl=1186
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? kigimues/DeepSeek-V4.1-Flash-1214                          2026-12-20T12:52         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Adityayou/DeepSeek-V4.1-Flash-1214                         2026-12-20T12:44         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/DeepSeek-V4.1-Flash-1214-GGUF                     2026-12-20T12:40         dl=18497
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/DeepSeek-V4.1-Flash-1214-Sushi-STQ-1.75bpw        2026-12-20T12:38         dl=31510
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/DeepSeek-V4.1-Flash-1214-Sushi-STQ-2.7bpw         2026-12-20T12:38         dl=8912
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-2xRTX-PRO-6000     2026-12-20T12:35         dl=522
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/DeepSeek-V4.1-Flash-1214-Basalt                   2026-12-20T12:35         dl=85451
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/DeepSeek-V4.1-Flash-1214-NVFP4                    2026-12-20T12:24         dl=240
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/DeepSeek-V4.1-Flash-1214-Uncensored-NVFP4         2026-12-20T12:23         dl=249
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Santhoshsathish94/DeepSeek-V4.1-Flash-1214-HG4-HG2         2026-12-20T12:22         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Harsha001/DeepSeek-V4.1-Flash-1214-Uncensored-1-DGX-StrixH 2026-12-20T11:45         dl=24179
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? omegalyss/DeepSeek-V4.1-Flash-1214                         2026-12-20T11:43         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     NeXtagG/DeepSeek-V4.1-Flash-1214-E128-Code-GGUF            2026-12-20T11:31         dl=212
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Ilya626/DeepSeek-V4.1-Flash-SDFT                           2026-12-20T11:31         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] == GLM-5.3-Flash -- the other non-Qwen on ds4
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? manateelazycat/GLM-5.3-Flash-Native-Thor-TP2               2026-12-20T13:20         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? omegalyss/GLM-5.3-Flash                                    2026-12-20T11:51         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/GLM-5.3-Flash-Strata-tt-model                     2026-12-20T11:33         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     stobinet/Huihui-GLM-5.3-Flash-abliterated-GGUF             2026-12-20T11:10         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     taurusduan/GLM-5.3-Flash-DGX-Spark-GGUF                    2026-12-20T10:48         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Harsha001/GLM-5.3-Flash-Uncensored-StrixHalo-GGUF          2026-12-20T08:43         dl=2012
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? junmo-k/GLM-5.3-Flash-UNCENSORED-JK-oQ3.5h                 2026-12-19T22:59         dl=28
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? vwdubb/GLM-5.3-Flash-Basalt                                2026-12-19T12:21         dl=623
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     sfxnz/GLM-5.3-Flash-EXL3-4bpw                              2026-12-19T11:36         dl=49
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     stealth-model/GLM-5.3-Flash-GGUF                           2026-12-19T05:06         dl=1776
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     jdziat/GLM-5.3-Flash-QTIP-FLUTE-BITCOS-GGUF                2026-12-18T22:29         dl=38
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     palimpsest-ai/GLM-5.3-Flash-palimpsest-CLEAR-FP8           2026-12-18T19:54         dl=2
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? infosave/GLM-5.3-Flash-cmf                                 2026-12-18T19:40         dl=1418
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/GLM-5.3-Flash-speculator.dspark                   2026-12-18T16:53         dl=678
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     RedHatAI/GLM-5.3-Flash-NVFP4                               2026-12-18T15:59         dl=13597
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? ukisai/Swift1.5-GLM-5.3-Flash                              2026-12-18T12:15         dl=421
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     ukisai/Swift-1.5-GLM-5.3-Flash-NVFP4                       2026-12-18T12:15         dl=750
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     ukisai/Swift-1.5-GLM-5.3-Flash-W4A16-AWQ                   2026-12-18T12:15         dl=173
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     ukisai/Swift-1.5-GLM-5.3-Flash-GGUF                        2026-12-18T12:15         dl=75769
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? SJTU-DAI-Sys/GLM-5.3-Flash-DFlux                           2026-12-18T06:48         dl=213
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Jugan1996/GLM-5.3-Flash-WarpBit-v0.7-T2.0                  2026-12-17T10:29         dl=91
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? pb09204048/GLM-5.3-Flash-3layer-TPU                        2026-12-17T05:04         dl=44
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Jugan1996/GLM-5.3-Flash-WarpBit-T1.5                       2026-12-17T05:03         dl=58
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Tileward-Inc/Tileward-GLM-5.3-Flash-TWX4                   2026-12-17T04:34         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Tileward-Inc/Tileward-GLM-5.3-Flash                        2026-12-17T04:34         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? staccs/GLM-5.3-Flash-Qwencoin                              2026-12-17T03:33         dl=221
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? kindlingai/glm-5.3-flash-kfly                              2026-12-17T02:46         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     blauerberg/GLM-5.3-Flash-Uncensored-IQ2_XXS-GGUF           2026-12-17T01:15         dl=1446
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? jedi-95/GLM-5.3-Flash-FP4-Local-FLARE                      2026-12-17T00:48         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     local-inference-lab/GLM-5.3-Flash-NVFP4-MXFP8-CSF-QAD      2026-12-16T22:26         dl=500
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] == Qwen3.6-27B -- the 31 GB 'start here' pick
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/Qwen3.6-27B-GGUF                                  2026-12-20T12:52         dl=17260
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/Qwen3.6-27B-NVFP4                                 2026-12-20T12:13         dl=111
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/Qwen3.6-27B-Tenstorrent-Tensix                    2026-12-20T11:56         dl=42
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? loom-draft/ggml-org-Qwen3.6-27B-loom                       2026-12-20T01:59         dl=41
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? HuSusu/heico-focus-qwen3.6-27b-sft                         2026-12-20T00:43         dl=6
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? loom-draft/DavidAU-Qwen3.6-27B-Fable-Fusion-711-Uncensored 2026-12-19T23:59         dl=150
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     mradermacher/Qwen3.6-27B-Isometry-Terse-i1-GGUF            2026-12-19T23:44         dl=2418
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? jjmm/Qwen3.6-27B-blueteam-v5                               2026-12-19T17:51         dl=369
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? loom-draft/unsloth-Qwen3.6-27B-loom                        2026-12-19T17:43         dl=96
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? jjmm/Qwen3.6-27B-redteam-v5                                2026-12-19T12:05         dl=343
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     mangaba-ai/Mangaba-Qwen3.6-27B-GGUF                        2026-12-19T10:51         dl=319
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     furiosa-ai/Qwen3.6-27B-FP8                                 2026-12-19T08:50         dl=253
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Aparajita1122/builddoctor-ai-qwen3.6-27b-lora              2026-12-19T08:08         dl=29
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? 1bit-MONSTER/qwen3.6-27b-mtp-loom                          2026-12-19T03:32         dl=144
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? 1bit-MONSTER/qwen3.6-27b-loom                              2026-12-19T03:32         dl=106
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? infosave/Qwen3.6-27Bcmf                                    2026-12-18T19:40         dl=740
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Arepse/Qwen3.6-27B-BFLA                                    2026-12-18T09:12         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Sizhe-Chen/Qwen3.6-27B-Thinking-SecOPD                     2026-12-18T05:22         dl=71
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO                      2026-12-18T05:22         dl=174
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign               2026-12-18T05:22         dl=119
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Bond789/kerasops-qwen3.6-27b-lora                          2026-12-16T14:52         dl=24
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? amd/Qwen3.6-27B_gpuep_1.0_gpu_128                          2026-12-16T07:45         dl=156
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-8Bit                 2026-12-15T17:43         dl=35
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? SEML-Lab/sus-honesty-qwen3.6-27b                           2026-12-15T09:23         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] == Ornith-1.5 -- fastest measured backend
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/Ornith-1.5-35B-A3B-GGUF                           2026-12-20T12:57         dl=1919
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/Ornith-1.5-9B-GGUF                                2026-12-20T12:40         dl=18290
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? loom-draft/ornith-ai-Ornith-1.5-9B-loom                    2026-12-20T12:36         dl=108
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? loom-draft/ornith-ai-Ornith-1.5-35B-A3B-loom               2026-12-20T12:35         dl=100
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/Ornith-1.5-35B-A3B-NVFP4                          2026-12-20T12:11         dl=129
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/Ornith-1.5-9B-NVFP4                               2026-12-20T12:07         dl=158
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/Ornith-1.5-9B-Tenstorrent-Tensix                  2026-12-20T11:45         dl=83
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/Ornith-1.5-35B-A3B-Tenstorrent-Tensix             2026-12-20T11:45         dl=60
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? loom-draft/OBLITERATUS-Ornith-1.5-9B-OBLITERATED-loom      2026-12-20T11:34         dl=244
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? 1bit-MONSTER/ornith-1.5-9b-loom                            2026-12-20T10:03         dl=164
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? loom-draft/mradermacher-Ornith-1.5-9B-uncensored-loom      2026-12-20T09:01         dl=157
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? loom-draft/mradermacher-Cyber-Ornith-1.5-9B-OBLITERATED-i1 2026-12-20T07:29         dl=194
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? FastFlowLM/Ornith-1.5-9B-DFlash-NPU2                       2026-12-19T17:16         dl=50
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? vok-sh/Ornith-1.5-9B-Vok-Q4                                2026-12-19T16:33         dl=163
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? SpiritKing/VISION-Ornith-1.5-9B-Mature                     2026-12-19T16:14         dl=23
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? SpiritKing/VISION-Ornith-1.5-9B                            2026-12-19T15:55         dl=695
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     oneiron-dev/Ornith-1.5-9B-DFlash2-GGUF                     2026-12-19T13:45         dl=1236
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     oneiron-dev/Ornith-1.5-35B-A3B-DFlash2-GGUF                2026-12-19T13:40         dl=2331
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     SpiritKing/VISION-Ornith-1.5-9B-Mature-GGUF                2026-12-19T12:02         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? FastFlowLM/Ornith-1.5-9B-NPU2                              2026-12-19T10:48         dl=79
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     lEGlGnoml/Ornith-1.5-122B-NVFP4-Basalt                     2026-12-18T22:05         dl=79
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] == gemma-4-26b -- the MLX Fast leaderboard model; measured 11/11
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Koshkasa/RPBizkit-Gemma4-v2-26B-A4B-basalt                 2026-12-20T13:16         dl=6072
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     hletrd/gemma-4-26B-A4B-it-Uncensored-GGUF                  2026-12-20T12:52         dl=1920
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/gemma-4-26B-A4B-GGUF                              2026-12-20T12:52         dl=9519
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/gemma-4-26B-A4B-it-GGUF                           2026-12-20T12:39         dl=24847
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     hletrd/gemma-4-26B-A4B-it-Uncensored-NVFP4                 2026-12-20T12:20         dl=35
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/gemma-4-26B-A4B-it-NVFP4                          2026-12-20T12:11         dl=126
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/gemma-4-26B-A4B-it-tt-model                       2026-12-20T12:09         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/gemma-4-26B-A4B-it-qat-q4_0-unquantized-Tenstorre 2026-12-20T12:06         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/gemma-4-26B-A4B-it-Tenstorrent-Tensix             2026-12-20T12:06         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/gemma-4-26B-A4B-Tenstorrent-Tensix                2026-12-20T12:06         dl=129
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     BaireDon/gemma-4-26B-A4B-it-QB-RoleMix-GGUF                2026-12-20T12:02         dl=1326
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     sophiloop/gemma-4-26B-A4B-it-GGUF                          2026-12-20T11:30         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? exa-quants/Gemma-4-26B-A4B-IT-Uncensored-oQ4e-mtp          2026-12-20T09:41         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? exa-quants/Gemma-4-26B-A4B-IT-Uncensored-oQ6e-mtp          2026-12-20T09:39         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? exa-quants/Gemma-4-26B-A4B-IT-Uncensored-oQ8e-mtp          2026-12-20T09:38         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? limoXD/Kobun-Waka-Gemma4-26B-A4B-LoRA                      2026-12-20T08:58         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? loom-draft/mradermacher-gemma-4-26B-A4B-it-ultra-uncensore 2026-12-20T08:18         dl=143
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     flintglass/Gemma-4-26B-A4B-PrismHelm-GGUF                  2026-12-20T07:22         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? flintglass/Gemma-4-26B-A4B-PrismHelm                       2026-12-20T07:20         dl=0
+2026-12-20T08:44:46-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] == gemma-4-31b -- the Google-lineage backend, measured 12/12
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     mradermacher/gemma-4-31B-it-faithful-i1-GGUF               2026-12-20T13:41         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     mradermacher/chechen-gemma4-31b-v15-GGUF                   2026-12-20T13:08         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     mradermacher/gemma-4-31B-it-faithful-GGUF                  2026-12-20T13:00         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     hletrd/gemma-4-31B-it-Uncensored-GGUF                      2026-12-20T12:42         dl=3390
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/gemma-4-31B-it-GGUF                               2026-12-20T12:38         dl=26596
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     hletrd/gemma-4-31B-it-Uncensored-NVFP4                     2026-12-20T12:20         dl=34
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/gemma-4-31B-it-NVFP4                              2026-12-20T12:12         dl=118
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/gemma-4-31B-it-tt-model                           2026-12-20T12:07         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/gemma-4-31B-it-qat-q4_0-unquantized-Tenstorrent-T 2026-12-20T12:07         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/gemma-4-31B-it-Tenstorrent-Tensix                 2026-12-20T12:07         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/gemma-4-31B-Tenstorrent-Tensix                    2026-12-20T12:06         dl=59
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/gemma-4-31B-GGUF                                  2026-12-20T12:06         dl=21564
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? r0wdrunner/chechen-gemma4-31b-v15                          2026-12-20T11:46         dl=2
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? OSMIA/OSM-IA-gemma-4-31B-it                                2026-12-20T11:21         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     yhavinga/gemma-4-31b-it-en-nl-grpo-GGUF                    2026-12-20T10:59         dl=934
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? yhavinga/gemma-4-31b-it-en-nl-grpo-lora                    2026-12-20T10:59         dl=53
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     yhavinga/gemma-4-31b-it-en-nl-GGUF                         2026-12-20T10:59         dl=1000
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? yhavinga/gemma-4-31b-it-en-nl-lora                         2026-12-20T10:59         dl=52
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] == nvidia -- NVIDIA's own HF org: Nemotron, NVFP4/FP8 builds, DGX-loadable
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Nemotron-Labs-Cascade-3-30B-A3B                     2026-12-19T00:12         dl=4868
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Cosmos3-H-Dreams                                    2026-12-18T20:12         dl=14320
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Alpamayo2-Edge-Robotics                             2026-12-18T02:28         dl=3994
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     nvidia/Qwen4-35B-A3B-NVFP4                                 2026-12-17T18:49         dl=10551
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16                2026-12-17T14:42         dl=6403
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4               2026-12-17T14:41         dl=3690
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Nemotron-Labs-Sigma-distill-spec-8B                 2026-12-16T23:14         dl=2835
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Nemotron-Labs-Sigma-distill-spec-3B                 2026-12-16T23:14         dl=3199
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Alpamayo2-Edge-DFlash2                              2026-12-16T22:32         dl=602
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Qwen3.8-Flash-Next-FP4-Local                        2026-12-16T21:29         dl=33791
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Kumo-Tabular                                        2026-12-16T16:04         dl=983239
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/NV-ReaSyn-142M-v3                                   2026-12-15T22:51         dl=163
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/EgoHand-v2-EA                                       2026-12-15T19:11         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Cosmos3-Edge                                        2026-12-15T03:05         dl=36279
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Cosmos3-Super-Image2Video                           2026-12-15T03:05         dl=4789
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Cosmos3-Super-Text2Image                            2026-12-15T03:05         dl=2604
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Cosmos3-Super                                       2026-12-15T03:05         dl=37792
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Cosmos3-Nano                                        2026-12-15T03:04         dl=50978
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-SoloSpec      2026-12-14T22:17         dl=402
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     nvidia/diffusiongemma-26B-A4B-it-NVFP4-SoloSpec            2026-12-14T22:17         dl=360
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Qwen3.8-27B-SoloSpec                                2026-12-14T22:17         dl=914
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     nvidia/Qwen3.8-27B-NVFP4-QAD                               2026-12-14T02:48         dl=11495
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/scenefields                                         2026-12-12T21:00         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Halos-Safety-Reasoner                               2026-12-12T18:26         dl=3027
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     nvidia/Amazon-FMR-Ergo-NVFP4                               2026-12-11T20:37         dl=446
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/NV-KERMT-70M-v2-1                                   2026-12-11T19:22         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Nemotron-3.5-Parse                                  2026-12-11T04:07         dl=23440
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Alpamayo-R1-10B                                     2026-12-11T00:00         dl=11389
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? nvidia/Alpamayo-1.5-10B                                    2026-12-10T23:59         dl=15112
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     nvidia/MiniMax-H3-NVFP4                                    2026-12-10T00:37         dl=1
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] == Nemotron -- NVIDIA's Nemotron lineage; NVFP4/FP8 for Blackwell
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? yoavgurarieh/fb-nemotron3-nano-misc                        2026-12-20T13:04         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/NVIDIA-Nemotron-3-Nano-30B-A3B-GGUF               2026-12-20T12:57         dl=2041
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF        2026-12-20T12:53         dl=1756
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     samurai-hps/Nemotron-3.5-Bolt-74B-Derisked-NVFP4-LiLiCorr- 2026-12-20T12:50         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4              2026-12-20T12:26         dl=238
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/Nemotron-3-Nano-4B-GGUF                           2026-12-20T12:22         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4       2026-12-20T12:06         dl=162
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     neronain/Nemotron-3.5-Bolt-74B-TH-Sec-NVFP4                2026-12-20T11:56         dl=27
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/Nemotron-Labs-Cascade-3-30B-A3B-NVFP4             2026-12-20T11:54         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     Xylolabs/Nemotron-Labs-Cascade-3-30B-A3B-GGUF              2026-12-20T11:54         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Danielkgr/Nemotron-Labs-Cascade-3-30B-A3B-Abliterated-Radi 2026-12-20T11:45         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/Nemotron-Labs-Cascade-3-30B-A3B-Tenstorrent-Tensi 2026-12-20T11:44         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/Nemotron-3-Nano-30B-A3B-tt-model                  2026-12-20T11:44         dl=0
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? Xylolabs/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Tenstorrent 2026-12-20T11:42         dl=50
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] == RedHatAI -- Red Hat's FP8/NVFP4 requants of the NVIDIA models, built for vLLM
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     RedHatAI/Ergo-NVFP4                                        2026-12-18T20:15         dl=631
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Muse-Spark-Open-816B-A42B-speculator.dflash2      2026-12-18T16:54         dl=602
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Kimi-K3-speculator.dspark                         2026-12-18T16:54         dl=420
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-speculator.dfla 2026-12-18T16:54         dl=91
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/DeepSeek-V4-Flash-speculator.dflash               2026-12-18T16:53         dl=145
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Qwen3-30B-A3B-speculator.eagle3                   2026-12-18T16:53         dl=174
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Qwen3-8B-Thinking-speculator.eagle3               2026-12-18T16:53         dl=198
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/GLM-5.3-Flash-speculator.dspark                   2026-12-18T16:53         dl=678
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Qwen3.8-27B-speculator.dflash2                    2026-12-18T16:53         dl=1999
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]     RedHatAI/Inkling-2-Mini-speculator.dflash2-FP8             2026-12-18T16:53         dl=1454
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Inkling-2-Mini-speculator.dflash2                 2026-12-18T16:53         dl=1839
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/GLM-5.3-speculator.dflash2                        2026-12-18T16:53         dl=1259
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B.dspark     2026-12-18T16:53         dl=293
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/gemma-4-31B-it-speculator.dflash2                 2026-12-18T16:53         dl=847
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Qwen3.8-27B-speculator.dspark                     2026-12-18T16:53         dl=4569
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/GLM-5.3-speculator.dspark                         2026-12-18T16:53         dl=736
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Qwen3-4B-speculator.dflash2                       2026-12-18T16:53         dl=332
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Qwen3-4B-speculator.dspark                        2026-12-18T16:53         dl=216
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Mistral-Small-4-119B-2603.dflash                  2026-12-18T16:53         dl=92
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Qwen3.6-35B-A3B-speculator.dspark                 2026-12-18T16:52         dl=1485
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Mistral-Small-4-119B-2603-speculator.dspark       2026-12-18T16:52         dl=179
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/gemma-4-31B-it-speculator.dspark                  2026-12-18T16:52         dl=671
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/NVIDIA-Nemotron-3-Super-120B-A12B-speculator.dfla 2026-12-18T16:52         dl=132
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Mellum2-12B-A2.5B-Thinking-speculator.dflash      2026-12-18T16:52         dl=71
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Qwen3-8B-speculator.peagle                        2026-12-18T16:52         dl=126
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/gemma-4-31B-it-speculator.dflash                  2026-12-18T16:52         dl=401
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Qwen3-VL-235B-A22B-Instruct-speculator.eagle3     2026-12-18T16:52         dl=59
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Qwen3-235B-A22B-Thinking-2507-speculator.eagle3   2026-12-18T16:52         dl=52
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Qwen3-235B-A22B-speculator.eagle3                 2026-12-18T16:52         dl=72
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a]   ? RedHatAI/Llama-4-Maverick-17B-128E-Instruct-speculator.eag 2026-12-18T16:52         dl=57
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 61 result(s) hidden as unloadable on gb10 (mlx, rocm, exl2). Re-run with --all to see them.
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] 
+Legend:  (blank) loads here   ? unclassified, check it   x hidden
+2026-12-20T08:44:47-0500 INFO [5183450@Cortex-X925-GB10 none pld=n/a] log: logs/sweeps/hf-sweep-Cortex-X925-GB10-20261220T134446Z.log

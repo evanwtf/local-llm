@@ -21,6 +21,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
+import machine_state
 import worker_claim
 
 HOST = "10.0.0.2"
@@ -505,6 +506,42 @@ def test_refusal_catches_unrecorded_gpu_server_when_lock_is_free() -> None:
     assert "unrecorded GPU occupant" in why
     assert "vllm (pid 12345, 74.2 GiB)" in why
     assert "#1572" in why
+
+
+def recorded_server(gib: float, source: str = "peer-status") -> FakeSsh:
+    """A free lock, and a live server that a record already names."""
+    claim = {
+        "source": source,
+        "what": "ollama",
+        "pid": 161930,
+        "status": "RUNNING",
+        "resident_gib": gib,
+    }
+    state = {"verdict": "BUSY", "why": "ollama (running)", "claims": [claim]}
+    return FakeSsh(
+        0, f"{json.dumps(FREE)}\n{worker_claim.STATE_MARKER}\n{json.dumps(state)}\n"
+    )
+
+
+def test_a_recorded_daemon_that_loaded_a_model_refuses() -> None:
+    """#1732: the peer file named Ollama while it was idle. Its runner's memory
+    now counts as the daemon's, so no claim reads UNRECORDED."""
+    why = worker_claim.refusal(HOST, run=recorded_server(19.0))
+    assert why is not None
+    assert "ollama (pid 161930, 19.0 GiB)" in why
+    assert "unrecorded" not in why
+
+
+def test_a_recorded_idle_daemon_does_not_refuse() -> None:
+    assert worker_claim.refusal(HOST, run=recorded_server(0.1)) is None
+
+
+def test_a_running_lock_is_judged_by_the_claim_and_not_here() -> None:
+    assert worker_claim.refusal(HOST, run=recorded_server(19.0, "run-lock")) is None
+
+
+def test_the_resident_bar_is_machine_states() -> None:
+    assert worker_claim.RESIDENT_GIB == machine_state.RESIDENT_GIB
 
 
 def test_refusal_allows_own_claim_when_machine_state_shows_no_unrecorded() -> None:
