@@ -6049,6 +6049,8 @@ topology = "remote"
 # TensorFold serves no /v1/messages; OpenCode-only (#798).
 smoke_protocol = "openai"
 recipe_dir = "~/miaai-dsv41-1017"
+# #1783: the recipe defaults to high. run.py refuses any other effort here.
+server_effort = "low"
 
 # #930 (operator 2026-10-27: "Yes"): bertholomus's two-node TensorFold build of
 # DeepSeek-V4.1-Flash-1017, its own 2.5 bpw EXL3 pack. Engine

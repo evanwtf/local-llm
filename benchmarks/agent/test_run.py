@@ -4369,6 +4369,64 @@ def test_no_early_stop_with_a_reason_is_accepted() -> None:
     assert run.check_early_stop_args(args) == "leader baseline for the new pin"
 
 
+# --- #1783: the effort in the server's own argv ------------------------------
+
+LOW = "serve --parallel 4 --reasoning-effort low"
+HIGH = "serve --parallel 4 --reasoning-effort high"
+
+
+def _effort_row(argv, **extra):
+    return {"backend": "b", "env": {"server_argv": argv}, **extra}
+
+
+@pytest.mark.parametrize(
+    ("argv", "effort"),
+    [
+        (LOW, "low"),
+        ("serve --reasoning-effort=high", "high"),
+        (
+            """serve --default-chat-template-kwargs '{"reasoning_effort":"low"}'""",
+            "low",
+        ),
+        (r"serve --x {\"reasoning_effort\": \"low\"}", "low"),
+        ("serve --reasoning-parser deepseek", "unset"),
+    ],
+)
+def test_the_effort_is_read_from_the_server_argv(argv, effort) -> None:
+    assert run.argv_effort(argv) == effort
+
+
+def test_a_server_at_another_effort_than_declared_is_refused() -> None:
+    backends = {"b": {"server_effort": "low"}}
+    # The newest rows ran at high by mistake: the declaration still decides.
+    history = [_effort_row(LOW), _effort_row(HIGH)]
+    assert run.server_effort_gaps({"b": {"server_argv": LOW}}, backends, history) == []
+    for argv in (HIGH, "serve --parallel 4"):
+        (gap,) = run.server_effort_gaps({"b": {"server_argv": argv}}, backends, history)
+        assert "server_effort 'low'" in gap and "'b'" in gap
+
+
+def test_without_a_declaration_the_newest_recorded_row_decides() -> None:
+    history = [_effort_row(LOW), _effort_row(HIGH, excluded=True)]
+    (gap,) = run.server_effort_gaps({"b": {"server_argv": HIGH}}, {"b": {}}, history)
+    assert "newest recorded row has 'low'" in gap
+    assert run.server_effort_gaps({"b": {"server_argv": LOW}}, {"b": {}}, history) == []
+
+
+def test_a_first_run_or_a_row_with_no_argv_is_not_refused() -> None:
+    other = [{**_effort_row(LOW), "backend": "other"}, {"backend": "b", "env": None}]
+    assert run.server_effort_gaps({"b": {"server_argv": HIGH}}, {"b": {}}, other) == []
+    history = [_effort_row(LOW)]
+    assert run.server_effort_gaps({"b": {}}, {"b": {}}, history) == []
+
+
+def test_the_1214_backend_declares_low() -> None:
+    """The recipe defaults to high, and 93 rows ran at it (#1745)."""
+    cfg = tomllib.loads((HERE / "tasks.toml").read_text())
+    spec = cfg["backend"]["dsv41f1214v3tfmiaaidual2xrc"]
+    assert spec["server_effort"] == "low"
+
+
 def _leader_args(tmp_path, pin=None):
     return argparse.Namespace(
         early_stop_leader=pin,

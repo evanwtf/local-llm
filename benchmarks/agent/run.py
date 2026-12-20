@@ -2001,6 +2001,66 @@ def argv_gaps(
     return gaps
 
 
+#: The reasoning effort in a server's argv: `--reasoning-effort low`, and
+#: `{"reasoning_effort":"low"}` inside `--default-chat-template-kwargs`.
+_ARGV_EFFORT = re.compile(r"""reasoning[-_]effort[\\"'=:\s]+([a-z]+)""", re.IGNORECASE)
+
+#: What `argv_effort` returns for an argv that names no effort: the server then
+#: runs its own default.
+EFFORT_UNSET = "unset"
+
+
+def argv_effort(argv: str) -> str:
+    """The reasoning effort a server argv sets, or `EFFORT_UNSET` (#1783)."""
+    found = {m.lower() for m in _ARGV_EFFORT.findall(argv)}
+    return "+".join(sorted(found)) or EFFORT_UNSET
+
+
+def server_effort_gaps(
+    env_for: Mapping[str, Mapping[str, Any]],
+    backends: Mapping[str, Mapping[str, Any]],
+    history: Iterable[dict[str, Any]],
+) -> list[str]:
+    """The refusals for a server whose reasoning effort is the wrong one (#1783).
+
+    A recipe's default can change the effort between two launches, and the rows
+    then join the old series under the same name. On #1745, 93 rows at `high`
+    joined 258 rows at `low`, and the verdict blamed the recipe and the client.
+
+    A backend's `server_effort` in tasks.toml decides. Without one, the newest
+    row of the backend that records an argv does. A server with no recorded
+    argv is `argv_gaps`' case, not this one.
+    """
+    recorded: dict[str, str] = {}
+    for row in history:
+        name = row.get("backend")
+        argv = (row.get("env") or {}).get("server_argv")
+        # The ledger is append-only, so the last row seen is the newest.
+        if name in backends and argv and not results.is_excluded(row):
+            recorded[str(name)] = argv_effort(str(argv))
+    gaps = []
+    for name, b in backends.items():
+        argv = env_for[name].get("server_argv")
+        if not argv:
+            continue
+        got = argv_effort(str(argv))
+        declared = b.get("server_effort")
+        want = declared or recorded.get(name)
+        if want is None or got == want:
+            continue
+        source = (
+            "tasks.toml declares server_effort"
+            if declared
+            else "its newest recorded row has"
+        )
+        gaps.append(
+            f"backend {name!r} runs at server reasoning effort {got!r}, but "
+            f"{source} {want!r} (#1783). Relaunch the server at {want!r}, or "
+            "measure the other effort under its own backend name."
+        )
+    return gaps
+
+
 def llamacpp_argv(ps_text: str, port: int | str) -> str | None:
     """The argv of the llama-server listening on `port`, or None (#213).
 
@@ -8293,6 +8353,13 @@ def main() -> None:
     # #213: a row carries the server's launch argv or says why it has none. A
     # dry run writes its rows elsewhere, so it warns instead of refusing.
     if gaps := argv_gaps(env_for, backends, args.no_argv_reason):
+        if not args.dry_run:
+            raise SystemExit("\n".join(gaps))
+        for gap in gaps:
+            logger.warning("dry run: %s", gap)
+
+    # #1783: the server runs at the effort this backend's series ran at.
+    if gaps := server_effort_gaps(env_for, backends, results.trials(args.results)):
         if not args.dry_run:
             raise SystemExit("\n".join(gaps))
         for gap in gaps:
