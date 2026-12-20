@@ -4369,6 +4369,103 @@ def test_no_early_stop_with_a_reason_is_accepted() -> None:
     assert run.check_early_stop_args(args) == "leader baseline for the new pin"
 
 
+# --- #1783: the effort in the server's own argv ------------------------------
+
+LOW = "serve --parallel 4 --reasoning-effort low"
+HIGH = "serve --parallel 4 --reasoning-effort high"
+
+
+def _effort_row(argv, **extra):
+    return {"backend": "b", "env": {"server_argv": argv}, **extra}
+
+
+def _gaps(env_for, backends, history, clients=("opencode",)):
+    return run.server_effort_gaps(env_for, backends, history, clients)
+
+
+@pytest.mark.parametrize(
+    ("argv", "effort"),
+    [
+        (LOW, "low"),
+        ("serve --reasoning-effort=high", "high"),
+        (
+            """serve --default-chat-template-kwargs '{"reasoning_effort":"low"}'""",
+            "low",
+        ),
+        (r"serve --x {\"reasoning_effort\": \"low\"}", "low"),
+        ("""serve --x '{"reasoning_effort":"no_think"}'""", "no_think"),
+        ("serve --reasoning-effort 0.9", "0.9"),
+        ("serve --reasoning-parser deepseek", "unset"),
+    ],
+)
+def test_the_effort_is_read_from_the_server_argv(argv, effort) -> None:
+    assert run.argv_effort(argv) == effort
+
+
+def test_a_server_at_another_effort_than_declared_is_refused() -> None:
+    backends = {"b": {"server_effort": "low"}}
+    # The newest rows ran at high by mistake: the declaration still decides.
+    history = [_effort_row(LOW), _effort_row(HIGH)]
+    assert _gaps({"b": {"server_argv": LOW}}, backends, history) == []
+    for argv in (HIGH, "serve --parallel 4"):
+        (gap,) = _gaps({"b": {"server_argv": argv}}, backends, history)
+        assert "server_effort 'low'" in gap and "'b'" in gap
+
+
+def test_without_a_declaration_the_newest_recorded_row_decides() -> None:
+    history = [_effort_row(LOW), _effort_row(HIGH, excluded=True)]
+    (gap,) = _gaps({"b": {"server_argv": HIGH}}, {"b": {}}, history)
+    assert "newest recorded row has 'low'" in gap
+    assert _gaps({"b": {"server_argv": LOW}}, {"b": {}}, history) == []
+
+
+def test_a_first_run_or_a_row_with_no_argv_is_not_refused() -> None:
+    other = [{**_effort_row(LOW), "backend": "other"}, {"backend": "b", "env": None}]
+    assert _gaps({"b": {"server_argv": HIGH}}, {"b": {}}, other) == []
+    history = [_effort_row(LOW)]
+    assert _gaps({"b": {}}, {"b": {}}, history) == []
+
+
+def test_the_1214_backend_declares_low() -> None:
+    """The recipe defaults to high, and 93 rows ran at it (#1745)."""
+    cfg = tomllib.loads((HERE / "tasks.toml").read_text())
+    spec = cfg["backend"]["dsv41f1214v3tfmiaaidual2xrc"]
+    assert spec["server_effort"] == "low"
+
+
+def test_an_effort_that_opencode_sends_only_warns(caplog) -> None:
+    """The request's effort wins, so the server's default decides nothing."""
+    backends = {"b": {"client_effort": "low"}}
+    env, history = {"b": {"server_argv": LOW}}, [_effort_row("serve")]
+    assert _gaps(env, backends, history) == []
+    assert "OpenCode sends its own effort" in caplog.text
+    # Another client, an unset client effort, or a declaration still refuses.
+    assert _gaps(env, backends, history, ["opencode", "claude"])
+    assert _gaps(env, {"b": {"client_effort": "unset"}}, history)
+    assert _gaps(env, {"b": {"client_effort": "low", "server_effort": "high"}}, [])
+
+
+def test_a_declared_effort_without_an_argv_is_reported(caplog) -> None:
+    assert _gaps({"b": {}}, {"b": {"server_effort": "low"}}, []) == []
+    assert "the effort is not checked" in caplog.text
+
+
+def test_a_dry_run_reads_the_live_series(tmp_path) -> None:
+    facts = {"directory": "some-machine"}
+    assert run.series_ledger(run.RESULTS, None) == run.RESULTS
+    remote_ledger = run.series_ledger(run.RESULTS, facts)
+    assert remote_ledger.parts[-3:] == ("hardware", "some-machine", "results.jsonl")
+    assert run.series_ledger(tmp_path / "r.jsonl", facts) == tmp_path / "r.jsonl"
+
+
+def test_main_checks_the_effort_once_the_env_is_final() -> None:
+    """No test drives `main` this far, so pin the call and its place."""
+    src = inspect.getsource(run.main)
+    order = ["row_envs(", "server_effort_gaps(", "setup_targets(pairs"]
+    at = [src.index(call) for call in order]
+    assert at == sorted(at)
+
+
 def _leader_args(tmp_path, pin=None):
     return argparse.Namespace(
         early_stop_leader=pin,
