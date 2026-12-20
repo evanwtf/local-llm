@@ -1299,6 +1299,54 @@ def test_python_running_some_other_script_is_not_a_server():
     assert preflight.parse_ps(ps) == []
 
 
+# The four processes of a live ACE Music service on the DGX head, 2026-12-20
+# (#1732), with home paths shortened and long arguments cut.
+ACE_PS = """\
+  PID    RSS  ELAPSED COMMAND
+81660 6364 00:15 /opt/u/ace/target/release/acemusic serve --models models --port 23765
+81664 42156 00:14 /opt/u/ace/.venv/bin/python -m acemusic.engine --models /opt/u/ace/models
+81689 2112932 00:14 /opt/u/ace/.venv/bin/python -m acemusic.backend.pytorch.lm --checkpoint /opt/u/ace/models/lm
+81691 3016744 00:14 /opt/u/ace/.venv/bin/python -m acemusic.backend.pytorch.worker --dit /opt/u/ace/models/dit
+"""
+
+
+def test_an_ace_music_service_and_its_workers_are_servers():
+    """#1732: the service held 25.8 GiB while machine_state said FREE. Each
+    worker counts by itself, because it can outlive the service's unit."""
+    got = preflight.parse_ps(ACE_PS)
+    assert [p.pid for p in got] == [81660, 81664, 81689, 81691]
+    assert {p.short for p in got} == {"acemusic"}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Client commands of the same binary, and a flag value named `serve`.
+        "/opt/u/ace/target/release/acemusic run --example 009",
+        "/opt/u/ace/target/release/acemusic service stop",
+        "/opt/u/ace/target/release/acemusic run serve",
+        # A driver, a build script and a test that only name it.
+        "python3 scripts/ace_music_trial.py batch --acemusic /opt/acemusic serve",
+        "/opt/u/ace/target/release/build/acemusic-1a2b/build-script-build serve",
+        "/opt/u/acemusic/.venv/bin/python3 -m pytest -q",
+        "python3 -m acemusic_tools.engine",
+        "python3 -m acemusic.enginex",
+    ],
+)
+def test_a_process_that_only_names_acemusic_is_not_a_server(command):
+    ps = f"  PID    RSS  ELAPSED COMMAND\n4242 26000000 00:10 {command}\n"
+    assert preflight.parse_ps(ps) == []
+
+
+def test_ace_music_in_the_managed_runtime_is_a_server():
+    """The service adds `-I` for its managed runtime (service.rs)."""
+    ps = (
+        "  PID    RSS  ELAPSED COMMAND\n"
+        "4242 26000000 00:10 /opt/rt/bin/python -I -m acemusic.engine --out /o\n"
+    )
+    assert [p.short for p in preflight.parse_ps(ps)] == ["acemusic"]
+
+
 def test_python_server_recognition_does_not_leak_into_other_markers():
     """machine_state passes its own markers (#277); a vLLM is not a bench."""
     assert preflight.parse_ps(PY_SERVERS_PS, markers=("ds4-bench",)) == []
