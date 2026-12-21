@@ -2092,12 +2092,14 @@ def server_effort_gaps(
     return gaps
 
 
-#: Engines that take the reasoning effort per request only (#1790). Their
-#: server has no effort setting, so the argv check above reads "unset" for
-#: every launch and cannot see the effort the trials ran at. SmallTide v0.4.3:
-#: with no `reasoning_effort` in the request, the chat encoder picks "high"
-#: (`resolve_nemochonk_effort` in crates/smalltide-cli/src/nemochonk_chat.rs at
-#: 49959b5c), and so does any value it does not know.
+#: Engines that take the reasoning level per request only (#1790). Their
+#: server has no setting for a default level, so the argv check above reads
+#: "unset" for every launch and cannot see the effort the trials ran at.
+#: SmallTide v0.4.3: with no `reasoning_effort` in the request, the chat
+#: encoder picks "high" (`resolve_nemochonk_effort` in
+#: crates/smalltide-cli/src/nemochonk_chat.rs at 49959b5c), and so does any
+#: value it does not know. Its one server-side reasoning control, a budget, is
+#: refused by `smalltide_config_gaps`.
 PER_REQUEST_EFFORT_ENGINES = frozenset({"smalltide"})
 
 
@@ -2114,8 +2116,11 @@ def per_request_effort_gaps(
       request carries one, and the server runs its own default (high).
     - `server_effort`, when declared, must be "unset": the argv cannot set one.
     - Only OpenCode runs it. `check_opencode_client_effort` (live batches) and
-      `client_container.py` prove that OpenCode's entry sends `client_effort`;
-      nothing proves it for another client.
+      `client_container.py` check that OpenCode's entry is configured to send
+      `client_effort`. That is the config, not the wire: on 2026-12-21 a
+      capture of OpenCode 2.6.6 (`scripts/opencode_request_capture.py`) showed
+      `reasoning_effort: "low"` on the chat turn and the title request. No
+      other client is checked at all.
     - The newest recorded row's `client_effort` must match, so a changed
       declaration cannot join the old series under the same name.
     """
@@ -2145,7 +2150,7 @@ def per_request_effort_gaps(
         if declared is not None and declared != EFFORT_UNSET:
             gaps.append(
                 f"backend {name!r} declares server_effort {declared!r}, but "
-                f"{engine} has no server-side effort setting. Declare "
+                f"{engine} has no server default for the reasoning level. Declare "
                 f'server_effort = "unset", and set the effort with '
                 "client_effort (#1790)."
             )
@@ -2231,70 +2236,82 @@ def hyperflare_argv(ps_text: str, port: int | str) -> str | None:
 #: SmallTide's port when neither the env file nor the process sets
 #: SMALLTIDE_PORT (the release's README and `.env.*.example` files, v0.4.3).
 SMALLTIDE_DEFAULT_PORT = 8000
-#: Config names whose values are not recorded: a key, token or password. By
-#: name part, so SMALLTIDE_KV_INITIAL_TOKENS (a size) stays.
-_SECRET_NAME = re.compile(
-    r"(^|_)(API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(_|$)",
-    re.IGNORECASE,
+#: SmallTide config names whose values are not recorded: the run.py-wide
+#: `_SECRET_NAME` words, except that TOKEN must be a whole name part, so
+#: SMALLTIDE_KV_INITIAL_TOKENS and SMALLTIDE_MAX_TOKENS (sizes) stay.
+_SMALLTIDE_SECRET_NAME = re.compile(
+    r"KEY|SECRET|PASS|CREDENTIAL|(^|_)TOKEN(_|$)", re.IGNORECASE
 )
 
 
 def parse_env_file(text: str) -> dict[str, str]:
-    """`SMALLTIDE_*` settings from a dotenv file; secret-named ones dropped.
+    """`SMALLTIDE_*` settings from an env file, as SmallTide reads it.
 
-    Comments, blank lines and `export ` prefixes are ignored; one pair of
-    matching quotes around a value is removed.
+    Mirrors `load_dotenv` (crates/smalltide-cli/src/settings.rs at 49959b5c):
+    blank and `#` lines skipped, an `export ` prefix dropped, one pair of
+    matching quotes removed, else an unquoted ` #` starts a comment. Names
+    that look like secrets are dropped (`_SMALLTIDE_SECRET_NAME`).
     """
     got = {}
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        line = line.removeprefix("export ").strip()
+        line = line.removeprefix("export ")
         key, eq, value = line.partition("=")
         key, value = key.strip(), value.strip()
-        if not eq or not key.startswith("SMALLTIDE_") or _SECRET_NAME.search(key):
+        if not eq or not key.startswith("SMALLTIDE_"):
+            continue
+        if _SMALLTIDE_SECRET_NAME.search(key):
             continue
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
+        elif " #" in value:
+            value = value[: value.index(" #")].rstrip()
         got[key] = value
     return got
 
 
 def smalltide_env_file(
-    tokens: Sequence[str], cwd: pathlib.Path | None, environ: Mapping[str, str]
+    tokens: Sequence[str],
+    cwd: pathlib.Path | None,
+    environ: Mapping[str, str],
+    exe_dir: pathlib.Path | None = None,
 ) -> pathlib.Path | None:
-    """The env file a `smalltide-cli serve` argv loads, or None.
+    """The env file a `smalltide-cli` argv loads, or None if it cannot be told.
 
-    `--env`/`-e` first, then the `serve <path>` argument, then SMALLTIDE_ENV,
-    then `.env` in the working directory (`smalltide-cli --help`, v0.4.3). A
-    relative path is resolved against the process's working directory.
+    The explicit file from the argv (`preflight.smalltide_split`), then
+    SMALLTIDE_ENV, then `.env` in the working directory if it exists, then
+    `.env` beside the executable if it exists, else the working directory's
+    `.env` (`load_dotenv` in settings.rs at 49959b5c). A relative path is
+    resolved against the process's working directory.
     """
-    chosen: str | None = None
-    rest = list(tokens[1:])
-    positional: list[str] = []
-    while rest:
-        tok = rest.pop(0)
-        if tok in preflight.SMALLTIDE_GLOBAL_VALUE_OPTIONS and rest:
-            chosen = chosen or rest.pop(0)
-        elif tok.startswith("--env="):
-            chosen = chosen or tok.removeprefix("--env=")
-        elif not tok.startswith("-"):
-            positional.append(tok)
-    if chosen is None and len(positional) >= 2 and positional[0] == "serve":
-        chosen = positional[1]
-    chosen = chosen or environ.get("SMALLTIDE_ENV") or ".env"
-    path = pathlib.Path(chosen).expanduser()
-    if not path.is_absolute():
-        if cwd is None:
-            return None
-        path = cwd / path
-    return path
+    explicit, _ = preflight.smalltide_split(tokens)
+    chosen = explicit or environ.get("SMALLTIDE_ENV")
+    if chosen:
+        path = pathlib.Path(chosen).expanduser()
+        if path.is_absolute():
+            return path
+        return cwd / path if cwd is not None else None
+    if cwd is None:
+        return None
+    if (cwd / ".env").exists():
+        return cwd / ".env"
+    if exe_dir is not None and (exe_dir / ".env").exists():
+        return exe_dir / ".env"
+    return cwd / ".env"
 
 
 def _proc_cwd(pid: int) -> pathlib.Path | None:
     try:
         return pathlib.Path(os.readlink(f"/proc/{pid}/cwd"))
+    except OSError:
+        return None
+
+
+def _proc_exe_dir(pid: int) -> pathlib.Path | None:
+    try:
+        return pathlib.Path(os.readlink(f"/proc/{pid}/exe")).parent
     except OSError:
         return None
 
@@ -2312,21 +2329,51 @@ def _proc_environ(pid: int) -> dict[str, str]:
     return got
 
 
+def _proc_started(pid: int) -> float | None:
+    """The process's start, in epoch seconds, from /proc; None if unreadable."""
+    try:
+        stat = pathlib.Path(f"/proc/{pid}/stat").read_text()
+        boot = next(
+            float(line.split()[1])
+            for line in pathlib.Path("/proc/stat").read_text().splitlines()
+            if line.startswith("btime ")
+        )
+        # Field 22 (starttime, clock ticks since boot); the name in field 2
+        # may hold spaces, so count from after its closing parenthesis.
+        ticks = float(stat.rsplit(")", 1)[1].split()[19])
+        return boot + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
+def _mtime(path: pathlib.Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
 def smalltide_argv(
     ps_text: str,
     port: int | str,
     cwd_of: Callable[[int], pathlib.Path | None] = _proc_cwd,
     environ_of: Callable[[int], dict[str, str]] = _proc_environ,
+    exe_dir_of: Callable[[int], pathlib.Path | None] = _proc_exe_dir,
+    started_of: Callable[[int], float | None] = _proc_started,
+    mtime_of: Callable[[pathlib.Path], float | None] = _mtime,
 ) -> tuple[str, dict[str, Any]] | None:
     """(argv, config) of the `smalltide-cli serve` on `port`, or None (#1790).
 
-    `ps_text` is `ps ax -o pid=,command=`. SmallTide's argv names only an env
-    file: the port, lanes, context, MTP depth and precision live in that file
-    (or in SMALLTIDE_* variables of the process). So the config is read too:
-    `env_file`, its `settings`, and the process's own `process_env` SMALLTIDE_*
-    values, secret names dropped. The port comes from SMALLTIDE_PORT in the
-    process env, else the file, else `SMALLTIDE_DEFAULT_PORT`. A server whose
-    env file cannot be read has no known port and never matches.
+    `ps_text` is `ps ax -o pid=,command=`. SmallTide refuses configuration
+    flags (`moved_to_env` in crates/smalltide-cli/src/lib.rs at 49959b5c), so
+    its argv names only an env file, and every serving setting is in that file
+    or in SMALLTIDE_* variables of the process, which win over the file. The
+    config holds `env_file`, its `settings`, the process's own `process_env`,
+    secret names dropped, and `env_file_newer_than_process` when the file
+    changed after the server started: then the settings may not be the ones
+    it runs with. The port comes from SMALLTIDE_PORT in the process env, else
+    the file, else `SMALLTIDE_DEFAULT_PORT`. A server whose env file cannot be
+    read has no known port and never matches.
     """
     for line in ps_text.splitlines():
         pid_text, _, command = line.strip().partition(" ")
@@ -2335,17 +2382,17 @@ def smalltide_argv(
             continue
         pid = int(pid_text)
         environ = environ_of(pid)
-        path = smalltide_env_file(tokens, cwd_of(pid), environ)
+        path = smalltide_env_file(tokens, cwd_of(pid), environ, exe_dir_of(pid))
         try:
             settings = parse_env_file(path.read_text()) if path else None
         except OSError:
             settings = None
-        if settings is None:
+        if path is None or settings is None:
             continue
         process_env = {
             k: v
             for k, v in environ.items()
-            if k.startswith("SMALLTIDE_") and not _SECRET_NAME.search(k)
+            if k.startswith("SMALLTIDE_") and not _SMALLTIDE_SECRET_NAME.search(k)
         }
         listens = (
             process_env.get("SMALLTIDE_PORT")
@@ -2357,8 +2404,109 @@ def smalltide_argv(
         config: dict[str, Any] = {"env_file": str(path), "settings": settings}
         if process_env:
             config["process_env"] = process_env
+        started, changed = started_of(pid), mtime_of(path)
+        if started is None or changed is None:
+            config["env_file_newer_than_process"] = "unknown"
+        elif changed > started:
+            config["env_file_newer_than_process"] = True
         return " ".join(tokens), config
     return None
+
+
+#: SmallTide settings that do not change what a row measures: where it
+#: listens. Every other one does, and `smalltide_config_gaps` compares them.
+SMALLTIDE_UNMEASURED_SETTINGS = frozenset({"SMALLTIDE_HOST", "SMALLTIDE_PORT"})
+#: SmallTide settings that cap reasoning on the server, and so change the
+#: effort the client sends (#1790). SMALLTIDE_REASONING_BUDGET is the budget
+#: for a request that sends none, and a budget of 0 turns thinking off
+#: (`parse_reasoning_budget` and the chat handler in serving_core.rs at
+#: 49959b5c). SMALLTIDE_MAX_THINKING_TOKENS is a soft cap on the thinking
+#: block; at 49959b5c only the inkling2 server (server.rs) reads it, but a
+#: later build may, so it is refused too.
+SMALLTIDE_REASONING_SETTINGS = frozenset(
+    {"SMALLTIDE_REASONING_BUDGET", "SMALLTIDE_MAX_THINKING_TOKENS"}
+)
+
+
+def smalltide_effective(config: Mapping[str, Any]) -> dict[str, str]:
+    """The settings a SmallTide server runs with: the file's, then the process
+    env's, which win (settings.rs `load_dotenv`)."""
+    return {
+        **dict(config.get("settings") or {}),
+        **dict(config.get("process_env") or {}),
+    }
+
+
+def smalltide_config_gaps(
+    env_for: Mapping[str, Mapping[str, Any]],
+    backends: Mapping[str, Mapping[str, Any]],
+    history: Iterable[dict[str, Any]],
+) -> list[str]:
+    """The refusals for a SmallTide server whose settings are not the series'.
+
+    Its argv is always `smalltide-cli serve <file>`, so the pooling guard
+    (results.pool_compatible reads `server_argv`) pools rows with different
+    lanes, precision or MTP depth. So, for each SmallTide backend:
+
+    - the live config must be read (`env.smalltide_config`);
+    - the env file must not be newer than the server process;
+    - no reasoning cap may be set (`SMALLTIDE_REASONING_SETTINGS`);
+    - the settings, less `SMALLTIDE_UNMEASURED_SETTINGS`, must equal those of
+      the newest non-excluded row of the backend that records a config.
+    """
+    recorded: dict[str, dict[str, str]] = {}
+    for row in history:
+        name = row.get("backend")
+        config = (row.get("env") or {}).get("smalltide_config")
+        # The ledger is append-only, so the last row seen is the newest.
+        if (
+            name in backends
+            and isinstance(config, dict)
+            and not results.is_excluded(row)
+        ):
+            recorded[str(name)] = smalltide_effective(config)
+    gaps = []
+    for name, b in backends.items():
+        if str(b.get("engine") or "").lower() != "smalltide":
+            continue
+        config = env_for[name].get("smalltide_config")
+        if not isinstance(config, dict):
+            gaps.append(
+                f"backend {name!r}: the SmallTide server's env file was not read, "
+                "so its settings are unknown and its rows would pool with any "
+                "other launch (#1790). Start the server on the backend's port."
+            )
+            continue
+        if config.get("env_file_newer_than_process"):
+            gaps.append(
+                f"backend {name!r}: {config.get('env_file')} changed after the "
+                "SmallTide server started (or the times cannot be read), so the "
+                "recorded settings may not be the running ones. Restart the "
+                "server (#1790)."
+            )
+        live = smalltide_effective(config)
+        if capped := sorted(SMALLTIDE_REASONING_SETTINGS & set(live)):
+            gaps.append(
+                f"backend {name!r}: the SmallTide server sets {capped}, a "
+                "server-side reasoning cap, so the trials would not run at the "
+                f"client's effort {b.get('client_effort')!r}. Remove it, or "
+                "measure it under its own backend name (#1790)."
+            )
+        if (was := recorded.get(name)) is None:
+            continue
+        changed = sorted(
+            k
+            for k in (set(was) | set(live)) - SMALLTIDE_UNMEASURED_SETTINGS
+            if was.get(k) != live.get(k)
+        )
+        if changed:
+            gaps.append(
+                f"backend {name!r}: the SmallTide server runs with other settings "
+                f"than its newest recorded row: {changed} (#1790). Relaunch it "
+                "with the recorded settings, or measure it under its own backend "
+                "name."
+            )
+    return gaps
 
 
 def engine_ports(
@@ -8307,6 +8455,18 @@ def main() -> None:
     # #1450: before the lock, the gates and the target setup, so a bad floor
     # costs nothing.
     check_idle_floors(args, backends)
+    # #1790: an engine whose effort only the client sets runs at the client's
+    # effort, and the same one as its series. It needs only the tasks, the
+    # ledger and the clients, so it refuses before the lock and the smoke.
+    if gaps := per_request_effort_gaps(
+        backends,
+        results.trials(series_ledger(asked_results, server_facts)),
+        args.client or ["opencode"],
+    ):
+        if not args.dry_run:
+            raise SystemExit("\n".join(gaps))
+        for gap in gaps:
+            logger.warning("dry run: %s", gap)
     # #1529: verify OpenCode's config agrees with every backend's declared
     # `client_effort` before a live batch starts (covers bare-metal runs as
     # well as container runs), so rows never stamp an unverified effort.
@@ -8636,11 +8796,12 @@ def main() -> None:
             logger.warning("dry run: %s", gap)
 
     # #1783: the server runs at the effort this backend's series ran at.
-    # #1790: for an engine whose effort only the client sets, the client's.
+    # #1790: a SmallTide server runs with its series' settings (the argv
+    # cannot show them), and with no server-side reasoning cap.
     earlier = results.trials(series_ledger(asked_results, server_facts))
     if gaps := server_effort_gaps(
         env_for, backends, earlier, clients
-    ) + per_request_effort_gaps(backends, earlier, clients):
+    ) + smalltide_config_gaps(env_for, backends, earlier):
         if not args.dry_run:
             raise SystemExit("\n".join(gaps))
         for gap in gaps:

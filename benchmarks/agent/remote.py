@@ -264,6 +264,9 @@ CLIENT_ENGINE_KEYS = frozenset(
         "tensorfold",
         "tensorfold_image",
         "tandemllm",
+        # #1790: SmallTide's release version and the env file its server runs.
+        "smalltide",
+        "smalltide_config",
         "parallelism",
         "sglang",
         "sglang_image",

@@ -1267,3 +1267,8 @@ def test_check_instance_refuses_a_restarted_smalltide():
     backends = {"b": {"engine": "smalltide", "base_url": "http://srv:8890"}}
     with pytest.raises(SystemExit, match="restarted"):
         remote.check_instance(facts, backends, lambda url, timeout: TIDE_STATS)
+
+
+def test_smalltide_provenance_comes_only_from_the_server_facts():
+    """#1790 review L5: the client's own disk says nothing about SmallTide."""
+    assert {"smalltide", "smalltide_config"} <= remote.CLIENT_ENGINE_KEYS

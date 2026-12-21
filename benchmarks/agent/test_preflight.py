@@ -1678,10 +1678,19 @@ SMALLTIDE_SERVE = "/opt/st/smalltide-cli serve /opt/st/.env.nemochonk.dgx-spark"
         "/opt/st/smalltide-cli serve",
         "/opt/st/smalltide-cli --env /opt/st/.env serve",
         "/opt/st/smalltide-cli -e /opt/st/.env serve",
+        "/opt/st/smalltide-cli --overlay auto serve",
+        "/opt/st/smalltide-cli --overlay=auto --env=/opt/st/.env serve",
         "/opt/st/smalltide-cli run -p hello -n 8 --effort low",
+        # These load the model too (main.rs `main` at 49959b5c).
+        "/opt/st/smalltide-cli load-test /opt/st/models/x",
+        "/opt/st/smalltide-cli vision-check --rows 3",
+        # Heavy jobs, and a subcommand nobody has looked at, count as busy.
+        "/opt/st/smalltide-cli pack-nemochonk /opt/st/models/x",
+        "/opt/st/smalltide-cli bench-gpu",
+        "/opt/st/smalltide-cli some-new-command",
     ],
 )
-def test_a_smalltide_that_holds_a_model_is_a_server(command):
+def test_a_smalltide_that_may_hold_a_model_is_a_server(command):
     """#1790: it held 51.9 GiB while machine_state said FREE."""
     ps = f"  PID    RSS  ELAPSED COMMAND\n4242 54000000 06:00 {command}\n"
     (got,) = preflight.parse_ps(ps)
@@ -1692,8 +1701,12 @@ def test_a_smalltide_that_holds_a_model_is_a_server(command):
     "command",
     [
         "/opt/st/smalltide-cli probe",
-        "/opt/st/smalltide-cli pack-nemochonk /opt/st/models/x",
+        "/opt/st/smalltide-cli inspect /opt/st/models/x.safetensors",
+        "/opt/st/smalltide-cli auto-profile --out .env",
+        "/opt/st/smalltide-cli smoke-kernels",
         "/opt/st/smalltide-cli --env serve probe",
+        "/opt/st/smalltide-cli --overlay serve probe",
+        "/opt/st/smalltide-cli --help",
         "/opt/st/smalltide-cli",
         # A wrapper, a launcher and a shell that only name it.
         "systemd-run --user --unit smalltide-serve /opt/st/smalltide-cli serve",
@@ -1701,6 +1714,24 @@ def test_a_smalltide_that_holds_a_model_is_a_server(command):
         "/opt/st/smalltide-cli-old serve",
     ],
 )
-def test_a_process_that_only_names_smalltide_is_not_a_server(command):
+def test_a_light_or_foreign_smalltide_command_is_not_a_server(command):
     ps = f"  PID    RSS  ELAPSED COMMAND\n4242 26000000 00:10 {command}\n"
     assert preflight.parse_ps(ps) == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "env", "rest"),
+    [
+        # SmallTide's own cases (main.rs cli_tests at 49959b5c).
+        ("x --env .env.monitor serve", ".env.monitor", "x serve"),
+        ("x serve --env=.env.headless", ".env.headless", "x serve"),
+        ("x run -e my.env -p --env", "my.env", "x run -p --env"),
+        ("x serve .env.monitor", ".env.monitor", "x serve"),
+        ("x serve --unknown", None, "x serve --unknown"),
+        ("x --env a --env b serve", "b", "x serve"),
+        ("x serve --overlay auto", None, "x serve"),
+        ("x serve -- --env a", None, "x serve -- --env a"),
+    ],
+)
+def test_the_smalltide_argv_splits_as_smalltide_splits_it(argv, env, rest):
+    assert preflight.smalltide_split(argv.split()) == (env, rest.split())

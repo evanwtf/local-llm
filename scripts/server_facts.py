@@ -562,6 +562,16 @@ def collect(
             "remote.INSTANCE_PROBES, or the reason it has none to "
             "remote.NO_INSTANCE_MARKER."
         )
+    if instance["kind"] == "counter" and instance["value"] == 0:
+        # #1790: a counter at 0 is a fresh server. A restart before the batch
+        # starts lands at 0 again and reads as the same instance, so the
+        # restart check sees nothing until the counter has grown.
+        logger.warning(
+            "server_facts: the %s instance counter is 0 at %s: send one request "
+            "before writing the facts, or a restart before the batch goes unseen",
+            instance["engine"],
+            spec.get("base_url"),
+        )
     if instance["kind"] != "none" and instance["value"] is None:
         raise SystemExit(
             f"server_facts: cannot read the {instance['engine']} instance marker "

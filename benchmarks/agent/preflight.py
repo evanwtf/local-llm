@@ -96,9 +96,11 @@ logger = logging.getLogger(__name__)
 # `acemusic` is the ACE Music service's Rust binary, `acemusic serve` (#1732).
 # It held 25.8 GiB on the DGX head while machine_state said FREE. It is matched
 # by exact name and subcommand, like `flare`: `acemusic run` is a client.
-# `smalltide-cli` is SmallTide's one binary (#1790). `serve` and `run` load the
-# model; `probe`, `pack` and the benches do not. On 2026-12-21 `smalltide-cli
-# serve` held Mistral 5 Nano on the DGX head while machine_state said FREE.
+# `smalltide-cli` is SmallTide's one binary (#1790). Every subcommand counts
+# as busy except a few light ones (`SMALLTIDE_LIGHT_COMMANDS`): `serve`, `run`,
+# `load-test` and `vision-check` load the model, and the packs and benches hold
+# the GPU or the disk. On 2026-12-21 `smalltide-cli serve` held Mistral 5 Nano
+# on the DGX head while machine_state said FREE.
 INFERENCE = (
     "llama-server",
     "ollama",
@@ -114,28 +116,75 @@ INFERENCE = (
     "smalltide-cli",
 )
 
-#: The `smalltide-cli` subcommands that load a model (#1790): `serve` and the
-#: one-shot `run` (`smalltide-cli --help`, v0.4.3).
-SMALLTIDE_MODEL_COMMANDS = frozenset({"serve", "run"})
-#: SmallTide's one global option, `--env <path>` / `-e <path>`; it takes a value.
-SMALLTIDE_GLOBAL_VALUE_OPTIONS = frozenset({"--env", "-e"})
+#: The `smalltide-cli` subcommands that hold no model and no GPU for long
+#: (#1790): a GPU probe, a tensor listing, a profile writer, a kernel check.
+#: Anything else counts as busy: `serve`, `run`, `load-test` and
+#: `vision-check` load the model (crates/smalltide-cli/src/main.rs `main` at
+#: 49959b5c), and a new subcommand is busy until someone looks at it.
+SMALLTIDE_LIGHT_COMMANDS = frozenset(
+    {"probe", "inspect", "auto-profile", "smoke-kernels", "help"}
+)
+
+
+def smalltide_split(tokens: Sequence[str]) -> tuple[str | None, list[str]]:
+    """(env path, remaining argv) the way SmallTide splits its argv (#1790).
+
+    Mirrors `extract_env_flag` (crates/smalltide-cli/src/lib.rs at 49959b5c):
+    `--env`/`-e`/`--env=` name the env file, and the last one wins;
+    `--overlay`/`--overlay=` take a value; the value after `-p`/`--prompt` is
+    never a flag; nothing after `--` is read. With no env flag, `serve <path>`
+    names the file, unless the path starts with `-`. `tokens[0]` is the
+    program and stays first in the remaining argv.
+    """
+    env_path: str | None = None
+    out = list(tokens[:1])
+    it = iter(tokens[1:])
+    after_dd = False
+    for arg in it:
+        if after_dd:
+            out.append(arg)
+        elif arg == "--":
+            after_dd = True
+            out.append(arg)
+        elif arg in ("-p", "--prompt"):
+            out.append(arg)
+            if (value := next(it, None)) is not None:
+                out.append(value)
+        elif arg in ("--env", "-e"):
+            env_path = next(it, None) or env_path
+        elif arg.startswith("--env="):
+            env_path = arg.removeprefix("--env=") or env_path
+        elif arg == "--overlay":
+            next(it, None)
+        elif not arg.startswith("--overlay="):
+            out.append(arg)
+    if (
+        env_path is None
+        and out[1:2] == ["serve"]
+        and len(out) > 2
+        and not out[2].startswith("-")
+    ):
+        env_path = out.pop(2)
+    return env_path, out
 
 
 def smalltide_subcommand(tokens: Sequence[str]) -> str | None:
     """The subcommand of a `smalltide-cli` argv, or None if it is not one."""
     if not tokens or pathlib.PurePath(tokens[0]).name != "smalltide-cli":
         return None
-    rest = list(tokens[1:])
-    while rest and rest[0].startswith("-"):
-        option = rest.pop(0)
-        if option in SMALLTIDE_GLOBAL_VALUE_OPTIONS and rest:
-            rest.pop(0)
-    return rest[0] if rest else None
+    _, rest = smalltide_split(tokens)
+    return rest[1] if len(rest) > 1 else None
 
 
 def smalltide_server(tokens: Sequence[str]) -> bool:
-    """True if this argv is a `smalltide-cli` that holds a model (#1790)."""
-    return smalltide_subcommand(tokens) in SMALLTIDE_MODEL_COMMANDS
+    """True if this argv is a `smalltide-cli` that may hold a model (#1790).
+
+    No subcommand, or an option in its place (`--help`), prints the usage.
+    """
+    sub = smalltide_subcommand(tokens)
+    if sub is None or sub.startswith("-"):
+        return False
+    return sub not in SMALLTIDE_LIGHT_COMMANDS
 
 
 #: The global options of flare's top-level CLI that take a value as the next

@@ -6468,12 +6468,16 @@ image = "lmsysorg/sglang:dev-cu13-muse-glimmer-15"
 #   I=~/smalltide/v0.4.3/smalltide-v0.4.3-linux-aarch64-cuda
 #   systemd-run --user --unit smalltide-serve --property=KillMode=process \
 #     "$I/smalltide-cli" serve "$I/.env.nemochonk.dgx-spark"
-# Reasoning effort: SmallTide has no server-side effort setting. Each request may send
+# Reasoning effort: SmallTide has no server default for the level. Each request may send
 # reasoning_effort; with none, the chat encoder picks "high" (resolve_nemochonk_effort in
 # crates/smalltide-cli/src/nemochonk_chat.rs at 49959b5c). So the client must send low:
-# client_effort = "low", and run.py refuses this engine without it (#1790, #1783).
+# client_effort = "low", and run.py refuses this engine without it (#1790, #1783). The one
+# server-side reasoning control, SMALLTIDE_REASONING_BUDGET (0 turns thinking off), is
+# refused by run.py, and so is a change to any other env-file setting from the recorded rows.
+# POST /v1/tide/config and /v1/overlay/reload are not limited to loopback
+# (serving_core.rs at 49959b5c): any LAN host can change the server mid-batch.
 [backend.mistral5nanomxfp4mtpsmalltidedgx]
-description = "#1790: Mistral 5 Nano (mistralai/NemoChonk-Nano-95B-A7B-Preview @8b1fcd46ea, 95B MoE, 7B active, MXFP4 routed experts packed by SmallTide into experts_mxfp4.stide, 46.28 GiB) + built-in MTP drafter on ONE DGX Spark (head) via stock SmallTide v0.4.3 (raspy135/SmallTide release archive smalltide-v0.4.3-linux-aarch64-cuda, tag commit 49959b5c00, archive sha256 df511dc0c339, CUDA 13.0, sm_121). Env file: SMALLTIDE_ENGINE=nemochonk, SMALLTIDE_NEMOCHONK_DENSE=fp8, SMALLTIDE_MTP_DEPTH=3, SMALLTIDE_MTP_DRAFT_VOCAB=32768, SMALLTIDE_MAX_SEQ=262144, SMALLTIDE_KV_INITIAL_TOKENS=65536, SMALLTIDE_KV_ELASTIC=1, SMALLTIDE_LANES=4, SMALLTIDE_PREFILL_CHUNK=1024, all 14,848 experts resident, prefix cache 4096 MiB / 8 conversations, :8890. Server sampling as logged: temp 1.00, think_temp 1.00, top_p 1.00, top_k 0, min_p 0.005. reasoning_effort low sent per request by the client (the server has no effort setting and defaults to high). Speculative decoding on (MTP depth 3) but not declared `speculative`: no SmallTide draft-counter reader exists; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
+description = "#1790: Mistral 5 Nano (mistralai/NemoChonk-Nano-95B-A7B-Preview @8b1fcd46ea, 95B MoE, 7B active, MXFP4 routed experts packed by SmallTide into experts_mxfp4.stide, 46.28 GiB) + built-in MTP drafter on ONE DGX Spark (head) via stock SmallTide v0.4.3 (raspy135/SmallTide release archive smalltide-v0.4.3-linux-aarch64-cuda, tag commit 49959b5c00, archive sha256 df511dc0c339, CUDA 13.0, sm_121). Env file: SMALLTIDE_ENGINE=nemochonk, SMALLTIDE_NEMOCHONK_DENSE=fp8, SMALLTIDE_MTP_DEPTH=3, SMALLTIDE_MTP_DRAFT_VOCAB=32768, SMALLTIDE_MAX_SEQ=262144, SMALLTIDE_KV_INITIAL_TOKENS=65536, SMALLTIDE_KV_ELASTIC=1, SMALLTIDE_LANES=4, SMALLTIDE_PREFILL_CHUNK=1024, all 14,848 experts resident, prefix cache 4096 MiB / 8 conversations, :8890. Server sampling as logged: temp 1.00, think_temp 1.00, top_p 1.00, top_k 0, min_p 0.005. reasoning_effort low sent per request by the client (the server has no default level and runs a request with none at high; SMALLTIDE_REASONING_BUDGET is refused). Speculative decoding on (MTP depth 3) but not declared `speculative`: no SmallTide draft-counter reader exists; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
 tier = "gb10-spark"
 base_url = "http://127.0.0.1:8890"
 auth_token = "local"
