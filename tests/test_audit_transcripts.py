@@ -522,6 +522,46 @@ def test_a_cancelled_websearch_is_a_block_not_a_dead_tool(
     assert report["harness_fault"] is False
 
 
+def test_an_unavailable_websearch_on_opencode_2_6_is_a_block_not_a_dead_tool(
+    tmp_path: pathlib.Path,
+) -> None:
+    """#1797: OpenCode 2.6.6 words the same offline end differently.
+
+    The event read `Unable to search the web for <query>`, with
+    `providerCall.executed: false`, 30 ms from start to end. On 2026-12-21
+    seven such calls made a 42-trial #1790 run a harness fault, and
+    client_container.py excluded every row of it.
+    """
+    events = [step(0)] + [
+        tool(
+            "websearch",
+            "error",
+            "Unable to search the web for defang URLs hxxp hxxps ftp",
+            at=i + 1,
+        )
+        for i in range(7)
+    ]
+    events.append(tool("bash", at=60))
+    report = report_for([write(tmp_path, events)])
+    assert report["sandbox_blocks"] == 7
+    assert report["model_tool_errors"] == 0
+    assert report["harness_fault_tools"] == []
+    assert report["harness_fault"] is False
+
+
+def test_the_unavailable_websearch_text_is_a_block_only_on_websearch(
+    tmp_path: pathlib.Path,
+) -> None:
+    """#1797: the text marks an offline search, not any tool's failure."""
+    events = [step(0)] + [
+        tool("webfetch", "error", "Unable to search the web for x", at=i + 1)
+        for i in range(6)
+    ]
+    report = report_for([write(tmp_path, events)])
+    assert report["sandbox_blocks"] == 0
+    assert report["harness_fault_tools"] == ["webfetch"]
+
+
 #: OpenCode 2.x's whole text for a `question` cancelled in a headless run.
 QUESTION_CANCELLED = (
     "This non-interactive run cannot ask the user questions, so the question "
