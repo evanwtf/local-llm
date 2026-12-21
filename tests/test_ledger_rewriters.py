@@ -140,7 +140,7 @@ def _relabel_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Callable[[pathlib.Path], object]:
     def run(ledger: pathlib.Path) -> object:
-        monkeypatch.setattr(relabel_rows, "known_backends", lambda: {"b", "b2"})
+        monkeypatch.setattr(relabel_rows, "backend_specs", lambda: {"b": {}, "b2": {}})
         return relabel_rows.main(
             [str(ledger), "--backend", "b", "--to", "b2"]
             + ["--since", "2026-09-04T20:57:00-0400"]
@@ -275,7 +275,7 @@ WRITERS = [
 @pytest.fixture(autouse=True)
 def _no_harness_running(monkeypatch: pytest.MonkeyPatch) -> None:
     """exclude_rows asks pgrep whether run.py is up; on a dev box it may be."""
-    monkeypatch.setattr(exclude_rows, "_harness_running", lambda: False)
+    monkeypatch.setattr(exclude_rows, "harness_running", lambda: False)
 
 
 def _setup(

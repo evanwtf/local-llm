@@ -6055,7 +6055,8 @@ server_effort = "low"
 # #1745 S5f: the same stack, but the server ran at reasoning effort HIGH. On
 # recipe e3571c7 (v1.4.5) the recipe's default effort was high, so the S5f
 # series (OpenCode 2.6.3, 2026-12-18) served `--reasoning-effort high` under
-# the low backend's name. Its 93 rows moved here with scripts/relabel_rows.py
+# the low backend's name. Its 93 rows and 2 screening-abort records moved
+# here with scripts/relabel_rows.py
 # (operator-approved 2026-12-20), so they no longer pool with the low arm.
 # Retired: no planned arm runs it; the block explains its rows.
 [backend.dsv41f1214v3tfmiaaidual2xrchigh]

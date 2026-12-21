@@ -22,6 +22,7 @@ import argparse
 import json
 import pathlib
 import sys
+import tomllib
 from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -31,6 +32,7 @@ sys.path.insert(0, str(REPO / "benchmarks" / "agent"))
 import archive_pre_dir_rows as apdr  # is_pre_dir + fixed_commits; era stamp (#393)
 import machines
 import results
+import run
 
 ARCHIVE = REPO / "docs" / "archive" / "results-opencode-pre-dir.jsonl"
 
@@ -79,8 +81,21 @@ def _archive_keys() -> set[tuple[Any, ...]]:
     return out
 
 
+def declared_efforts(
+    tasks: pathlib.Path = REPO / "benchmarks" / "agent" / "tasks.toml",
+) -> dict[str, str]:
+    """Backend -> its `server_effort`, for every backend that declares one."""
+    backends = tomllib.loads(tasks.read_text())["backend"]
+    return {
+        name: b["server_effort"] for name, b in backends.items() if "server_effort" in b
+    }
+
+
 def validate_ledger(
-    path: pathlib.Path, after: set[str], archive_keys: set[tuple[Any, ...]]
+    path: pathlib.Path,
+    after: set[str],
+    archive_keys: set[tuple[Any, ...]],
+    efforts: dict[str, str] | None = None,
 ) -> list[str]:
     """Every violation in one ledger. Empty means it holds."""
     v: list[str] = []
@@ -143,6 +158,21 @@ def validate_ledger(
                     f"row {n} ({k}): server_machine {server!r} != {directory!r} "
                     f"(the row belongs in hardware/{server}/)"
                 )
+        # 8. A backend that declares `server_effort` holds only rows served at
+        #    that effort (#1783). On #1745, 93 rows at `high` sat under a
+        #    backend declared `low` and pooled with it. run.py refuses a wrong
+        #    server at launch; this catches a row that arrives another way (a
+        #    merge, a relabel, a declaration added after the rows). Excluded
+        #    rows publish nothing, and a row without an argv proves nothing.
+        declared = (efforts or {}).get(str(row.get("backend")))
+        argv = (row.get("env") or {}).get("server_argv")
+        if declared and isinstance(argv, str) and not results.is_excluded(row):
+            got = run.argv_effort(argv)
+            if got != declared:
+                v.append(
+                    f"row {n} ({k}): server argv effort {got!r} != "
+                    f"{row.get('backend')}'s server_effort {declared!r}"
+                )
     return v
 
 
@@ -167,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
 
     after = apdr.fixed_commits(REPO)
     archive_keys = _archive_keys()
+    efforts = declared_efforts()
 
     total = 0
     for path in ledgers:
@@ -174,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"MISSING {path}", file=sys.stderr)
             total += 1
             continue
-        violations = validate_ledger(path, after, archive_keys)
+        violations = validate_ledger(path, after, archive_keys, efforts)
         rel = path.relative_to(REPO) if path.is_absolute() else path
         if violations:
             total += len(violations)

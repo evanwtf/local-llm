@@ -144,7 +144,7 @@ def test_until_is_exclusive(tmp_path):
 def test_it_refuses_while_a_benchmark_is_appending(tmp_path, monkeypatch):
     """run.py appends to this file; a row written between the read and the
     write would be destroyed."""
-    monkeypatch.setattr(exclude_rows, "_harness_running", lambda: True)
+    monkeypatch.setattr(exclude_rows, "harness_running", lambda: True)
     p = ledger(tmp_path, [ROW])
     code = exclude_rows.main(
         [
@@ -279,7 +279,7 @@ def test_a_process_check_that_cannot_run_refuses(monkeypatch, failure):
         raise failure
 
     monkeypatch.setattr(subprocess, "run", boom)
-    assert exclude_rows._harness_running() is True
+    assert exclude_rows.harness_running() is True
 
 
 @pytest.mark.parametrize(("code", "running"), [(0, True), (1, False), (2, True)])
@@ -291,7 +291,7 @@ def test_pgrep_exit_status_is_read(monkeypatch, code, running):
         return subprocess.CompletedProcess(args[0], code, stdout=out, stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake)
-    assert exclude_rows._harness_running() is running
+    assert exclude_rows.harness_running() is running
 
 
 # -- reinstating an explained audit fault (#1168) --------------------------------

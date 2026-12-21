@@ -19,7 +19,12 @@ Select by backend, a closed `--since`/`--until` window (each with a UTC
 offset), and optionally `--client-version`. `--apply` needs `--expect N`, the
 number of rows you counted, and refuses on any other count: a wrong window
 must fail, not move the wrong rows. The new name must be a backend in
-`tasks.toml`, so the rows never point at a name nothing explains.
+`tasks.toml`, so the rows never point at a name nothing explains. When the new
+backend declares `server_effort`, every selected row that records
+`env.server_argv` must have that effort, or the script refuses (#1783).
+
+The window compares the `started` key by default. A file whose records carry
+another time key takes `--time-key`: `screening-aborts.jsonl` uses `when`.
 
     uv run python scripts/relabel_rows.py <ledger> \\
         --backend dsv41f1214v3tfmiaaidual2xrc \\
@@ -28,12 +33,21 @@ must fail, not move the wrong rows. The new name must be a backend in
         --since 2026-12-18T03:37:00+0000 --until 2026-12-18T16:47:00+0000 \\
         --expect 93 --apply
 
-Idempotent: a second run finds no row under the old name and writes nothing.
+    uv run python scripts/relabel_rows.py <dir>/screening-aborts.jsonl \\
+        --backend dsv41f1214v3tfmiaaidual2xrc \\
+        --to dsv41f1214v3tfmiaaidual2xrchigh --time-key when \\
+        --since 2026-12-18T03:37:00+0000 --until 2026-12-18T16:47:00+0000 \\
+        --expect 2 --apply
+
+A second run with the same `--expect` finds no row under the old name, so it
+refuses and writes nothing. Run with `--expect 0` to confirm that the move is
+done: it exits 0 and writes nothing.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import logging
 import pathlib
@@ -50,6 +64,7 @@ sys.path.insert(
 
 import exclude_rows
 import results
+import run
 
 import logs
 
@@ -60,23 +75,58 @@ TASKS = (
 )
 
 
-def selects(
-    row: dict[str, Any],
-    backend: str,
-    client_version: str | None,
-    since: str,
-    until: str,
-) -> bool:
-    """Whether the row is in the series to move. Compared by instant."""
-    if client_version is not None and row.get("client_version") != client_version:
+@dataclasses.dataclass(frozen=True)
+class Selection:
+    """Which rows move, and where to."""
+
+    backend: str
+    to: str
+    since: str
+    until: str
+    client_version: str | None = None
+    time_key: str = "started"
+    #: The target's declared `server_effort`; None when it declares none.
+    effort: str | None = None
+
+
+def selects(row: dict[str, Any], sel: Selection) -> bool:
+    """Whether the row is in the series to move. Compared by instant.
+
+    Raises ValueError when a selected row's time has no UTC offset.
+    """
+    if row.get("backend") != sel.backend:
         return False
-    return exclude_rows.selects(row, backend, since, until)
+    if (
+        sel.client_version is not None
+        and row.get("client_version") != sel.client_version
+    ):
+        return False
+    at_raw = row.get(sel.time_key)
+    if not isinstance(at_raw, str):
+        return False
+    at = exclude_rows.instant(at_raw, f"row {sel.time_key}")
+    since = exclude_rows.instant(sel.since, "--since")
+    until = exclude_rows.instant(sel.until, "--until")
+    return since <= at < until
+
+
+def check_effort(row: dict[str, Any], sel: Selection) -> None:
+    """Raise ValueError when the row's argv effort is not the target's."""
+    argv = (row.get("env") or {}).get("server_argv")
+    if sel.effort is None or not isinstance(argv, str):
+        return
+    got = run.argv_effort(argv)
+    if got != sel.effort:
+        raise ValueError(
+            f"row {row.get('task')}-{row.get('trial')} ran at effort {got!r}, "
+            f"but {sel.to} declares server_effort {sel.effort!r}"
+        )
 
 
 def relabel_line(line: str, old: str, new: str) -> str:
     """The line with its `backend` value changed, every other byte kept.
 
-    Raises ValueError when the token is not there exactly once, or when the
+    Raises ValueError when the pair is not there exactly once, or when the
     result parses to anything but the old row with a new `backend`.
     """
     pattern = re.compile(r'("backend"\s*:\s*)' + re.escape(json.dumps(old)))
@@ -92,12 +142,8 @@ def relabel_line(line: str, old: str, new: str) -> str:
 
 def relabel(
     ledger: pathlib.Path,
+    sel: Selection,
     *,
-    backend: str,
-    to: str,
-    client_version: str | None,
-    since: str,
-    until: str,
     expect: int | None = None,
     apply: bool,
 ) -> int:
@@ -105,24 +151,17 @@ def relabel(
 
     With `apply`, the ledger lock is held from the read to the replace, so a
     row `run.py` appends meanwhile waits instead of vanishing. A count other
-    than `expect` raises ValueError before anything is written.
+    than `expect`, or a row at the wrong effort, raises ValueError before
+    anything is written.
     """
-    args = (ledger, backend, to, client_version, since, until, expect, apply)
     if apply:
         with results.ledger_lock(ledger):
-            return _relabel(*args)
-    return _relabel(*args)
+            return _relabel(ledger, sel, expect, apply)
+    return _relabel(ledger, sel, expect, apply)
 
 
 def _relabel(
-    ledger: pathlib.Path,
-    backend: str,
-    to: str,
-    client_version: str | None,
-    since: str,
-    until: str,
-    expect: int | None,
-    apply: bool,
+    ledger: pathlib.Path, sel: Selection, expect: int | None, apply: bool
 ) -> int:
     text = ledger.read_text()
     out: list[str] = []
@@ -133,12 +172,11 @@ def _relabel(
         except ValueError:
             out.append(line)
             continue
-        if not isinstance(row, dict) or not selects(
-            row, backend, client_version, since, until
-        ):
+        if not isinstance(row, dict) or not selects(row, sel):
             out.append(line)
             continue
-        out.append(relabel_line(line, backend, to))
+        check_effort(row, sel)
+        out.append(relabel_line(line, sel.backend, sel.to))
         moved += 1
     if expect is not None and moved != expect:
         raise ValueError(f"{moved} row(s) selected, --expect says {expect}")
@@ -148,8 +186,9 @@ def _relabel(
     return moved
 
 
-def known_backends(tasks: pathlib.Path = TASKS) -> set[str]:
-    return set(tomllib.loads(tasks.read_text())["backend"])
+def backend_specs(tasks: pathlib.Path = TASKS) -> dict[str, dict[str, Any]]:
+    backends: dict[str, dict[str, Any]] = tomllib.loads(tasks.read_text())["backend"]
+    return backends
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -162,6 +201,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--client-version", help="select only rows with this version")
     p.add_argument("--since", required=True, help="ISO start with offset, inclusive")
     p.add_argument("--until", required=True, help="ISO end with offset, exclusive")
+    p.add_argument(
+        "--time-key",
+        default="started",
+        help="the row key the window compares (default: started; aborts: when)",
+    )
     p.add_argument("--expect", type=int, help="the row count; required for --apply")
     p.add_argument("--apply", action="store_true", help="write; otherwise report only")
     args = p.parse_args(argv)
@@ -169,31 +213,32 @@ def main(argv: list[str] | None = None) -> int:
     if args.to == args.backend:
         logger.error("refusing: --to is the same name as --backend")
         return 2
-    if args.to not in known_backends():
+    specs = backend_specs()
+    if args.to not in specs:
         logger.error("refusing: %s is not a backend in %s", args.to, TASKS)
         return 2
     if args.apply and args.expect is None:
         logger.error("refusing to --apply without --expect: count the rows first")
         return 2
-    if args.apply and exclude_rows._harness_running():  # fails closed
+    if args.apply and exclude_rows.harness_running():  # fails closed
         logger.error(
             "refusing to rewrite the ledger while a benchmark is running: "
             "run.py appends to it. Wait for the batch to finish."
         )
         return 2
+    sel = Selection(
+        backend=args.backend,
+        to=args.to,
+        since=args.since,
+        until=args.until,
+        client_version=args.client_version,
+        time_key=args.time_key,
+        effort=specs[args.to].get("server_effort"),
+    )
     try:
         for flag, value in (("--since", args.since), ("--until", args.until)):
             exclude_rows.instant(value, flag)
-        moved = relabel(
-            args.ledger,
-            backend=args.backend,
-            to=args.to,
-            client_version=args.client_version,
-            since=args.since,
-            until=args.until,
-            expect=args.expect,
-            apply=args.apply,
-        )
+        moved = relabel(args.ledger, sel, expect=args.expect, apply=args.apply)
     except ValueError as exc:
         logger.error("refusing: %s", exc)
         return 2

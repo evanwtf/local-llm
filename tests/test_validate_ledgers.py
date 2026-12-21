@@ -174,3 +174,48 @@ def test_rows_with_and_without_the_serving_image_hold(tmp_path):
     assert vl.validate_ledger(p, AFTER, set()) == []
     assert results.validate(new) == []
     assert results.validate(old) == []
+
+
+EFFORTS = {"b": "low"}
+
+
+def _argv_row(effort: str | None, **kw):
+    argv = "serve --port 8888" + (f" --reasoning-effort {effort}" if effort else "")
+    return _row(
+        env={"harness_head": "abc1234", "arch": "aarch64", "server_argv": argv}, **kw
+    )
+
+
+def test_a_row_at_the_declared_effort_holds(tmp_path):
+    p = _write(tmp_path, [_argv_row("low")])
+    assert vl.validate_ledger(p, AFTER, set(), EFFORTS) == []
+
+
+def test_a_row_at_another_effort_is_flagged(tmp_path):
+    """#1745: 93 rows at high sat under a backend declared low (#1783)."""
+    p = _write(tmp_path, [_argv_row("high")])
+    v = vl.validate_ledger(p, AFTER, set(), EFFORTS)
+    assert len(v) == 1 and "'high' != b's server_effort 'low'" in v[0]
+
+
+def test_an_argv_with_no_effort_reads_unset_and_is_flagged(tmp_path):
+    p = _write(tmp_path, [_argv_row(None)])
+    v = vl.validate_ledger(p, AFTER, set(), EFFORTS)
+    assert len(v) == 1 and "'unset'" in v[0]
+
+
+def test_excluded_rows_and_rows_without_an_argv_pass(tmp_path):
+    rows = [_argv_row("high", excluded=True, trial=1), _row(trial=2)]
+    p = _write(tmp_path, rows)
+    assert vl.validate_ledger(p, AFTER, set(), EFFORTS) == []
+
+
+def test_a_backend_without_a_declaration_is_not_checked(tmp_path):
+    p = _write(tmp_path, [_argv_row("high", backend="other")])
+    assert vl.validate_ledger(p, AFTER, set(), EFFORTS) == []
+
+
+def test_declared_efforts_reads_tasks_toml():
+    efforts = vl.declared_efforts()
+    assert efforts["dsv41f1214v3tfmiaaidual2xrc"] == "low"
+    assert efforts["dsv41f1214v3tfmiaaidual2xrchigh"] == "high"
