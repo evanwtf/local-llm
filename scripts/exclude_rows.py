@@ -73,7 +73,7 @@ import logs
 logger = logging.getLogger(__name__)
 
 
-def _harness_running() -> bool:
+def harness_running() -> bool:
     """Is a benchmark appending to the ledger right now?
 
     The run lock is not the check: the A/B protocol runs `run.py --no-lock`,
@@ -304,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     # Only writing is gated. Reporting while a batch runs is safe and useful --
     # it is how you decide what to exclude once the batch ends.
-    if args.apply and _harness_running():
+    if args.apply and harness_running():
         logger.error(
             "refusing to rewrite the ledger while a benchmark is running: "
             "run.py appends to it, and a row written between the read and the "
