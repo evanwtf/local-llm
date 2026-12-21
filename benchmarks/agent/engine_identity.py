@@ -76,6 +76,10 @@ ENGINES: dict[str, dict[str, str]] = {
     # so a row records the checkout's sha, whether it is dirty, and the
     # binary's mtime. `flare --version` prints 0.0.0, so the sha is the version.
     "hyperflare": {"binary_rel": "flare-cli/target/release/flare"},
+    # SmallTide (#1790): an unpacked release archive (`engine_tree`), not a git
+    # tree. Its `VERSION` file names the release, and the binary's mtime the
+    # build. `smalltide-cli` has no --version.
+    "smalltide": {"binary_rel": "smalltide-cli", "version_file": "VERSION"},
 }
 
 
@@ -304,7 +308,17 @@ def identity(engine: str, tree: str | None = None) -> dict[str, object]:
     # A git tree: the sha is the version, the tree is the path, and dirty
     # means uncommitted code. A tree that is not a git checkout falls through
     # to the brew-binary path below.
-    if tree_path is not None and (tree_path / ".git").exists():
+    if "version_file" in spec and tree_path is not None:
+        # A release archive (#1790): the VERSION file is the version. A tree
+        # without one gets no version, never a guess.
+        got["engine_tree"] = str(tree_path)
+        try:
+            release = (tree_path / spec["version_file"]).read_text().strip()
+        except OSError:
+            release = ""
+        if release:
+            got["engine_version"] = release
+    elif tree_path is not None and (tree_path / ".git").exists():
         sha = _git("rev-parse", "--short", "HEAD", cwd=tree_path)
         if sha:
             got["engine_version"] = sha

@@ -1951,12 +1951,21 @@ def llamacpp_port(backends: Mapping[str, Mapping[str, Any]]) -> int | None:
 
 
 #: Engines whose launch argv `capture_versions` reads (#213): vLLM, SGLang and
-#: TensorFold from their containers or processes, llama.cpp, ds4 and Hyperflare
-#: from the process on the backend's port, TandemLLM from its checkout. The
+#: TensorFold from their containers or processes, llama.cpp, ds4, Hyperflare and
+#: SmallTide from the process on the backend's port, TandemLLM from its checkout. The
 #: same set as `scripts/server_facts.ARGV_ENGINES`, which applies the rule to
 #: remote facts; a test keeps the two equal.
 ARGV_ENGINES = frozenset(
-    {"vllm", "tensorfold", "sglang", "llama.cpp", "tandemllm", "ds4", "hyperflare"}
+    {
+        "vllm",
+        "tensorfold",
+        "sglang",
+        "llama.cpp",
+        "tandemllm",
+        "ds4",
+        "hyperflare",
+        "smalltide",
+    }
 )
 
 
@@ -2083,6 +2092,80 @@ def server_effort_gaps(
     return gaps
 
 
+#: Engines that take the reasoning effort per request only (#1790). Their
+#: server has no effort setting, so the argv check above reads "unset" for
+#: every launch and cannot see the effort the trials ran at. SmallTide v0.4.3:
+#: with no `reasoning_effort` in the request, the chat encoder picks "high"
+#: (`resolve_nemochonk_effort` in crates/smalltide-cli/src/nemochonk_chat.rs at
+#: 49959b5c), and so does any value it does not know.
+PER_REQUEST_EFFORT_ENGINES = frozenset({"smalltide"})
+
+
+def per_request_effort_gaps(
+    backends: Mapping[str, Mapping[str, Any]],
+    history: Iterable[dict[str, Any]],
+    clients: Sequence[str],
+) -> list[str]:
+    """The refusals for an engine whose effort only the client sets (#1790).
+
+    For such a backend the client's effort is the series' effort, so:
+
+    - `client_effort` must name a value. "unset" or no declaration means no
+      request carries one, and the server runs its own default (high).
+    - `server_effort`, when declared, must be "unset": the argv cannot set one.
+    - Only OpenCode runs it. `check_opencode_client_effort` (live batches) and
+      `client_container.py` prove that OpenCode's entry sends `client_effort`;
+      nothing proves it for another client.
+    - The newest recorded row's `client_effort` must match, so a changed
+      declaration cannot join the old series under the same name.
+    """
+    recorded: dict[str, str] = {}
+    for row in history:
+        name = row.get("backend")
+        effort = row.get("client_effort")
+        # The ledger is append-only, so the last row seen is the newest.
+        if name in backends and effort and not results.is_excluded(row):
+            recorded[str(name)] = str(effort)
+    gaps = []
+    for name, b in backends.items():
+        engine = str(b.get("engine") or "").lower()
+        if engine not in PER_REQUEST_EFFORT_ENGINES:
+            continue
+        sent = b.get("client_effort")
+        if sent in (None, EFFORT_UNSET):
+            gaps.append(
+                f"backend {name!r} runs on {engine}, which takes the reasoning "
+                "effort per request only, but it declares client_effort "
+                f"{sent!r}: no request would carry an effort, and the server "
+                "would run its default (high). Declare the effort the client "
+                'sends, for example client_effort = "low" (#1790).'
+            )
+            continue
+        declared = b.get("server_effort")
+        if declared is not None and declared != EFFORT_UNSET:
+            gaps.append(
+                f"backend {name!r} declares server_effort {declared!r}, but "
+                f"{engine} has no server-side effort setting. Declare "
+                f'server_effort = "unset", and set the effort with '
+                "client_effort (#1790)."
+            )
+        others = sorted(set(clients) - {"opencode"})
+        if others:
+            gaps.append(
+                f"backend {name!r} runs on {engine}, whose effort only the "
+                f"client sends, and only OpenCode's entry is checked to send "
+                f"client_effort {sent!r}. Clients {others} would send none, "
+                "and the server would run at high (#1790)."
+            )
+        if (was := recorded.get(name)) is not None and was != sent:
+            gaps.append(
+                f"backend {name!r} declares client_effort {sent!r}, but its "
+                f"newest recorded row has {was!r} (#1790). Measure the other "
+                "effort under its own backend name."
+            )
+    return gaps
+
+
 def series_ledger(
     asked: pathlib.Path, server_facts: dict[str, Any] | None
 ) -> pathlib.Path:
@@ -2145,15 +2228,155 @@ def hyperflare_argv(ps_text: str, port: int | str) -> str | None:
     return None
 
 
-def hyperflare_ports(backends: Mapping[str, Mapping[str, Any]]) -> dict[str, int]:
-    """Backend name -> port, for each backend that declares Hyperflare."""
+#: SmallTide's port when neither the env file nor the process sets
+#: SMALLTIDE_PORT (the release's README and `.env.*.example` files, v0.4.3).
+SMALLTIDE_DEFAULT_PORT = 8000
+#: Config names whose values are not recorded: a key, token or password. By
+#: name part, so SMALLTIDE_KV_INITIAL_TOKENS (a size) stays.
+_SECRET_NAME = re.compile(
+    r"(^|_)(API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(_|$)",
+    re.IGNORECASE,
+)
+
+
+def parse_env_file(text: str) -> dict[str, str]:
+    """`SMALLTIDE_*` settings from a dotenv file; secret-named ones dropped.
+
+    Comments, blank lines and `export ` prefixes are ignored; one pair of
+    matching quotes around a value is removed.
+    """
+    got = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line.removeprefix("export ").strip()
+        key, eq, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if not eq or not key.startswith("SMALLTIDE_") or _SECRET_NAME.search(key):
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        got[key] = value
+    return got
+
+
+def smalltide_env_file(
+    tokens: Sequence[str], cwd: pathlib.Path | None, environ: Mapping[str, str]
+) -> pathlib.Path | None:
+    """The env file a `smalltide-cli serve` argv loads, or None.
+
+    `--env`/`-e` first, then the `serve <path>` argument, then SMALLTIDE_ENV,
+    then `.env` in the working directory (`smalltide-cli --help`, v0.4.3). A
+    relative path is resolved against the process's working directory.
+    """
+    chosen: str | None = None
+    rest = list(tokens[1:])
+    positional: list[str] = []
+    while rest:
+        tok = rest.pop(0)
+        if tok in preflight.SMALLTIDE_GLOBAL_VALUE_OPTIONS and rest:
+            chosen = chosen or rest.pop(0)
+        elif tok.startswith("--env="):
+            chosen = chosen or tok.removeprefix("--env=")
+        elif not tok.startswith("-"):
+            positional.append(tok)
+    if chosen is None and len(positional) >= 2 and positional[0] == "serve":
+        chosen = positional[1]
+    chosen = chosen or environ.get("SMALLTIDE_ENV") or ".env"
+    path = pathlib.Path(chosen).expanduser()
+    if not path.is_absolute():
+        if cwd is None:
+            return None
+        path = cwd / path
+    return path
+
+
+def _proc_cwd(pid: int) -> pathlib.Path | None:
+    try:
+        return pathlib.Path(os.readlink(f"/proc/{pid}/cwd"))
+    except OSError:
+        return None
+
+
+def _proc_environ(pid: int) -> dict[str, str]:
+    try:
+        raw = pathlib.Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:
+        return {}
+    got = {}
+    for item in raw.split(b"\0"):
+        key, eq, value = item.decode(errors="replace").partition("=")
+        if eq:
+            got[key] = value
+    return got
+
+
+def smalltide_argv(
+    ps_text: str,
+    port: int | str,
+    cwd_of: Callable[[int], pathlib.Path | None] = _proc_cwd,
+    environ_of: Callable[[int], dict[str, str]] = _proc_environ,
+) -> tuple[str, dict[str, Any]] | None:
+    """(argv, config) of the `smalltide-cli serve` on `port`, or None (#1790).
+
+    `ps_text` is `ps ax -o pid=,command=`. SmallTide's argv names only an env
+    file: the port, lanes, context, MTP depth and precision live in that file
+    (or in SMALLTIDE_* variables of the process). So the config is read too:
+    `env_file`, its `settings`, and the process's own `process_env` SMALLTIDE_*
+    values, secret names dropped. The port comes from SMALLTIDE_PORT in the
+    process env, else the file, else `SMALLTIDE_DEFAULT_PORT`. A server whose
+    env file cannot be read has no known port and never matches.
+    """
+    for line in ps_text.splitlines():
+        pid_text, _, command = line.strip().partition(" ")
+        tokens = command.split()
+        if not pid_text.isdigit() or preflight.smalltide_subcommand(tokens) != "serve":
+            continue
+        pid = int(pid_text)
+        environ = environ_of(pid)
+        path = smalltide_env_file(tokens, cwd_of(pid), environ)
+        try:
+            settings = parse_env_file(path.read_text()) if path else None
+        except OSError:
+            settings = None
+        if settings is None:
+            continue
+        process_env = {
+            k: v
+            for k, v in environ.items()
+            if k.startswith("SMALLTIDE_") and not _SECRET_NAME.search(k)
+        }
+        listens = (
+            process_env.get("SMALLTIDE_PORT")
+            or settings.get("SMALLTIDE_PORT")
+            or SMALLTIDE_DEFAULT_PORT
+        )
+        if str(listens) != str(port):
+            continue
+        config: dict[str, Any] = {"env_file": str(path), "settings": settings}
+        if process_env:
+            config["process_env"] = process_env
+        return " ".join(tokens), config
+    return None
+
+
+def engine_ports(
+    backends: Mapping[str, Mapping[str, Any]], engine: str
+) -> dict[str, int]:
+    """Backend name -> port, for each backend that declares `engine`."""
     ports = {}
     for name, b in backends.items():
-        if str(b.get("engine") or "").lower() != "hyperflare":
+        if str(b.get("engine") or "").lower() != engine:
             continue
         if (port := urlparse(b.get("base_url") or "").port) is not None:
             ports[name] = port
     return ports
+
+
+def hyperflare_ports(backends: Mapping[str, Mapping[str, Any]]) -> dict[str, int]:
+    """Backend name -> port, for each backend that declares Hyperflare."""
+    return engine_ports(backends, "hyperflare")
 
 
 def metal_ceiling_mb() -> int | None:
@@ -2376,6 +2599,22 @@ def capture_versions(
         for name, fport in flare_ports.items():
             if own := hyperflare_argv(ps_text, fport):
                 env.setdefault("server_argv", own)
+                argv_by_backend.setdefault(name, own)
+    # #1790: SmallTide's `smalltide-cli serve <env file>` on the backend's port,
+    # and the env file it loaded, which holds every serving setting.
+    if st_ports := engine_ports(backends, "smalltide"):
+        ps_text = preflight._capture(["ps", "ax", "-o", "pid=,command="])
+        for name, sport in st_ports.items():
+            # The release's VERSION file, as `env.smalltide`, so a remote row
+            # gets the version from the facts and not "unknown" (#320).
+            tree = backends[name].get("engine_tree")
+            ident = engine_identity.identity("smalltide", tree) if tree else {}
+            if ident.get("engine_version"):
+                env.setdefault("smalltide", ident["engine_version"])
+            if found := smalltide_argv(ps_text, sport):
+                own, config = found
+                env.setdefault("server_argv", own)
+                env.setdefault("smalltide_config", config)
                 argv_by_backend.setdefault(name, own)
     # vLLM is a wheel, not a checkout, so there is no commit to pin and the
     # ~/git/<engine> shape the two blocks above rely on does not exist. What
@@ -8397,8 +8636,11 @@ def main() -> None:
             logger.warning("dry run: %s", gap)
 
     # #1783: the server runs at the effort this backend's series ran at.
+    # #1790: for an engine whose effort only the client sets, the client's.
     earlier = results.trials(series_ledger(asked_results, server_facts))
-    if gaps := server_effort_gaps(env_for, backends, earlier, clients):
+    if gaps := server_effort_gaps(
+        env_for, backends, earlier, clients
+    ) + per_request_effort_gaps(backends, earlier, clients):
         if not args.dry_run:
             raise SystemExit("\n".join(gaps))
         for gap in gaps:

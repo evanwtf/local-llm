@@ -209,6 +209,8 @@ def test_facts_without_arch_or_os_give_no_host_and_a_reason(facts: dict) -> None
         ("vllm", DGX, {}, "prebuilt"),
         ("tensorfold", DGX, {}, "prebuilt"),
         ("hyperflare", DGX, {}, "source"),
+        ("smalltide", DGX, {}, "prebuilt"),
+        ("smalltide", MAC, {}, "none"),
         ("llama.cpp", MAC, {}, "source"),
         ("ds4", X86, {}, "unknown"),
         ("mtplx", MAC, {}, "unknown"),

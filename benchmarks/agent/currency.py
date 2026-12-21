@@ -532,10 +532,21 @@ ARCHIVE_ENGINE_REPOS = {
     "tensorfold": "ashhart/TensorFold",
     # #1067: a tagged git checkout from `install.sh --ref`, VERSION at its root.
     "tandemllm": "0xBakeer/TandemLLM",
+    # #1790: smalltide-v<v>-linux-aarch64-cuda.tar.gz, VERSION at its root.
+    "smalltide": "raspy135/SmallTide",
 }
 
 #: How to update an archive-style engine other than by a release tarball.
 ENGINE_UPDATE_HINTS = {
+    # #1790: the release publishes no checksum file, so the sha256 goes in
+    # docs/approved-sources.md with the approval.
+    "smalltide": (
+        "download smalltide-v{v}-linux-aarch64-cuda.tar.gz from "
+        "https://github.com/raspy135/SmallTide/releases/tag/v{v} (no checksum "
+        "file is published: record its sha256 in docs/approved-sources.md), "
+        "unpack it, and point the backend's `engine_tree` at it; a new version "
+        "starts a new series"
+    ),
     "tandemllm": (
         "run TandemLLM's `install.sh --ref v{v} --dir <a new dir> --no-start`, and "
         "point the backend's `engine_tree` at its `src`; a new version starts a new "

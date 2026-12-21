@@ -386,6 +386,13 @@ INSTANCE_PROBES: dict[str, tuple[str, str]] = {
     # the old one (the counter's weakness). /metrics is always routed; no flag
     # is needed.
     "hyperflare": ("uptime", "/metrics"),
+    # #1790: SmallTide v0.4.3 has no /metrics and no start time. Its
+    # /v1/tide/stats `prefix_cache` holds `live_hits`, `park_hits` and
+    # `misses`; the scheduler adds 1 to exactly one of them per admitted
+    # request, cache on or off, and they start at 0 at launch
+    # (crates/smalltide-cli/src/serving_core.rs `PrefixStats` at 49959b5c).
+    # Their sum is the request counter. No flag is needed.
+    "smalltide": ("counter", "/v1/tide/stats"),
 }
 
 #: Engines checked and found to publish no instance marker over HTTP (#948).
@@ -453,6 +460,8 @@ def parse_instance(kind: str, text: str) -> float | None:
     value = data.get("requests_total") if isinstance(data, dict) else None
     if value is None and isinstance(data, dict):
         value = _stats_counter(data.get("stats"))
+    if value is None and isinstance(data, dict) and "prefix_cache" in data:
+        value = _tide_counter(data.get("prefix_cache"))
     # bool is an int in Python; a true/false counter is not a counter.
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
@@ -504,6 +513,24 @@ def _stats_counter(stats: object) -> int | None:
     if not isinstance(stats, dict):
         return None
     values = [stats.get(name) for name in _STATS_COUNTER_NAMES]
+    if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in values):
+        return None
+    return sum(v for v in values if isinstance(v, int))
+
+
+#: SmallTide's per-request admission counters in /v1/tide/stats (#1790).
+_TIDE_COUNTER_NAMES = ("live_hits", "park_hits", "misses")
+
+
+def _tide_counter(prefix_cache: object) -> int | None:
+    """The sum of SmallTide's `prefix_cache` admission counters, or None.
+
+    All three must be present non-negative ints: a missing one means another
+    build, whose sum would not count every request.
+    """
+    if not isinstance(prefix_cache, dict):
+        return None
+    values = [prefix_cache.get(name) for name in _TIDE_COUNTER_NAMES]
     if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in values):
         return None
     return sum(v for v in values if isinstance(v, int))

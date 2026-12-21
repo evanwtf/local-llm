@@ -96,6 +96,9 @@ logger = logging.getLogger(__name__)
 # `acemusic` is the ACE Music service's Rust binary, `acemusic serve` (#1732).
 # It held 25.8 GiB on the DGX head while machine_state said FREE. It is matched
 # by exact name and subcommand, like `flare`: `acemusic run` is a client.
+# `smalltide-cli` is SmallTide's one binary (#1790). `serve` and `run` load the
+# model; `probe`, `pack` and the benches do not. On 2026-12-21 `smalltide-cli
+# serve` held Mistral 5 Nano on the DGX head while machine_state said FREE.
 INFERENCE = (
     "llama-server",
     "ollama",
@@ -108,7 +111,32 @@ INFERENCE = (
     "tensorfold-native",
     "flare",
     "acemusic",
+    "smalltide-cli",
 )
+
+#: The `smalltide-cli` subcommands that load a model (#1790): `serve` and the
+#: one-shot `run` (`smalltide-cli --help`, v0.4.3).
+SMALLTIDE_MODEL_COMMANDS = frozenset({"serve", "run"})
+#: SmallTide's one global option, `--env <path>` / `-e <path>`; it takes a value.
+SMALLTIDE_GLOBAL_VALUE_OPTIONS = frozenset({"--env", "-e"})
+
+
+def smalltide_subcommand(tokens: Sequence[str]) -> str | None:
+    """The subcommand of a `smalltide-cli` argv, or None if it is not one."""
+    if not tokens or pathlib.PurePath(tokens[0]).name != "smalltide-cli":
+        return None
+    rest = list(tokens[1:])
+    while rest and rest[0].startswith("-"):
+        option = rest.pop(0)
+        if option in SMALLTIDE_GLOBAL_VALUE_OPTIONS and rest:
+            rest.pop(0)
+    return rest[0] if rest else None
+
+
+def smalltide_server(tokens: Sequence[str]) -> bool:
+    """True if this argv is a `smalltide-cli` that holds a model (#1790)."""
+    return smalltide_subcommand(tokens) in SMALLTIDE_MODEL_COMMANDS
+
 
 #: The global options of flare's top-level CLI that take a value as the next
 #: token, so the subcommand can follow them. `--config` is the only one
@@ -148,6 +176,8 @@ def _marker_matches(marker: str, command: str) -> bool:
         return False
     if marker == "flare":
         return flare_server(tokens)
+    if marker == "smalltide-cli":
+        return smalltide_server(tokens)
     if marker == "acemusic":
         # `serve` is the first argument: the only global option is `--version`
         # (src/crates/acemusic/src/args.rs at bcd16f84).

@@ -1222,3 +1222,48 @@ def test_gpu_watts_reads_a_real_exporter(raw_http, monkeypatch):
 def test_gpu_watts_is_none_on_a_broken_reply(raw_http, monkeypatch, reply):
     monkeypatch.setattr(remote, "DCGM_EXPORTER_PORT", _port(raw_http(reply)))
     assert remote.gpu_watts("127.0.0.1", timeout=2.0) is None
+
+
+#: /v1/tide/stats of SmallTide v0.4.3 on the DGX head, 2026-12-21 (#1790), trimmed.
+TIDE_STATS = (
+    '{"lanes": 4, "max_seq": 262144, "prefix_cache": {"cached_tokens_total": 0,'
+    ' "live_hits": 2, "misses": 4, "park_hits": 1, "parked_convs": 0,'
+    ' "parked_mib": 0.0}, "total_experts": 14848}'
+)
+
+
+def test_smalltide_counts_admitted_requests_from_tide_stats():
+    asked = []
+
+    def fetch(url, timeout):
+        asked.append(url)
+        return TIDE_STATS
+
+    got = remote.read_instance("http://srv:8890", "smalltide", fetch)
+    assert asked == ["http://srv:8890/v1/tide/stats"]
+    assert got == {"engine": "smalltide", "kind": "counter", "value": 7}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"prefix_cache": {"live_hits": 2, "misses": 4}}',
+        '{"prefix_cache": {"live_hits": 2, "misses": 4.0, "park_hits": 0}}',
+        '{"prefix_cache": {"live_hits": true, "misses": 4, "park_hits": 0}}',
+        '{"prefix_cache": {"live_hits": -1, "misses": 4, "park_hits": 0}}',
+        '{"prefix_cache": null}',
+        '{"error": "not found"}',
+    ],
+)
+def test_smalltide_stats_that_are_not_counters_are_unreadable(body):
+    assert remote.parse_instance("counter", body) is None
+
+
+def test_check_instance_refuses_a_restarted_smalltide():
+    facts = {
+        "backend": "b",
+        "instance": {"engine": "smalltide", "kind": "counter", "value": 900},
+    }
+    backends = {"b": {"engine": "smalltide", "base_url": "http://srv:8890"}}
+    with pytest.raises(SystemExit, match="restarted"):
+        remote.check_instance(facts, backends, lambda url, timeout: TIDE_STATS)

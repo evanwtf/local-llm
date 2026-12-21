@@ -4774,6 +4774,7 @@ def test_the_argv_engines_match_server_facts():
         "tandemllm",
         "ds4",
         "hyperflare",
+        "smalltide",
     }
 
 
@@ -5357,3 +5358,145 @@ def test_series_run_flag_controls_first_run_independently_of_ledger():
     assert (
         run.is_first_run(None, [{"backend": "b", "task": "t1"}], "b", ["t1"]) is False
     )
+
+
+# --- #1790: SmallTide, whose effort only the client sets ---------------------
+
+ST = {"engine": "smalltide", "client_effort": "low", "server_effort": "unset"}
+
+
+def _st_gaps(backends, history=(), clients=("opencode",)):
+    return run.per_request_effort_gaps(backends, list(history), clients)
+
+
+def test_a_smalltide_backend_that_sends_low_passes() -> None:
+    assert _st_gaps({"b": dict(ST)}) == []
+    rows = [{"backend": "b", "client_effort": "low"}]
+    assert _st_gaps({"b": dict(ST)}, rows) == []
+
+
+@pytest.mark.parametrize("sent", [None, "unset"])
+def test_a_smalltide_backend_that_sends_no_effort_is_refused(sent) -> None:
+    """With no effort in the request the server runs at high."""
+    b = {k: v for k, v in ST.items() if k != "client_effort"}
+    if sent is not None:
+        b["client_effort"] = sent
+    (gap,) = _st_gaps({"b": b})
+    assert "per request only" in gap and "high" in gap
+
+
+def test_a_smalltide_backend_with_a_server_effort_is_refused() -> None:
+    (gap,) = _st_gaps({"b": {**ST, "server_effort": "low"}})
+    assert "no server-side effort setting" in gap
+
+
+def test_a_smalltide_backend_under_another_client_is_refused() -> None:
+    (gap,) = _st_gaps({"b": dict(ST)}, clients=("opencode", "claude"))
+    assert "['claude']" in gap
+
+
+def test_a_smalltide_backend_that_changes_its_effort_is_refused() -> None:
+    rows = [
+        {"backend": "b", "client_effort": "high"},
+        {"backend": "b", "client_effort": "medium", "excluded": True},
+        {"backend": "other", "client_effort": "low"},
+    ]
+    (gap,) = _st_gaps({"b": dict(ST)}, rows)
+    assert "newest recorded row has 'high'" in gap
+
+
+def test_the_per_request_guard_ignores_other_engines() -> None:
+    assert _st_gaps({"b": {"engine": "sglang", "client_effort": "unset"}}) == []
+
+
+def test_the_1790_backend_sends_low_from_the_client() -> None:
+    cfg = tomllib.loads((HERE / "tasks.toml").read_text())
+    spec = cfg["backend"]["mistral5nanomxfp4mtpsmalltidedgx"]
+    assert spec["engine"] in run.PER_REQUEST_EFFORT_ENGINES
+    assert spec["client_effort"] == "low"
+    assert run.per_request_effort_gaps({"x": spec}, [], ["opencode"]) == []
+    assert run.argv_effort("smalltide-cli serve /opt/st/.env") == spec["server_effort"]
+
+
+def test_main_runs_the_per_request_guard_with_the_argv_guard() -> None:
+    src = inspect.getsource(run.main)
+    at = src.index("server_effort_gaps(")
+    assert at < src.index("per_request_effort_gaps(") < src.index("setup_targets(pairs")
+
+
+ST_ENV = """\
+# a comment
+SMALLTIDE_ENGINE=nemochonk
+export SMALLTIDE_LANES=4
+SMALLTIDE_MODEL_DIR="/opt/st/models/x"
+SMALLTIDE_KV_INITIAL_TOKENS=65536
+SMALLTIDE_API_KEY=hunter2
+SMALLTIDE_HF_TOKEN=hunter2
+OTHER=1
+SMALLTIDE_PORT=8890
+"""
+
+
+def test_the_smalltide_env_file_is_read_without_secrets() -> None:
+    assert run.parse_env_file(ST_ENV) == {
+        "SMALLTIDE_ENGINE": "nemochonk",
+        "SMALLTIDE_LANES": "4",
+        "SMALLTIDE_MODEL_DIR": "/opt/st/models/x",
+        "SMALLTIDE_KV_INITIAL_TOKENS": "65536",
+        "SMALLTIDE_PORT": "8890",
+    }
+
+
+@pytest.mark.parametrize(
+    ("argv", "environ", "want"),
+    [
+        ("smalltide-cli serve /etc/a.env", {}, "/etc/a.env"),
+        ("smalltide-cli serve a.env", {}, "/srv/a.env"),
+        ("smalltide-cli --env /etc/b.env serve /etc/a.env", {}, "/etc/b.env"),
+        ("smalltide-cli -e /etc/b.env serve", {}, "/etc/b.env"),
+        ("smalltide-cli serve", {"SMALLTIDE_ENV": "/etc/c.env"}, "/etc/c.env"),
+        ("smalltide-cli serve", {}, "/srv/.env"),
+    ],
+)
+def test_the_smalltide_env_file_follows_the_cli_order(argv, environ, want) -> None:
+    got = run.smalltide_env_file(argv.split(), pathlib.Path("/srv"), environ)
+    assert got == pathlib.Path(want)
+
+
+def test_the_smalltide_argv_is_read_on_its_port(tmp_path) -> None:
+    env_file = tmp_path / ".env.nemochonk"
+    env_file.write_text(ST_ENV)
+    serve = f"/opt/st/smalltide-cli serve {env_file}"
+    ps = (
+        "  101 systemd-run --user /opt/st/smalltide-cli serve x\n"
+        "  102 /opt/st/smalltide-cli probe\n"
+        f"  103 {serve}\n"
+    )
+    environs = {103: {"SMALLTIDE_EXPERT_RAM_MB": "0", "SMALLTIDE_KEY": "x"}}
+    got = run.smalltide_argv(
+        ps,
+        8890,
+        cwd_of=lambda pid: tmp_path,
+        environ_of=lambda pid: environs.get(pid, {}),
+    )
+    assert got is not None
+    argv, config = got
+    assert argv == serve
+    assert config["env_file"] == str(env_file)
+    assert config["settings"]["SMALLTIDE_LANES"] == "4"
+    assert config["process_env"] == {"SMALLTIDE_EXPERT_RAM_MB": "0"}
+    assert run.argv_effort(argv) == run.EFFORT_UNSET
+    # Another port, or a process env that moves the port, is another server.
+    kw = {"cwd_of": lambda pid: tmp_path}
+    assert run.smalltide_argv(ps, 8888, environ_of=lambda pid: {}, **kw) is None
+    moved = {"SMALLTIDE_PORT": "9000"}
+    assert run.smalltide_argv(ps, 8890, environ_of=lambda pid: moved, **kw) is None
+    assert run.smalltide_argv(ps, 9000, environ_of=lambda pid: moved, **kw)
+
+
+def test_a_smalltide_without_a_readable_env_file_never_matches(tmp_path) -> None:
+    ps = f"  103 /opt/st/smalltide-cli serve {tmp_path / 'missing.env'}\n"
+    got = run.smalltide_argv(
+        ps, 8000, cwd_of=lambda pid: None, environ_of=lambda pid: {}
+    )
+    assert got is None

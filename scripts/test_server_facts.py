@@ -269,6 +269,7 @@ def test_the_engines_with_an_argv_reader():
         "tandemllm",
         "ds4",
         "hyperflare",
+        "smalltide",
     }
 
 

@@ -1665,3 +1665,42 @@ def test_engine_releases_cover_pulled_images_without_recipe_dir():
         ("1.4.0rc4", "1.4.0rc5", "behind")
     ]
     assert preflight.check_engine_releases(backends, run) is False
+
+
+#: The SmallTide server on the DGX head, 2026-12-21 (#1790), paths shortened.
+SMALLTIDE_SERVE = "/opt/st/smalltide-cli serve /opt/st/.env.nemochonk.dgx-spark"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        SMALLTIDE_SERVE,
+        "/opt/st/smalltide-cli serve",
+        "/opt/st/smalltide-cli --env /opt/st/.env serve",
+        "/opt/st/smalltide-cli -e /opt/st/.env serve",
+        "/opt/st/smalltide-cli run -p hello -n 8 --effort low",
+    ],
+)
+def test_a_smalltide_that_holds_a_model_is_a_server(command):
+    """#1790: it held 51.9 GiB while machine_state said FREE."""
+    ps = f"  PID    RSS  ELAPSED COMMAND\n4242 54000000 06:00 {command}\n"
+    (got,) = preflight.parse_ps(ps)
+    assert got.short == "smalltide-cli"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/opt/st/smalltide-cli probe",
+        "/opt/st/smalltide-cli pack-nemochonk /opt/st/models/x",
+        "/opt/st/smalltide-cli --env serve probe",
+        "/opt/st/smalltide-cli",
+        # A wrapper, a launcher and a shell that only name it.
+        "systemd-run --user --unit smalltide-serve /opt/st/smalltide-cli serve",
+        "bash /opt/st/smalltide.sh serve .env",
+        "/opt/st/smalltide-cli-old serve",
+    ],
+)
+def test_a_process_that_only_names_smalltide_is_not_a_server(command):
+    ps = f"  PID    RSS  ELAPSED COMMAND\n4242 26000000 00:10 {command}\n"
+    assert preflight.parse_ps(ps) == []
