@@ -334,7 +334,7 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 
 ### Cortex-X925-128GB-GB10-x2
 
-*Generated from `hardware/Cortex-X925-128GB-GB10-x2/results.jsonl` — 5544 rows, sha256 2279482c2e2f.*
+*Generated from `hardware/Cortex-X925-128GB-GB10-x2/results.jsonl` — 5586 rows, sha256 408acf95a6b1.*
 
 #### Every stack measured under OpenCode
 
@@ -421,9 +421,9 @@ Excision tasks only; `script-*` excluded because they are a different class.
 | inkling2mininvfp4vllmdsparkdual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.3.2 uv=0.13.9) | 21/21 | 102s | 319s | 4.2x | 1.7x | 28.7x |
 | dsv41f1214v3tfmiaaidual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.1) | 42/42 | 113s | 384s | 3.6x | 2.0x | 33.4x |
 | glm53fexl3tfmiaaidual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.34 uv=0.12.21 python=3.14.7) | 21/21 | 113s | 353s | 2.7x | 1.6x | 18.5x |
+| dsv41f1214v3tfmiaaidual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.6) | 42/42 | 115s | 380s | 2.5x | 1.8x | 29.2x |
 | dsv41f1214v3tfmiaaidual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.0) | 21/21 | 116s | 368s | 3.3x | 1.5x | 23.0x |
 | glm53fexl3tfqmiaai20261010dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.35 uv=0.13.0 python=3.14.8 ripgrep=15.2.0) | 63/63 | 120s | 330s | 2.6x | 1.3x | 18.1x |
-| dsv41f1214v3tfmiaaidual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.6) | 21/21 | 121s | 360s | 2.3x | 1.4x | 20.0x |
 | glm53fexl3tfqmiaaiv171dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.34 uv=0.12.23 python=3.14.8) | 21/21 | 122s | 338s | 2.3x | 1.3x | 17.8x |
 | glm53fexl3tfmiaaiv132dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.12.22) | 21/21 | 124s | 344s | 2.9x | 1.2x | 17.8x |
 | glm53fexl3tfablitmiaaiv18dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.34 uv=0.12.23 python=3.14.8) | 20/21 | 130s | 432s | 2.6x | 1.6x | 22.6x |
@@ -530,9 +530,9 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 | dsv41f1214v3tfmiaaidual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.0) | 21/21 | 7/21 | 342s | 1613s | 2.0x | 1.5x | 14.3x |
 | glm53fexl3dual2xrclatestout64k @ Corei3-7100-16GB+image (uv=0.12.20) | 20/21 | 2/21 | 355s | 1596s | 1.6x | 1.2x | 9.7x |
 | glm53ftfjaydual2xrc @ Corei3-7100-16GB+image (uv=0.12.20) | 20/21 | 2/21 | 355s | 1297s | 2.2x | 1.5x | 16.9x |
+| dsv41f1214v3tfmiaaidual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.6) | 41/42 | 14/42 | 360s | 1305s | 2.0x | 1.6x | 11.6x |
 | glm53fnvfp4kindlingdual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.12.22) | 57/63 | 7/63 | 364s | 1478s | 3.4x | 1.8x | 13.7x |
 | glm53ftfjaydual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.33) | 41/42 | 4/42 | 366s | 1376s | 1.9x | 1.3x | 12.8x |
-| dsv41f1214v3tfmiaaidual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.6) | 21/21 | 7/21 | 382s | 1234s | 2.0x | 1.5x | 10.9x |
 | dsv41f1017tfzigjaydual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.32 uv=0.13.1) | 13/14 | 12/14 | 392s | 1289s | 4.5x | 2.4x | 14.6x |
 | qwen38fnhibrid48v52dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.35 uv=0.12.23 python=3.14.8 ripgrep=15.2.0) | 6/7 | 2/7 | 422s | 1709s | — | — | 8.5x |
 | dsv41f1017exl3serodual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.0.32 uv=0.13.1) | 20/20 | 17/20 | 443s | 1396s | 5.2x | 1.7x | 9.3x |
@@ -592,7 +592,7 @@ Seven commits from gmail-archive's history, 60-600 changed lines each. The targe
 | mimo26fdual2xrc @ Corei3-7100-16GB+image@10g | 38s |
 | glm53fexl3tfqmiaai20261010dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.1) | 38s |
 | glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.14) | 38s |
-| dsv41f1214v3tfmiaaidual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.6) | 39s |
+| dsv41f1214v3tfmiaaidual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=2.6.6) | 38s |
 | glm53fexl3tfqmiaai20261010dual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (opencode=1.18.35 uv=0.13.0 python=3.14.8 ripgrep=15.2.0) | 39s |
 | glm53fexl3v2dflash2tfmiaaidual2x @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.15) | 39s |
 | dsv41f1017exl3serodual2xrc @ 13th-Gen-Intel-Corei9-13900H-64GB+image (uv=0.13.5 python=3.14.9) | 39s |
