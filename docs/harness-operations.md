@@ -133,6 +133,14 @@ Historical multi-client rows stay valid.
   effort set by an environment variable or a chat template is not seen, and a
   first run with no declaration is not checked. When OpenCode sends the effort
   (`client_effort`), a change from the recorded row only warns.
+- **An engine that takes the effort per request only has its own guard
+  (#1790).** SmallTide has no server-side effort setting, and a request with
+  no `reasoning_effort` runs at high. For an engine in
+  `run.PER_REQUEST_EFFORT_ENGINES`, `run.py` refuses a backend whose
+  `client_effort` is missing or `"unset"`, a `server_effort` other than
+  `"unset"`, any client but OpenCode, and a `client_effort` that differs from
+  the newest recorded row's. The OpenCode entry check below then proves the
+  client sends that value.
 - **A backend states who owns the reasoning effort with `client_effort`.**
   `"unset"`: the server owns it, and the OpenCode entry must send none (#1503).
   `"low"`: the model's `options` in the OpenCode entry must send

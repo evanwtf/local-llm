@@ -128,6 +128,7 @@ into the fork first, then build the fork.
 | 8030 | single-node vLLM; metrics on the API port |
 | 8043 | the video-gen gallery on the head: read-only, LAN only (`scripts/videogen/gallery_serve.py`, #1413) |
 | 8888 | the two-Spark recipes |
+| 8890 | SmallTide on the head (#1790); set `SMALLTIDE_HOST=0.0.0.0` in its env file |
 
 **Bind `0.0.0.0`.** Loopback binding silently broke monitoring for weeks:
 Prometheus targets sat at `up=0` because nothing they pointed at was
