@@ -155,18 +155,25 @@ Historical multi-client rows stay valid.
   caps. Its `POST /v1/tide/config` and `/v1/overlay/reload` routes are not
   limited to loopback, so any LAN host can change the running server
   mid-batch; nothing records that.
-- **A REXL3 server must set an effort, and run its series' variables and
-  worker rank (#1791).** With no `--default-reasoning-effort`, a
-  DeepSeek-V4.1 request that names no effort does not think at all, so
+- **A REXL3 server must set an effort, run one launch on both ranks, and
+  run its series' settings (#1791).** With no `--default-reasoning-effort`,
+  a DeepSeek-V4.1 request that names no effort does not think at all, so
   `run.py` refuses a REXL3 backend whose `server_effort` and
-  `client_effort` are both missing or `"unset"`. The recipe's kernel and
-  cache switches (`REXL3_DSV41_KV`, `REXL3_GLM_PDL`, `NCCL_*`) are process
-  variables, which the argv pooling guard cannot see. `run.py` records rank
-  0's as `env.server_env`, and `server_facts.py --cluster-peer` records rank
-  1's argv and variables as `env.cluster.peer.server_argv` and
-  `env.cluster.peer.server_env`. `run.py` refuses when any of the three
-  differs from the newest recorded row's. Both ranks take rank 0's fabric
-  address as `--tp-peer`: rank 0 listens on it.
+  `client_effort` are both missing or `"unset"`. The argv pooling guard
+  reads only the flags that change the graph, and the recipe's kernel and
+  cache switches (`REXL3_GLM_PDL`, `NCCL_*`) are process variables. So
+  `run.py` records rank 0's argv, variables (`env.server_env`) and binary
+  hash (`env.rexl3_exe`), and `server_facts.py --cluster-peer` records rank
+  1's as `env.cluster.peer.server_argv`, `server_env` and `exe_sha256`.
+  On a live batch, `run.py` refuses when the worker rank is not recorded;
+  when the two ranks differ in flags (less `--host`, `--tp-rank` and
+  `--allow-keyless-network-bind`), in variables or in binary; when rank 0
+  does not run the `engine_tree` binary; and when the whole argv (the
+  executable and `--model` reduced to their names) or the variables of
+  either rank differ from the newest recorded row's. Diagnostic variables
+  (`run.REXL3_UNMEASURED_ENV`, such as `NCCL_DEBUG`) are not compared.
+  Both ranks take rank 0's fabric address as `--tp-peer`: rank 0 listens
+  on it.
 - **A backend states who owns the reasoning effort with `client_effort`.**
   `"unset"`: the server owns it, and the OpenCode entry must send none (#1503).
   `"low"`: the model's `options` in the OpenCode entry must send

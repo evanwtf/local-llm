@@ -267,8 +267,10 @@ CLIENT_ENGINE_KEYS = frozenset(
         # #1790: SmallTide's release version and the env file its server runs.
         "smalltide",
         "smalltide_config",
-        # #1791: REXL3's release version, from the asset name on the server.
+        # #1791: REXL3's release version, from the asset name on the server,
+        # and the hash of the binary rank 0 runs.
         "rexl3",
+        "rexl3_exe",
         "parallelism",
         "sglang",
         "sglang_image",

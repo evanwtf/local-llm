@@ -5632,8 +5632,8 @@ def test_main_checks_the_effort_before_the_lock_and_the_config_after() -> None:
 RX_BIN = "/opt/rx/v0.1.5/rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121"
 RX_ARGS = (
     "--model /m/dsv41 --served-model-name DSV4.1 --port 8888 --slots 4 "
-    "--default-thinking template --default-reasoning-effort low --tp-ranks 2 "
-    "--tp-peer 10.0.0.1:29500 --allow-unvalidated-pack"
+    "--default-reasoning-effort low --tp-ranks 2 "
+    "--tp-peer 10.0.0.1:29500 --allow-unvalidated-pack --no-vision --no-video"
 )
 RX_RANK0 = f"{RX_BIN} {RX_ARGS} --host 0.0.0.0 --allow-keyless-network-bind --tp-rank 0"
 RX_RANK1 = f"{RX_BIN} {RX_ARGS} --host 127.0.0.1 --tp-rank 1"
@@ -5647,6 +5647,7 @@ RX_ENV = {
     "HOME": "/home/someone",
     "PATH": "/usr/bin",
 }
+RX_SHA = "a" * 64
 
 
 def test_a_rexl3_flag_is_its_last_value() -> None:
@@ -5683,6 +5684,24 @@ def test_the_rexl3_server_env_keeps_engine_variables_only() -> None:
     }
 
 
+def test_diagnostic_variables_are_not_measured() -> None:
+    env = {"NCCL_DEBUG": "INFO", "NCCL_DEBUG_SUBSYS": "INIT", "REXL3_GLM_PDL": "15"}
+    assert run.rexl3_measured_env(env) == {"REXL3_GLM_PDL": "15"}
+    assert run.rexl3_measured_env(None) == {}
+
+
+def test_the_rexl3_launch_form_names_the_binary_and_pack_only() -> None:
+    assert run.rexl3_launch("/a/b/rexl3-serve --model /home/x/m/pack --port 8888") == (
+        "rexl3-serve --model pack --port 8888"
+    )
+    # The rank flags and their values go only when asked.
+    assert run.rexl3_launch(RX_RANK0, drop_rank_flags=True) == run.rexl3_launch(
+        RX_RANK1, drop_rank_flags=True
+    )
+    assert run.rexl3_launch(RX_RANK0) != run.rexl3_launch(RX_RANK1)
+    assert "--slots 4" in run.rexl3_launch(RX_RANK0, drop_rank_flags=True)
+
+
 def test_the_rexl3_rank0_argv_is_read_on_its_port() -> None:
     ps = (
         f"  101 systemd-run --user --unit rexl3-rank0 {RX_RANK0}\n"
@@ -5693,8 +5712,8 @@ def test_the_rexl3_rank0_argv_is_read_on_its_port() -> None:
     environs = {103: {}, 104: RX_ENV}
     got = run.rexl3_argv(ps, 8888, lambda pid: environs.get(pid, {}))
     assert got is not None
-    argv, server_env = got
-    assert argv == RX_RANK0
+    argv, server_env, pid = got
+    assert (argv, pid) == (RX_RANK0, 104)
     assert server_env["REXL3_DSV41_KV"] == "q4"
     assert "REXL3_API_KEY" not in server_env
     # The #1783 guard reads the server's effort from this argv.
@@ -5721,11 +5740,30 @@ def test_the_rexl3_follower_is_found_only_when_alone() -> None:
         f"  104 {RX_RANK0}\n  103 {RX_RANK1}\n", lambda pid: environs.get(pid, {})
     )
     assert got is not None
-    assert got[0] == RX_RANK1
+    assert (got[0], got[2]) == (RX_RANK1, 103)
     assert got[1]["REXL3_GLM_PDL"] == "15"
     assert run.rexl3_follower(f"  104 {RX_RANK0}\n", lambda pid: {}) is None
     two = f"  103 {RX_RANK1}\n  107 {RX_RANK1}\n"
     assert run.rexl3_follower(two, lambda pid: {}) is None
+
+
+@pytest.mark.skipif(not pathlib.Path("/proc/self/exe").exists(), reason="needs /proc")
+def test_the_running_binary_is_hashed_and_matched_to_the_tree(tmp_path) -> None:
+    """`rexl3_exe` reads /proc/<pid>/exe: this test's own interpreter."""
+    exe = pathlib.Path(os.readlink(f"/proc/{os.getpid()}/exe"))
+    got = run.rexl3_exe(os.getpid(), str(tmp_path))
+    assert got == {"sha256": run.sha256_of(exe), "engine_tree_binary": False}
+    assert got["sha256"] and len(got["sha256"]) == 64
+    # A tree whose one release binary is that file: a hard link, or a copy
+    # elsewhere would be another file.
+    link = tmp_path / "rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121"
+    try:
+        os.link(exe, link)
+    except OSError:
+        pytest.skip("cannot hard-link the interpreter into tmp_path")
+    assert run.rexl3_exe(os.getpid(), str(tmp_path))["engine_tree_binary"] is True
+    assert run.rexl3_exe(os.getpid(), None)["engine_tree_binary"] is False
+    assert run.sha256_of(tmp_path / "absent") is None
 
 
 def test_rexl3_is_an_argv_engine_on_both_sides() -> None:
@@ -5748,21 +5786,33 @@ def test_a_rexl3_server_without_the_declared_effort_is_refused() -> None:
     )
 
 
+RX_TIER = "gb10-spark-x2"
+
+
 def _rx_gaps(live, history=(), **backend):
-    backends = {"b": {"engine": "rexl3", "server_effort": "low", **backend}}
-    return run.rexl3_settings_gaps({"b": live}, backends, list(history))
+    spec = {"engine": "rexl3", "server_effort": "low", "tier": RX_TIER, **backend}
+    return run.rexl3_settings_gaps({"b": live}, {"b": spec}, list(history))
 
 
-def _rx_env(kv="q4", peer_argv=RX_RANK1, peer_pdl="15"):
+def _rx_env(
+    head=RX_RANK0,
+    kv="q4",
+    peer_argv=RX_RANK1,
+    peer_kv=None,
+    peer_sha=RX_SHA,
+    **extra_env,
+):
+    peer: dict[str, Any] = {
+        "server_argv": peer_argv,
+        "server_env": {"REXL3_DSV41_KV": peer_kv or kv, **extra_env},
+    }
+    if peer_sha is not None:
+        peer["exe_sha256"] = peer_sha
     return {
-        "server_env": {"REXL3_DSV41_KV": kv},
-        "cluster": {
-            "nodes": 2,
-            "peer": {
-                "server_argv": peer_argv,
-                "server_env": {"REXL3_GLM_PDL": peer_pdl},
-            },
-        },
+        "server_argv": head,
+        "server_env": {"REXL3_DSV41_KV": kv, **extra_env},
+        "rexl3_exe": {"sha256": RX_SHA, "engine_tree_binary": True},
+        "cluster": {"nodes": 2, "peer": peer},
     }
 
 
@@ -5785,17 +5835,40 @@ def test_a_rexl3_backend_that_sets_no_effort_is_refused(declared) -> None:
 def test_the_same_rexl3_settings_pass() -> None:
     row = {"backend": "b", "env": _rx_env()}
     assert _rx_gaps(_rx_env(), [row]) == []
+    # The same release and pack under another home is the same launch.
+    moved = _rx_env(
+        head=RX_RANK0.replace("/m/dsv41", "/home/other/models/dsv41").replace(
+            "/opt/rx", "/home/other/rexl3"
+        ),
+        peer_argv=RX_RANK1.replace("/m/dsv41", "/home/other/models/dsv41").replace(
+            "/opt/rx", "/home/other/rexl3"
+        ),
+    )
+    assert _rx_gaps(moved, [row]) == []
+    # A diagnostic variable is not a setting.
+    assert _rx_gaps(_rx_env(NCCL_DEBUG="INFO"), [row]) == []
 
 
 @pytest.mark.parametrize(
     "live, part",
     [
-        (_rx_env(kv="fp16"), "server_env"),
-        (_rx_env(peer_pdl="0"), "cluster.peer.server_env"),
+        # H1: a rank-0 flag that the pooling guard does not read.
         (
-            _rx_env(peer_argv=RX_RANK1.replace("--slots 4", "--slots 1")),
-            "cluster.peer.server_argv",
+            _rx_env(
+                head=RX_RANK0.replace("--slots 4", "--slots 1"),
+                peer_argv=RX_RANK1.replace("--slots 4", "--slots 1"),
+            ),
+            "server_argv",
         ),
+        (
+            _rx_env(
+                head=RX_RANK0.replace(" --no-vision", ""),
+                peer_argv=RX_RANK1.replace(" --no-vision", ""),
+            ),
+            "server_argv",
+        ),
+        (_rx_env(kv="fp16"), "server_env"),
+        (_rx_env(REXL3_GLM_PDL="0"), "cluster.peer.server_env"),
     ],
 )
 def test_changed_rexl3_settings_are_refused(live, part) -> None:
@@ -5805,18 +5878,66 @@ def test_changed_rexl3_settings_are_refused(live, part) -> None:
         {"backend": "b", "env": live, "excluded": True},
         {"backend": "other", "env": live},
     ]
-    (gap,) = _rx_gaps(live, history)
-    assert f"server's {part} differs" in gap
-    assert "own backend name" in gap
+    gaps = _rx_gaps(live, history)
+    assert any(f"server's {part} differs" in g for g in gaps), gaps
+    assert all("own backend name" in g for g in gaps)
 
 
-def test_a_rexl3_part_the_server_does_not_record_is_not_compared() -> None:
-    """The worker's record can be missing, with the reason in the facts."""
+def test_a_two_spark_rexl3_batch_without_the_worker_rank_is_refused() -> None:
+    """H1: a missing worker record no longer passes in silence."""
     history = [{"backend": "b", "env": _rx_env()}]
-    live = {"server_env": {"REXL3_DSV41_KV": "q4"}, "cluster": {"nodes": 2}}
-    assert _rx_gaps(live, history) == []
-    # A first row has nothing to compare with.
+    live = {
+        "server_argv": RX_RANK0,
+        "server_env": {"REXL3_DSV41_KV": "q4"},
+        "rexl3_exe": {"sha256": RX_SHA, "engine_tree_binary": True},
+        "cluster": {"nodes": 2, "peer": {"server_env_missing": "ssh failed, exit 255"}},
+    }
+    (gap,) = _rx_gaps(live, history)
+    assert "worker rank is not recorded" in gap and "ssh failed" in gap
+    # One Spark has no worker to record.
+    assert _rx_gaps(live, history, tier="gb10-spark") == []
+    # A first row has nothing to compare with, but the launch is still checked.
     assert _rx_gaps(_rx_env(kv="fp16")) == []
+
+
+@pytest.mark.parametrize(
+    "live, words",
+    [
+        (
+            _rx_env(peer_argv=RX_RANK1.replace("--slots 4", "--slots 1")),
+            "different flags",
+        ),
+        (
+            _rx_env(
+                peer_argv=RX_RANK1.replace("--tp-rank 1", "--tp-rank 1 --kv-dtype fp16")
+            ),
+            "different flags",
+        ),
+        (_rx_env(peer_kv="fp16"), "different variables ['REXL3_DSV41_KV']"),
+        (_rx_env(peer_sha="b" * 64), "one binary"),
+        (_rx_env(peer_sha=None), "one binary"),
+    ],
+)
+def test_two_ranks_of_one_rexl3_launch_must_match(live, words) -> None:
+    """M1 and L2: one argv (less the rank flags), one set of variables, one binary."""
+    (gap,) = _rx_gaps(live)
+    assert words in gap
+
+
+def test_the_ranks_may_differ_only_in_the_rank_flags_and_diagnostics() -> None:
+    live = _rx_env()
+    live["cluster"]["peer"]["server_env"]["NCCL_DEBUG"] = "INFO"
+    assert _rx_gaps(live) == []
+
+
+def test_a_rank0_off_the_engine_tree_binary_is_refused() -> None:
+    live = _rx_env()
+    live["rexl3_exe"] = {"sha256": RX_SHA, "engine_tree_binary": False}
+    (gap,) = _rx_gaps(live)
+    assert "does not run the release binary" in gap
+    del live["rexl3_exe"]
+    gaps = _rx_gaps(live)
+    assert any("does not run the release binary" in g for g in gaps)
 
 
 def test_main_checks_the_rexl3_settings_with_the_others() -> None:

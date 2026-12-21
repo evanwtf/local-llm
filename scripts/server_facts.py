@@ -22,6 +22,7 @@ import argparse
 import json
 import logging
 import pathlib
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -287,14 +288,20 @@ def peer_container_settings(
     return got
 
 
-#: The worker's process table, then the environment of each `rexl3-serve`
-#: on it, one `@@environ <pid>` header per process (#1791). REXL3 runs
-#: natively, so there is no container to inspect.
+#: The worker's process table, then for each `rexl3-serve` on it a
+#: `@@environ <pid>` header, its environment, and `@@sha256 <hex>`, the hash
+#: of the binary it runs (#1791). REXL3 runs natively, so there is no
+#: container to inspect. The hash reads `/proc/<pid>/exe`, the file the
+#: process runs even when its path was replaced.
 PS_REXL3 = r"""ps ax -o pid=,command= || exit 3
 for d in /proc/[0-9]*; do
   exe=$(tr '\0' '\n' < "$d/cmdline" 2>/dev/null | head -n 1)
   case "${exe##*/}" in
-    rexl3-serve*) echo "@@environ ${d#/proc/}"; tr '\0' '\n' < "$d/environ" 2>/dev/null ;;
+    rexl3-serve*)
+      echo "@@environ ${d#/proc/}"
+      tr '\0' '\n' < "$d/environ" 2>/dev/null
+      echo "@@sha256 $(sha256sum < "$d/exe" 2>/dev/null | cut -d ' ' -f 1)"
+      ;;
   esac
 done
 true
@@ -302,37 +309,52 @@ true
 
 #: The line that starts one process's environment in `PS_REXL3`'s output.
 ENVIRON_HEADER = "@@environ "
+#: The line that carries the hash of that process's binary.
+SHA256_HEADER = "@@sha256 "
 
 
-def parse_ps_rexl3(text: str) -> tuple[str, dict[int, dict[str, str]]]:
-    """(the `ps` text, pid -> environment) from `PS_REXL3`'s output."""
+def parse_ps_rexl3(
+    text: str,
+) -> tuple[str, dict[int, dict[str, str]], dict[int, str]]:
+    """(the `ps` text, pid -> environment, pid -> binary sha256) from
+    `PS_REXL3`'s output. A hash that is not 64 hex digits is left out."""
     ps_lines: list[str] = []
     environs: dict[int, dict[str, str]] = {}
+    hashes: dict[int, str] = {}
     current: dict[str, str] | None = None
+    pid: int | None = None
     for line in text.splitlines():
         if line.startswith(ENVIRON_HEADER):
-            pid = line.removeprefix(ENVIRON_HEADER).strip()
-            current = environs.setdefault(int(pid), {}) if pid.isdigit() else None
+            given = line.removeprefix(ENVIRON_HEADER).strip()
+            pid = int(given) if given.isdigit() else None
+            current = environs.setdefault(pid, {}) if pid is not None else None
+        elif line.startswith(SHA256_HEADER) and pid is not None:
+            digest = line.removeprefix(SHA256_HEADER).strip()
+            if re.fullmatch(r"[0-9a-f]{64}", digest):
+                hashes[pid] = digest
+            current = None
         elif current is not None:
             name, eq, value = line.partition("=")
             if eq:
                 current[name] = value
         elif not environs:
             ps_lines.append(line)
-    return "\n".join(ps_lines), environs
+    return "\n".join(ps_lines), environs, hashes
 
 
 def peer_rexl3_settings(peer: str) -> dict[str, Any]:
-    """The worker rank's `server_argv` and `server_env`, read over ssh (#1791).
+    """The worker rank's `server_argv`, `server_env` and `exe_sha256` (#1791).
 
-    Every rank of a REXL3 group must take the same model, slots, context,
-    prefill chunk and drafting, and the server refuses a mismatch by name
-    (crates/server/src/main.rs at 5b710c61). Its variables are not checked:
-    rank 1 can run other kernels (REXL3_GLM_PDL, REXL3_DSV41_KV) than rank 0,
-    and only this record shows it. The filter is the head's
-    (`run.rexl3_server_env`). When ssh fails, or the worker runs no single
-    follower rank, `server_env_missing` says what was observed; ssh's own
-    text goes to the log.
+    Read over ssh. The server refuses a rank whose model, slots, context,
+    prefill chunk or drafting differ from rank 0's (the header of
+    crates/server/src/main.rs at 5b710c61), but not one whose variables
+    differ: rank 1 can run another REXL3_GLM_PDL or NCCL setting than rank
+    0, and only this record shows it. (`--kv-dtype` overwrites
+    REXL3_DSV41_KV at boot, `apply_kv_dtype` in main.rs.) The filter is the
+    head's (`run.rexl3_server_env`); `run.rexl3_settings_gaps` compares the
+    two ranks. When ssh fails, or the worker runs no single follower rank,
+    `server_env_missing` says what was observed; ssh's own text goes to the
+    log.
     """
     import run
 
@@ -342,7 +364,7 @@ def peer_rexl3_settings(peer: str) -> dict[str, Any]:
         logger.warning("cannot read the peer's processes: %s", exc)
         why = "ps failed on the peer, exit 3" if exc.returncode == 3 else exc.category
         return {"server_env_missing": f"cannot read the peer's processes: {why}"}
-    ps_text, environs = parse_ps_rexl3(out)
+    ps_text, environs, hashes = parse_ps_rexl3(out)
     found = run.rexl3_follower(ps_text, lambda pid: environs.get(pid, {}))
     if found is None:
         return {
@@ -351,8 +373,10 @@ def peer_rexl3_settings(peer: str) -> dict[str, Any]:
                 f"({len(environs)} rexl3-serve processes listed)"
             )
         }
-    argv, env = found
+    argv, env, pid = found
     got: dict[str, Any] = {"server_argv": argv}
+    if pid in hashes:
+        got["exe_sha256"] = hashes[pid]
     if env:
         got["server_env"] = env
     else:
