@@ -135,6 +135,12 @@ SANDBOX_BLOCK = "The user has specified a rule which prevents you"
 #: 2026-10-17 nine of them made a 39-trial #1108 run a "dead tool" (#1136).
 SEARCH_UNAVAILABLE = "Web search cancelled"
 
+#: OpenCode 2.6.6's text for the same end: `Unable to search the web for
+#: <query>`, still with `providerCall.executed: false`. On 2026-12-21 seven of
+#: them made a 42-trial #1790 run a "dead tool" (#1797). Match both: an older
+#: client still writes the first.
+SEARCH_UNAVAILABLE_TEXTS = (SEARCH_UNAVAILABLE, "Unable to search the web for")
+
 #: OpenCode 2.x's text for a `question` call in a non-interactive run: no user
 #: can answer, so the client cancels the call and tells the model to go on.
 #: The call stays a model error (#1086: the model chose to ask). A `question`
@@ -295,7 +301,7 @@ def classify_tool_error(tool: str, error: str) -> tuple[str, str | None]:
     """(kind, signature) for one failed call's error text."""
     if SANDBOX_BLOCK in error:
         return "sandbox", None
-    if tool == "websearch" and SEARCH_UNAVAILABLE in error:
+    if tool == "websearch" and any(t in error for t in SEARCH_UNAVAILABLE_TEXTS):
         return "sandbox", None
     for name, pattern in HARNESS_SIGNATURES:
         if name in NETWORK_SIGNATURES and tool in EXTERNAL_TOOLS:
