@@ -6101,9 +6101,12 @@ server_effort = "high"
 # - --model is the pack's directory under ~/models as this repo names it, not
 #   ~/models/DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw; --served-model-name keeps the recipe's name;
 # - REXL3_NCCL_LIB names the NCCL copy (the recipe sets none, and no node has a system NCCL);
-# - the four NCCL rails of scripts/tensorfold_native_two_node.py, NCCL_IB_HCA as a plain list
-#   (the recipe writes "==<hca>", an exact match, and only when IB_HCA is given), and
-#   NCCL_IB_GID_INDEX=3 (the RoCE v2 IPv4 GID on these nodes; the recipe sets none);
+# - two RoCE rails, NCCL_IB_HCA as a plain list (the recipe writes "==<hca>", an exact match,
+#   and only when IB_HCA is given), and NCCL_IB_GID_INDEX=3 (the RoCE v2 IPv4 GID on these
+#   nodes; the recipe sets none). The rails are rocep1s0f1 (10.0.0.x, the --tp-peer subnet) and
+#   roceP2p1s0f1 (10.0.1.x), port f1 on each PCIe root. Not the four rails of
+#   scripts/tensorfold_native_two_node.py: REXL3's own RoCE transport (REXL3_TP_TRANSPORT=auto)
+#   refuses more than two devices at boot ("one or two RDMA devices", exit 101, 2026-12-21);
 # - none of env.sh's exports (REXL3_RELEASE_TAG, REXL3_COMMIT, REXL3_BIN and the paths) reach the
 #   server: systemd-run passes only the --setenv list.
 # Both ranks take rank 0's fabric address as --tp-peer: rank 0 listens on it and rank 1 connects
@@ -6125,8 +6128,8 @@ server_effort = "high"
 #     --setenv=REXL3_DSV41_KV=q4 --setenv=REXL3_DSV41_SPEC_LEARN=1 --setenv=REXL3_DSV41_MOE_TOPP=1.0 \
 #     --setenv=REXL3_GLM_PDL=15 --setenv=NCCL_MAX_NCHANNELS=4 \
 #     --setenv=REXL3_NCCL_LIB=$HOME/tensorfold-native/nccl/libnccl.so.2 \
-#     --setenv=NCCL_SOCKET_IFNAME=enp1s0f1np1,enP2p1s0f1np1,enp1s0f0np0,enP2p1s0f0np0 \
-#     --setenv=NCCL_IB_HCA=rocep1s0f1,roceP2p1s0f1,rocep1s0f0,roceP2p1s0f0 --setenv=NCCL_IB_GID_INDEX=3 \
+#     --setenv=NCCL_SOCKET_IFNAME=enp1s0f1np1,enP2p1s0f1np1 \
+#     --setenv=NCCL_IB_HCA=rocep1s0f1,roceP2p1s0f1 --setenv=NCCL_IB_GID_INDEX=3 \
 #     "$B" --model "$M" --served-model-name DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw --port 8888 \
 #     --slots 4 --max-model-len 262144 --prefill-chunk 4096 --kv-dtype q4 --spec auto \
 #     --default-reasoning-effort low --prefix-cache on \
