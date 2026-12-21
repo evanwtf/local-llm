@@ -4775,6 +4775,7 @@ def test_the_argv_engines_match_server_facts():
         "ds4",
         "hyperflare",
         "smalltide",
+        "rexl3",
     }
 
 
@@ -5623,3 +5624,202 @@ def test_main_checks_the_effort_before_the_lock_and_the_config_after() -> None:
     assert early < src.index("acquire_lock(")
     assert early < src.index("row_envs(") < src.index("smalltide_config_gaps(")
     assert src.index("smalltide_config_gaps(") < src.index("setup_targets(pairs")
+
+
+# --- REXL3 (#1791) -----------------------------------------------------------
+
+#: The rank-0 argv of the #1791 launch (tasks.toml), paths shortened.
+RX_BIN = "/opt/rx/v0.1.5/rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121"
+RX_ARGS = (
+    "--model /m/dsv41 --served-model-name DSV4.1 --port 8888 --slots 4 "
+    "--default-thinking template --default-reasoning-effort low --tp-ranks 2 "
+    "--tp-peer 10.0.0.1:29500 --allow-unvalidated-pack"
+)
+RX_RANK0 = f"{RX_BIN} {RX_ARGS} --host 0.0.0.0 --allow-keyless-network-bind --tp-rank 0"
+RX_RANK1 = f"{RX_BIN} {RX_ARGS} --host 127.0.0.1 --tp-rank 1"
+RX_ENV = {
+    "REXL3_DSV41_KV": "q4",
+    "REXL3_GLM_PDL": "15",
+    "REXL3_API_KEY": "not-a-real-key",
+    "REXL3_NCCL_LIB": "/home/someone/tensorfold-native/nccl/libnccl.so.2",
+    "NCCL_SOCKET_IFNAME": "enp1s0f1np1",
+    "NCCL_COMM_ID": "10.0.0.1:29600",
+    "HOME": "/home/someone",
+    "PATH": "/usr/bin",
+}
+
+
+def test_a_rexl3_flag_is_its_last_value() -> None:
+    tokens = ["x", "--port", "1", "--port", "2", "--tp-rank"]
+    assert run.rexl3_flag(tokens, "--port") == "2"
+    # A flag with no value after it is no value.
+    assert run.rexl3_flag(tokens, "--tp-rank") is None
+    assert run.rexl3_flag(tokens, "--host") is None
+
+
+@pytest.mark.parametrize(
+    "argv, environ, want",
+    [
+        ("x --tp-rank 1", {}, "1"),
+        ("x", {"REXL3_TP_RANK": "1"}, "1"),
+        # The flag wins over the variable (resolve_tp, main.rs at 5b710c61).
+        ("x --tp-rank 0", {"REXL3_TP_RANK": "1"}, "0"),
+        ("x", {}, "0"),
+    ],
+)
+def test_the_rexl3_rank_follows_the_server(argv, environ, want) -> None:
+    assert run.rexl3_rank(argv.split(), environ) == want
+
+
+def test_the_rexl3_server_env_keeps_engine_variables_only() -> None:
+    got = run.rexl3_server_env(RX_ENV)
+    assert got == {
+        "REXL3_DSV41_KV": "q4",
+        "REXL3_GLM_PDL": "15",
+        # Home paths and IPv4 addresses are masked; the API key is dropped.
+        "REXL3_NCCL_LIB": "~/tensorfold-native/nccl/libnccl.so.2",
+        "NCCL_SOCKET_IFNAME": "enp1s0f1np1",
+        "NCCL_COMM_ID": "<ipv4>:29600",
+    }
+
+
+def test_the_rexl3_rank0_argv_is_read_on_its_port() -> None:
+    ps = (
+        f"  101 systemd-run --user --unit rexl3-rank0 {RX_RANK0}\n"
+        f"  102 {RX_BIN} --version\n"
+        f"  103 {RX_RANK1}\n"
+        f"  104 {RX_RANK0}\n"
+    )
+    environs = {103: {}, 104: RX_ENV}
+    got = run.rexl3_argv(ps, 8888, lambda pid: environs.get(pid, {}))
+    assert got is not None
+    argv, server_env = got
+    assert argv == RX_RANK0
+    assert server_env["REXL3_DSV41_KV"] == "q4"
+    assert "REXL3_API_KEY" not in server_env
+    # The #1783 guard reads the server's effort from this argv.
+    assert run.argv_effort(argv) == "low"
+    assert run.rexl3_argv(ps, 8889, lambda pid: {}) is None
+
+
+def test_a_rexl3_follower_or_another_port_never_matches() -> None:
+    ps = f"  103 {RX_RANK1}\n"
+    assert run.rexl3_argv(ps, 8888, lambda pid: {}) is None
+    # A rank set by the variable is a follower too.
+    ps = f"  105 {RX_BIN} --model /m --port 8888\n"
+    assert run.rexl3_argv(ps, 8888, lambda pid: {"REXL3_TP_RANK": "1"}) is None
+    assert run.rexl3_argv(ps, 8888, lambda pid: {}) is not None
+    # No --port is REXL3's own default.
+    ps = f"  106 {RX_BIN} --model /m\n"
+    assert run.rexl3_argv(ps, 8888, lambda pid: {}) is None
+    assert run.rexl3_argv(ps, run.REXL3_DEFAULT_PORT, lambda pid: {}) is not None
+
+
+def test_the_rexl3_follower_is_found_only_when_alone() -> None:
+    environs = {103: RX_ENV}
+    got = run.rexl3_follower(
+        f"  104 {RX_RANK0}\n  103 {RX_RANK1}\n", lambda pid: environs.get(pid, {})
+    )
+    assert got is not None
+    assert got[0] == RX_RANK1
+    assert got[1]["REXL3_GLM_PDL"] == "15"
+    assert run.rexl3_follower(f"  104 {RX_RANK0}\n", lambda pid: {}) is None
+    two = f"  103 {RX_RANK1}\n  107 {RX_RANK1}\n"
+    assert run.rexl3_follower(two, lambda pid: {}) is None
+
+
+def test_rexl3_is_an_argv_engine_on_both_sides() -> None:
+    assert "rexl3" in run.ARGV_ENGINES
+
+
+def test_a_rexl3_server_without_the_declared_effort_is_refused() -> None:
+    """#1783 on REXL3: an argv without --default-reasoning-effort reads unset."""
+    backends = {"b": {"engine": "rexl3", "server_effort": "low"}}
+    unset = RX_RANK0.replace("--default-reasoning-effort low ", "")
+    (gap,) = run.server_effort_gaps(
+        {"b": {"server_argv": unset}}, backends, [], ["opencode"]
+    )
+    assert "'unset'" in gap and "'low'" in gap
+    assert (
+        run.server_effort_gaps(
+            {"b": {"server_argv": RX_RANK0}}, backends, [], ["opencode"]
+        )
+        == []
+    )
+
+
+def _rx_gaps(live, history=(), **backend):
+    backends = {"b": {"engine": "rexl3", "server_effort": "low", **backend}}
+    return run.rexl3_settings_gaps({"b": live}, backends, list(history))
+
+
+def _rx_env(kv="q4", peer_argv=RX_RANK1, peer_pdl="15"):
+    return {
+        "server_env": {"REXL3_DSV41_KV": kv},
+        "cluster": {
+            "nodes": 2,
+            "peer": {
+                "server_argv": peer_argv,
+                "server_env": {"REXL3_GLM_PDL": peer_pdl},
+            },
+        },
+    }
+
+
+def test_a_rexl3_backend_that_sets_an_effort_passes() -> None:
+    assert _rx_gaps(_rx_env()) == []
+    assert _rx_gaps(_rx_env(), server_effort="unset", client_effort="low") == []
+    # Another engine is not this check's.
+    assert run.rexl3_settings_gaps({"b": {}}, {"b": {"engine": "smalltide"}}, []) == []
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [{"server_effort": None}, {"server_effort": "unset", "client_effort": "unset"}],
+)
+def test_a_rexl3_backend_that_sets_no_effort_is_refused(declared) -> None:
+    (gap,) = _rx_gaps(_rx_env(), **declared)
+    assert "sets no reasoning effort" in gap
+
+
+def test_the_same_rexl3_settings_pass() -> None:
+    row = {"backend": "b", "env": _rx_env()}
+    assert _rx_gaps(_rx_env(), [row]) == []
+
+
+@pytest.mark.parametrize(
+    "live, part",
+    [
+        (_rx_env(kv="fp16"), "server_env"),
+        (_rx_env(peer_pdl="0"), "cluster.peer.server_env"),
+        (
+            _rx_env(peer_argv=RX_RANK1.replace("--slots 4", "--slots 1")),
+            "cluster.peer.server_argv",
+        ),
+    ],
+)
+def test_changed_rexl3_settings_are_refused(live, part) -> None:
+    history = [
+        {"backend": "b", "env": _rx_env()},
+        # An excluded row is not the series.
+        {"backend": "b", "env": live, "excluded": True},
+        {"backend": "other", "env": live},
+    ]
+    (gap,) = _rx_gaps(live, history)
+    assert f"server's {part} differs" in gap
+    assert "own backend name" in gap
+
+
+def test_a_rexl3_part_the_server_does_not_record_is_not_compared() -> None:
+    """The worker's record can be missing, with the reason in the facts."""
+    history = [{"backend": "b", "env": _rx_env()}]
+    live = {"server_env": {"REXL3_DSV41_KV": "q4"}, "cluster": {"nodes": 2}}
+    assert _rx_gaps(live, history) == []
+    # A first row has nothing to compare with.
+    assert _rx_gaps(_rx_env(kv="fp16")) == []
+
+
+def test_main_checks_the_rexl3_settings_with_the_others() -> None:
+    src = inspect.getsource(run.main)
+    assert src.index("row_envs(") < src.index("rexl3_settings_gaps(")
+    assert src.index("rexl3_settings_gaps(") < src.index("setup_targets(pairs")

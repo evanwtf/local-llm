@@ -1735,3 +1735,53 @@ def test_a_light_or_foreign_smalltide_command_is_not_a_server(command):
 )
 def test_the_smalltide_argv_splits_as_smalltide_splits_it(argv, env, rest):
     assert preflight.smalltide_split(argv.split()) == (env, rest.split())
+
+
+#: The REXL3 ranks of the #1791 launch (tasks.toml), paths shortened.
+REXL3_BIN = "/opt/rx/v0.1.5/rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121"
+REXL3_ARGS = (
+    "--model /m/dsv41 --served-model-name DSV4.1 --port 8888 --slots 4 "
+    "--tp-ranks 2 --tp-peer 10.0.0.1:29500 --allow-unvalidated-pack"
+)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"{REXL3_BIN} {REXL3_ARGS} --host 0.0.0.0 --tp-rank 0",
+        # The follower on the worker serves no HTTP, but holds its half.
+        f"{REXL3_BIN} {REXL3_ARGS} --host 127.0.0.1 --tp-rank 1",
+        # The name the recipe's setup.sh installs it under.
+        f"/opt/rx/bin/rexl3-serve {REXL3_ARGS}",
+        "/opt/rx/bin/rexl3-serve --model /m/dsv41",
+    ],
+)
+def test_a_rexl3_serve_that_may_hold_a_model_is_a_server(command):
+    """#1791: both ranks of a REXL3 group hold weights."""
+    ps = f"  PID    RSS  ELAPSED COMMAND\n4242 54000000 06:00 {command}\n"
+    (got,) = preflight.parse_ps(ps)
+    assert got.short == pathlib.PurePath(command.split()[0]).name
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # The modes that print and exit (NON_SERVING_FLAGS, main.rs at 5b710c61).
+        f"{REXL3_BIN} --version",
+        f"{REXL3_BIN} -V",
+        f"{REXL3_BIN} --help",
+        f"{REXL3_BIN} --model /m/dsv41 --capabilities",
+        f"{REXL3_BIN} --pack-layout --model /m/dsv41",
+        f"{REXL3_BIN} --model /m/dsv41 --plan --plan-windows 262144",
+        f"{REXL3_BIN} --print-fingerprints --model /m/dsv41",
+        # A wrapper, a download, a launcher and a log reader that only name it.
+        f"systemd-run --user --unit rexl3-rank0 {REXL3_BIN} {REXL3_ARGS}",
+        f"curl -fL -o {REXL3_BIN}.part https://example.invalid/x",
+        f"{REXL3_BIN}.part {REXL3_ARGS}",
+        "/opt/rx/v0.1.5/rexl3-cluster-0.1.5-5b710c61-linux-aarch64-sm121 up --cluster c.json",
+        "tail -f /opt/rx/run/rexl3-serve.log",
+    ],
+)
+def test_a_light_or_foreign_rexl3_command_is_not_a_server(command):
+    ps = f"  PID    RSS  ELAPSED COMMAND\n4242 26000000 00:10 {command}\n"
+    assert preflight.parse_ps(ps) == []

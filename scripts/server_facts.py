@@ -74,8 +74,8 @@ def check_current(
 
 #: Engines whose launch argv `run.capture_versions` reads on the server (#213):
 #: vLLM, SGLang and TensorFold from their containers or processes, llama.cpp,
-#: ds4, Hyperflare (#1529) and SmallTide (#1790) from the process on the
-#: backend's port, TandemLLM from its checkout. Facts for one of these without a `server_argv` mean the
+#: ds4, Hyperflare (#1529), SmallTide (#1790) and REXL3 (#1791) from the
+#: process on the backend's port, TandemLLM from its checkout. Facts for one of these without a `server_argv` mean the
 #: reader missed the server, so they refuse unless someone states why.
 ARGV_ENGINES = frozenset(
     {
@@ -87,6 +87,7 @@ ARGV_ENGINES = frozenset(
         "ds4",
         "hyperflare",
         "smalltide",
+        "rexl3",
     }
 )
 
@@ -282,6 +283,81 @@ def peer_container_settings(
     if "server_env" not in got:
         got["server_env_missing"] = (
             "the peer's serving container has no variables with a recorded prefix"
+        )
+    return got
+
+
+#: The worker's process table, then the environment of each `rexl3-serve`
+#: on it, one `@@environ <pid>` header per process (#1791). REXL3 runs
+#: natively, so there is no container to inspect.
+PS_REXL3 = r"""ps ax -o pid=,command= || exit 3
+for d in /proc/[0-9]*; do
+  exe=$(tr '\0' '\n' < "$d/cmdline" 2>/dev/null | head -n 1)
+  case "${exe##*/}" in
+    rexl3-serve*) echo "@@environ ${d#/proc/}"; tr '\0' '\n' < "$d/environ" 2>/dev/null ;;
+  esac
+done
+true
+"""
+
+#: The line that starts one process's environment in `PS_REXL3`'s output.
+ENVIRON_HEADER = "@@environ "
+
+
+def parse_ps_rexl3(text: str) -> tuple[str, dict[int, dict[str, str]]]:
+    """(the `ps` text, pid -> environment) from `PS_REXL3`'s output."""
+    ps_lines: list[str] = []
+    environs: dict[int, dict[str, str]] = {}
+    current: dict[str, str] | None = None
+    for line in text.splitlines():
+        if line.startswith(ENVIRON_HEADER):
+            pid = line.removeprefix(ENVIRON_HEADER).strip()
+            current = environs.setdefault(int(pid), {}) if pid.isdigit() else None
+        elif current is not None:
+            name, eq, value = line.partition("=")
+            if eq:
+                current[name] = value
+        elif not environs:
+            ps_lines.append(line)
+    return "\n".join(ps_lines), environs
+
+
+def peer_rexl3_settings(peer: str) -> dict[str, Any]:
+    """The worker rank's `server_argv` and `server_env`, read over ssh (#1791).
+
+    Every rank of a REXL3 group must take the same model, slots, context,
+    prefill chunk and drafting, and the server refuses a mismatch by name
+    (crates/server/src/main.rs at 5b710c61). Its variables are not checked:
+    rank 1 can run other kernels (REXL3_GLM_PDL, REXL3_DSV41_KV) than rank 0,
+    and only this record shows it. The filter is the head's
+    (`run.rexl3_server_env`). When ssh fails, or the worker runs no single
+    follower rank, `server_env_missing` says what was observed; ssh's own
+    text goes to the log.
+    """
+    import run
+
+    try:
+        out = cluster_id.ssh(peer, PS_REXL3)
+    except cluster_id.ClusterVerificationError as exc:
+        logger.warning("cannot read the peer's processes: %s", exc)
+        why = "ps failed on the peer, exit 3" if exc.returncode == 3 else exc.category
+        return {"server_env_missing": f"cannot read the peer's processes: {why}"}
+    ps_text, environs = parse_ps_rexl3(out)
+    found = run.rexl3_follower(ps_text, lambda pid: environs.get(pid, {}))
+    if found is None:
+        return {
+            "server_env_missing": (
+                "the peer runs no single follower rexl3-serve "
+                f"({len(environs)} rexl3-serve processes listed)"
+            )
+        }
+    argv, env = found
+    got: dict[str, Any] = {"server_argv": argv}
+    if env:
+        got["server_env"] = env
+    else:
+        got["server_env_missing"] = (
+            "the peer's rexl3-serve has no variables with a recorded prefix"
         )
     return got
 
@@ -599,9 +675,14 @@ def collect(
         # alone and stay per node, so a cluster row compares with the rows
         # before it. This says the server had two nodes and what the other had.
         # Finding 2: the worker's container env and CapAdd sit with its facts.
+        # #1791: REXL3 runs natively; its worker rank is a process.
         peer = {
             **cluster_id.peer_facts(cluster_peer),
-            **peer_container_settings(cluster_peer, env, spec),
+            **(
+                peer_rexl3_settings(cluster_peer)
+                if engine == "rexl3"
+                else peer_container_settings(cluster_peer, env, spec)
+            ),
         }
         env["cluster"] = {"nodes": 2, "peer": peer}
     return {

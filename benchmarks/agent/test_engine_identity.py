@@ -17,6 +17,7 @@ import subprocess
 import time
 
 import engine_identity
+import pytest
 
 
 def _git_tree(tmp_path, *, dirty: bool = False) -> pathlib.Path:
@@ -455,3 +456,48 @@ def test_a_smalltide_tree_without_a_version_file_names_no_version(tmp_path):
     got = engine_identity.identity("smalltide", tree=str(tmp_path))
     assert "engine_version" not in got
     assert "engine_built" not in got
+
+
+REXL3_ASSET = "rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121"
+
+
+def test_rexl3_takes_its_version_from_the_release_asset_name(tmp_path):
+    """#1791: one prebuilt binary, no VERSION file and no git tree. The other
+    release assets beside it do not count."""
+    (tmp_path / REXL3_ASSET).write_text("")
+    (tmp_path / "rexl3-cluster-0.1.5-5b710c61-linux-aarch64-sm121").write_text("")
+    (tmp_path / "rexl3-engine-source-0.1.5-5b710c61.tar.gz").write_text("")
+    got = engine_identity.identity("rexl3", tree=str(tmp_path))
+    assert got["engine_name"] == "rexl3"
+    assert got["engine_version"] == "0.1.5-5b710c61"
+    assert got["engine_tree"] == str(tmp_path)
+    assert got["engine_built"]
+    assert engine_identity.release_binary("rexl3", tmp_path) == (
+        tmp_path / REXL3_ASSET,
+        "0.1.5",
+        "5b710c61",
+    )
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        [],
+        # Two releases side by side: neither is guessed.
+        [REXL3_ASSET, "rexl3-serve-0.1.6-0123abcd-linux-aarch64-sm121"],
+        # A partial download and a bare name carry no version.
+        [f"{REXL3_ASSET}.part", "rexl3-serve"],
+    ],
+)
+def test_a_rexl3_tree_without_one_release_binary_names_no_version(tmp_path, names):
+    for name in names:
+        (tmp_path / name).write_text("")
+    got = engine_identity.identity("rexl3", tree=str(tmp_path))
+    assert "engine_version" not in got
+    assert "engine_built" not in got
+    assert engine_identity.release_binary("rexl3", tmp_path) is None
+
+
+def test_a_missing_rexl3_tree_names_no_version(tmp_path):
+    assert engine_identity.release_binary("rexl3", tmp_path / "absent") is None
+    assert engine_identity.release_binary("smalltide", tmp_path) is None

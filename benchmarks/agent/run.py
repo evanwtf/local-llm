@@ -1237,6 +1237,8 @@ _ENGINE_ENV_PREFIXES = (
     "OMP_",
     "UCX_",
     "GLOO_",
+    # #1791: REXL3's kernel and cache switches (REXL3_DSV41_KV, REXL3_GLM_PDL).
+    "REXL3_",
 )
 #: The repo is public. A secret is dropped by its name, whatever its prefix
 #: (VLLM_API_KEY is a VLLM_ variable, TF_RANK_SECRET_FILE is a TF_ variable).
@@ -1965,6 +1967,7 @@ ARGV_ENGINES = frozenset(
         "ds4",
         "hyperflare",
         "smalltide",
+        "rexl3",
     }
 )
 
@@ -2509,6 +2512,167 @@ def smalltide_config_gaps(
     return gaps
 
 
+#: REXL3's HTTP port when the argv names none (`Args` default in
+#: crates/server/src/main.rs at 5b710c61, #1791).
+REXL3_DEFAULT_PORT = 8889
+
+
+def rexl3_flag(tokens: Sequence[str], name: str) -> str | None:
+    """The value of `name` in a `rexl3-serve` argv, or None.
+
+    rexl3-serve takes `--name value` only, and a later flag replaces an
+    earlier one (`parse_from` in crates/server/src/main.rs at 5b710c61).
+    """
+    got = None
+    for i, tok in enumerate(tokens[:-1]):
+        if tok == name:
+            got = tokens[i + 1]
+    return got
+
+
+def rexl3_rank(tokens: Sequence[str], environ: Mapping[str, str]) -> str:
+    """The tensor-parallel rank of a `rexl3-serve`: `--tp-rank`, then
+    REXL3_TP_RANK, else "0" (`resolve_tp` in main.rs at 5b710c61: a flag
+    wins over the variable). Rank 0 serves HTTP; every other rank follows."""
+    return rexl3_flag(tokens, "--tp-rank") or environ.get("REXL3_TP_RANK") or "0"
+
+
+def rexl3_server_env(environ: Mapping[str, str]) -> dict[str, str]:
+    """The engine variables of a native REXL3 process, as a row records them.
+
+    The filter is the containers' (`engine_settings_from`): engine prefixes
+    only, secrets dropped by name (REXL3_API_KEY), IPv4 addresses and home
+    paths masked. The recipe's switches are variables, not flags
+    (REXL3_DSV41_KV, REXL3_DSV41_SPEC_LEARN, REXL3_DSV41_MOE_TOPP,
+    REXL3_GLM_PDL, NCCL_*), so two launches with one argv can differ here.
+    REXL3_MALLOC_REEXEC=0 is set by the server itself when it re-executes
+    with MALLOC_ARENA_MAX=2 (`reexec_arena_cap` in main.rs at 5b710c61).
+    """
+    info = {"Config": {"Env": [f"{k}={v}" for k, v in environ.items()]}}
+    return dict(engine_settings_from(info).get("server_env") or {})
+
+
+def rexl3_argv(
+    ps_text: str,
+    port: int | str,
+    environ_of: Callable[[int], dict[str, str]] = _proc_environ,
+) -> tuple[str, dict[str, str]] | None:
+    """(argv, server_env) of the rank-0 `rexl3-serve` on `port`, or None (#1791).
+
+    `ps_text` is `ps ax -o pid=,command=`. The process must be a server
+    (`preflight.rexl3_server`) of rank 0: a follower rank serves no HTTP, so
+    on one node it never matches. The port is `--port`, else
+    `REXL3_DEFAULT_PORT`. `server_env` is `rexl3_server_env` of the process.
+    """
+    for line in ps_text.splitlines():
+        pid_text, _, command = line.strip().partition(" ")
+        tokens = command.split()
+        if not pid_text.isdigit() or not preflight.rexl3_server(tokens):
+            continue
+        environ = environ_of(int(pid_text))
+        if rexl3_rank(tokens, environ) != "0":
+            continue
+        listens = rexl3_flag(tokens, "--port") or REXL3_DEFAULT_PORT
+        if str(listens) != str(port):
+            continue
+        return " ".join(tokens), rexl3_server_env(environ)
+    return None
+
+
+def rexl3_follower(
+    ps_text: str, environ_of: Callable[[int], dict[str, str]] = _proc_environ
+) -> tuple[str, dict[str, str]] | None:
+    """(argv, server_env) of the one follower `rexl3-serve` on a node, or None.
+
+    For the worker of a two-Spark group (`server_facts.py --cluster-peer`,
+    #1791). A node with no follower, or with more than one, gives None:
+    which one serves the head's group cannot be told, so none is guessed.
+    """
+    found = []
+    for line in ps_text.splitlines():
+        pid_text, _, command = line.strip().partition(" ")
+        tokens = command.split()
+        if not pid_text.isdigit() or not preflight.rexl3_server(tokens):
+            continue
+        environ = environ_of(int(pid_text))
+        if rexl3_rank(tokens, environ) != "0":
+            found.append((" ".join(tokens), rexl3_server_env(environ)))
+    return found[0] if len(found) == 1 else None
+
+
+#: The parts of a REXL3 launch that its argv does not show, and that
+#: `rexl3_settings_gaps` compares with the newest recorded row: the head's
+#: engine variables and the worker rank's argv and variables (#1791).
+REXL3_SETTINGS = (
+    ("server_env",),
+    ("cluster", "peer", "server_argv"),
+    ("cluster", "peer", "server_env"),
+)
+
+
+def _dig(env: Mapping[str, Any], path: Sequence[str]) -> Any:
+    got: Any = env
+    for key in path:
+        got = got.get(key) if isinstance(got, Mapping) else None
+    return got
+
+
+def rexl3_settings_gaps(
+    env_for: Mapping[str, Mapping[str, Any]],
+    backends: Mapping[str, Mapping[str, Any]],
+    history: Iterable[dict[str, Any]],
+) -> list[str]:
+    """The refusals for a REXL3 server that is not its series' (#1791).
+
+    - Some side must set the reasoning effort. With no
+      `--default-reasoning-effort`, a DeepSeek-V4.1 request that names no
+      effort does not think at all (`template_thinks_by_default: false` in
+      crates/server/src/formats/deepseek_v41.rs at 5b710c61), so a backend
+      whose `server_effort` and `client_effort` are both missing or "unset"
+      would measure thinking off under a name that says nothing of it.
+    - Each part in `REXL3_SETTINGS` must equal the newest non-excluded row's
+      that records it. The recipe's kernel and cache switches are variables,
+      and the argv pooling guard (results.pool_compatible) reads only the
+      head's argv. A part the live server does not record is not compared:
+      `server_facts.py` records why the worker's is missing.
+    """
+    recorded: dict[str, dict[tuple[str, ...], Any]] = {}
+    for row in history:
+        name = row.get("backend")
+        env = row.get("env") or {}
+        if name not in backends or results.is_excluded(row):
+            continue
+        # The ledger is append-only, so the last row seen is the newest.
+        for path in REXL3_SETTINGS:
+            if (value := _dig(env, path)) is not None:
+                recorded.setdefault(str(name), {})[path] = value
+    gaps = []
+    for name, b in backends.items():
+        if str(b.get("engine") or "").lower() != "rexl3":
+            continue
+        if b.get("server_effort") in (None, EFFORT_UNSET) and b.get(
+            "client_effort"
+        ) in (None, EFFORT_UNSET):
+            gaps.append(
+                f"backend {name!r} runs on rexl3 and sets no reasoning effort: "
+                "a DeepSeek-V4.1 request that names none does not think unless "
+                "the server has --default-reasoning-effort. Declare server_effort "
+                "and launch with that flag, or declare client_effort (#1791)."
+            )
+        was = recorded.get(name) or {}
+        for path in REXL3_SETTINGS:
+            live = _dig(env_for[name], path)
+            if live is None or path not in was or was[path] == live:
+                continue
+            gaps.append(
+                f"backend {name!r}: the REXL3 server's {'.'.join(path)} differs "
+                f"from its newest recorded row's (#1791): {was[path]!r} then, "
+                f"{live!r} now. Relaunch it with the recorded settings, or "
+                "measure it under its own backend name."
+            )
+    return gaps
+
+
 def engine_ports(
     backends: Mapping[str, Mapping[str, Any]], engine: str
 ) -> dict[str, int]:
@@ -2763,6 +2927,23 @@ def capture_versions(
                 own, config = found
                 env.setdefault("server_argv", own)
                 env.setdefault("smalltide_config", config)
+                argv_by_backend.setdefault(name, own)
+    # #1791: REXL3's rank-0 `rexl3-serve` on the backend's port, and its
+    # engine variables, which hold the recipe's kernel and cache switches.
+    if rx_ports := engine_ports(backends, "rexl3"):
+        ps_text = preflight._capture(["ps", "ax", "-o", "pid=,command="])
+        for name, rport in rx_ports.items():
+            # The release asset's name, as `env.rexl3`, so a remote row gets
+            # the version from the facts and not "unknown" (#320).
+            tree = backends[name].get("engine_tree")
+            ident = engine_identity.identity("rexl3", tree) if tree else {}
+            if ident.get("engine_version"):
+                env.setdefault("rexl3", ident["engine_version"])
+            if found_rx := rexl3_argv(ps_text, rport):
+                own, server_env = found_rx
+                env.setdefault("server_argv", own)
+                if server_env:
+                    env.setdefault("server_env", server_env)
                 argv_by_backend.setdefault(name, own)
     # vLLM is a wheel, not a checkout, so there is no commit to pin and the
     # ~/git/<engine> shape the two blocks above rely on does not exist. What
@@ -8798,10 +8979,14 @@ def main() -> None:
     # #1783: the server runs at the effort this backend's series ran at.
     # #1790: a SmallTide server runs with its series' settings (the argv
     # cannot show them), and with no server-side reasoning cap.
+    # #1791: a REXL3 server sets an effort, and runs its series' variables
+    # and worker rank.
     earlier = results.trials(series_ledger(asked_results, server_facts))
-    if gaps := server_effort_gaps(
-        env_for, backends, earlier, clients
-    ) + smalltide_config_gaps(env_for, backends, earlier):
+    if (
+        gaps := server_effort_gaps(env_for, backends, earlier, clients)
+        + smalltide_config_gaps(env_for, backends, earlier)
+        + rexl3_settings_gaps(env_for, backends, earlier)
+    ):
         if not args.dry_run:
             raise SystemExit("\n".join(gaps))
         for gap in gaps:

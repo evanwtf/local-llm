@@ -768,6 +768,58 @@ def test_a_smalltide_archive_whose_release_cannot_be_read_refuses(tmp_path):
     assert currency.refusal(items) is not None
 
 
+# #1791: REXL3's one prebuilt binary; the version is in its asset name.
+RX_LATEST = {"--repo REXL3/REXL3 --json tagName": "v0.1.5"}
+
+
+def _rx_tree(root: pathlib.Path, *names: str) -> pathlib.Path:
+    for name in names:
+        (root / name).write_text("")
+    return root
+
+
+def test_a_rexl3_binary_at_the_latest_release_passes(tmp_path):
+    tree = _rx_tree(tmp_path, "rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121")
+    items = currency.backend_items(
+        {"engine": "rexl3", "engine_tree": str(tree)}, fake(RX_LATEST)
+    )
+    assert [(i.state, i.installed, i.latest) for i in items] == [
+        ("current", "0.1.5", "v0.1.5")
+    ]
+
+
+def test_a_rexl3_binary_behind_its_latest_release_refuses(tmp_path):
+    tree = _rx_tree(tmp_path, "rexl3-serve-0.1.4-0123abcd-linux-aarch64-sm121")
+    items = currency.backend_items(
+        {"engine": "rexl3", "engine_tree": str(tree)}, fake(RX_LATEST)
+    )
+    assert [i.state for i in items] == ["behind"]
+    assert currency.refusal(items) is not None
+    assert "releases/tag/v0.1.5" in items[0].fix
+    assert "new approval" in items[0].fix
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        (),
+        ("VERSION",),
+        (
+            "rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121",
+            "rexl3-serve-0.1.4-0123abcd-linux-aarch64-sm121",
+        ),
+    ],
+)
+def test_a_rexl3_tree_without_one_binary_is_unknown(tmp_path, names):
+    tree = _rx_tree(tmp_path, *names)
+    items = currency.backend_items(
+        {"engine": "rexl3", "engine_tree": str(tree)}, fake(RX_LATEST)
+    )
+    assert [i.state for i in items] == ["unknown"]
+    assert "no single rexl3 release binary" in items[0].fix
+    assert currency.refusal(items) is not None
+
+
 # #1067: TandemLLM installs a tagged git checkout (`install.sh --ref vX.Y.Z`)
 # whose root carries a `VERSION` file, so it is checked like an archive, and
 # the fix names its installer rather than a tarball.

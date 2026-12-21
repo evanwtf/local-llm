@@ -33,6 +33,7 @@ from __future__ import annotations
 import functools
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -80,7 +81,46 @@ ENGINES: dict[str, dict[str, str]] = {
     # tree. Its `VERSION` file names the release, and the binary's mtime the
     # build. `smalltide-cli` has no --version.
     "smalltide": {"binary_rel": "smalltide-cli", "version_file": "VERSION"},
+    # REXL3 (#1791): the release's prebuilt binary, alone in a directory
+    # (`engine_tree`). Its asset name carries the release and the engine
+    # commit: rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121. The version is
+    # read from that name (`release_binary`), never from `--version`, which
+    # reads the CUDA runtime.
+    "rexl3": {
+        "binary_pattern": (
+            r"rexl3-serve-(?P<version>\d+\.\d+\.\d+)-(?P<commit>[0-9a-f]{8})"
+            r"-linux-[\w]+-sm\d+"
+        )
+    },
 }
+
+
+def release_binary(
+    engine: str, tree: pathlib.Path
+) -> tuple[pathlib.Path, str, str] | None:
+    """(path, version, commit) of the one release binary in `tree`, or None.
+
+    For an engine whose registry entry has a `binary_pattern` (#1791). None
+    when the engine has none, the tree is unreadable, or the tree holds no
+    file or more than one file whose name matches: two releases side by side
+    cannot be told apart, so neither is guessed.
+    """
+    pattern = ENGINES.get(engine, {}).get("binary_pattern")
+    return None if pattern is None else _match_release(pattern, tree)
+
+
+def _match_release(
+    pattern: str, tree: pathlib.Path
+) -> tuple[pathlib.Path, str, str] | None:
+    try:
+        names = sorted(p for p in tree.iterdir() if p.is_file())
+    except OSError:
+        return None
+    found = [(p, m) for p in names if (m := re.fullmatch(pattern, p.name))]
+    if len(found) != 1:
+        return None
+    path, match = found[0]
+    return path, match["version"], match["commit"]
 
 
 # --- the draft path (#224) ---------------------------------------------------
@@ -270,6 +310,9 @@ def _binary_path(
     if "binary_rel" in spec and tree is not None:
         candidate = tree / spec["binary_rel"]
         return candidate if candidate.exists() else None
+    if "binary_pattern" in spec and tree is not None:
+        release = _match_release(spec["binary_pattern"], tree)
+        return release[0] if release else None
     if "binary" in spec:
         found = shutil.which(spec["binary"])
         return pathlib.Path(found) if found else None
@@ -308,7 +351,12 @@ def identity(engine: str, tree: str | None = None) -> dict[str, object]:
     # A git tree: the sha is the version, the tree is the path, and dirty
     # means uncommitted code. A tree that is not a git checkout falls through
     # to the brew-binary path below.
-    if "version_file" in spec and tree_path is not None:
+    if "binary_pattern" in spec and tree_path is not None:
+        # A release binary (#1791): its asset name is the version.
+        got["engine_tree"] = str(tree_path)
+        if (asset := release_binary(engine, tree_path)) is not None:
+            got["engine_version"] = f"{asset[1]}-{asset[2]}"
+    elif "version_file" in spec and tree_path is not None:
         # A release archive (#1790): the VERSION file is the version. A tree
         # without one gets no version, never a guess.
         got["engine_tree"] = str(tree_path)
