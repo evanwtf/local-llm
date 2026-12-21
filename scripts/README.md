@@ -130,6 +130,7 @@ Each script explains itself in full at the top of its own file -- what it comput
 | `record_proxy.py` | any | Record every chat exchange between an agent client and a server, byte for byte. |
 | `refuse_commit_during_benchmark.py` | any | Refuse a commit while a benchmark holds the run lock (#227, #237). |
 | `refuse_session_ids.py` | any | Refuse a commit message or PR text that carries a Claude session URL or ID. |
+| `relabel_rows.py` | any | Move one series of rows to another backend name, and change nothing else. |
 | `release_notes.py` | any | Print the changelog section for a release, or refuse. |
 | `relevance_score.py` | any | Score how relevant an outside claim is to THIS project, procedurally (#230). |
 | `report.py` | any | Summarize and compare measured cells, with the resolution rule applied. |

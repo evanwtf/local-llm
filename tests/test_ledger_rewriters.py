@@ -1,7 +1,7 @@
 """Every script that rewrites a ledger must not lose a row while it does it.
 
-Five scripts rewrite `hardware/*/results.jsonl` in place: the three backfills,
-`exclude_rows.py` and `archive_pre_dir_rows.py`. Two ways each one could lose
+Six scripts rewrite `hardware/*/results.jsonl` in place: the three backfills,
+`exclude_rows.py`, `relabel_rows.py` and `archive_pre_dir_rows.py`. Two ways each one could lose
 published measurements (review of b7a366b, findings 1 and 2):
 
 - **A crash mid-write.** `Path.write_text` truncates the ledger first, so a
@@ -10,7 +10,7 @@ published measurements (review of b7a366b, findings 1 and 2):
   that lands after the script reads the ledger and before it writes the
   replacement is not in the replacement, and is gone.
 
-The fix is the same for all five: hold `results.ledger_lock` (which
+The fix is the same for all six: hold `results.ledger_lock` (which
 `write_row` also takes) across the read and the replace, and write the
 replacement with `results.replace_ledger` (a temp file and `os.replace`).
 These tests run every writer on a temp copy, never on a committed ledger.
@@ -39,6 +39,7 @@ import backfill_client_version
 import backfill_gates_inapplicable
 import backfill_iso8601
 import exclude_rows
+import relabel_rows
 import results
 
 MACHINE = "MacBook-Pro-M5-Max-128GB-Z1MZ0002NLL_A"
@@ -135,6 +136,20 @@ def _archive_run(
     return run
 
 
+def _relabel_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[[pathlib.Path], object]:
+    def run(ledger: pathlib.Path) -> object:
+        monkeypatch.setattr(relabel_rows, "known_backends", lambda: {"b", "b2"})
+        return relabel_rows.main(
+            [str(ledger), "--backend", "b", "--to", "b2"]
+            + ["--since", "2026-09-04T20:57:00-0400"]
+            + ["--until", "2026-09-04T21:27:00-0400", "--expect", "1", "--apply"]
+        )
+
+    return run
+
+
 def _cases(monkeypatch: pytest.MonkeyPatch) -> dict[str, Case]:
     base = {"task": "target", "backend": "b", "trial": 1, "wall_seconds": 42.0}
     return {
@@ -214,6 +229,21 @@ def _cases(monkeypatch: pytest.MonkeyPatch) -> dict[str, Case]:
             _flat,
             lambda rows: (_target(rows) or {}).get("excluded") is True,
         ),
+        "relabel_rows": Case(
+            "relabel_rows",
+            dict(
+                base,
+                client="opencode",
+                client_version="1.18.27",
+                started="2026-09-04T21:00:00-0400",
+                env={"harness_head": "28b1da6"},
+            ),
+            relabel_rows,
+            "selects",
+            _relabel_run(monkeypatch),
+            _flat,
+            lambda rows: (_target(rows) or {}).get("backend") == "b2",
+        ),
         "archive_pre_dir_rows": Case(
             "archive_pre_dir_rows",
             dict(
@@ -237,6 +267,7 @@ WRITERS = [
     "backfill_gates_inapplicable",
     "backfill_iso8601",
     "exclude_rows",
+    "relabel_rows",
     "archive_pre_dir_rows",
 ]
 
