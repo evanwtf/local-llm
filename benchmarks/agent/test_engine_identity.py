@@ -437,3 +437,21 @@ def test_sushi_is_a_tree_built_engine(tmp_path):
     assert got["engine_version"], "a git tree must report a sha"
     assert got["engine_tree"] == str(tree)
     assert "sushi" in engine_identity.RESIDENT
+
+
+def test_smalltide_is_a_release_archive_with_a_version_file(tmp_path):
+    """#1790: SmallTide is an unpacked release archive, not a git tree. Its
+    VERSION file is the version; the binary's mtime is the build."""
+    (tmp_path / "VERSION").write_text("0.4.3\n")
+    (tmp_path / "smalltide-cli").write_text("")
+    got = engine_identity.identity("smalltide", tree=str(tmp_path))
+    assert got["engine_name"] == "smalltide"
+    assert got["engine_version"] == "0.4.3"
+    assert got["engine_tree"] == str(tmp_path)
+    assert got["engine_built"]
+
+
+def test_a_smalltide_tree_without_a_version_file_names_no_version(tmp_path):
+    got = engine_identity.identity("smalltide", tree=str(tmp_path))
+    assert "engine_version" not in got
+    assert "engine_built" not in got

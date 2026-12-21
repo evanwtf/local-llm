@@ -133,6 +133,28 @@ Historical multi-client rows stay valid.
   effort set by an environment variable or a chat template is not seen, and a
   first run with no declaration is not checked. When OpenCode sends the effort
   (`client_effort`), a change from the recorded row only warns.
+- **An engine that takes the effort per request only has its own guard
+  (#1790).** SmallTide has no server default for the reasoning level, and a
+  request with no `reasoning_effort` runs at high. For an engine in
+  `run.PER_REQUEST_EFFORT_ENGINES`, `run.py` refuses, before the lock, a
+  backend whose `client_effort` is missing or `"unset"`, a `server_effort`
+  other than `"unset"`, any client but OpenCode, and a `client_effort` that
+  differs from the newest recorded row's. The OpenCode entry check below
+  proves the config only. The wire was checked once, on 2026-12-21:
+  `scripts/opencode_request_capture.py` recorded OpenCode 2.6.6 sending
+  `reasoning_effort: "low"` on the chat turn and the title request. Check it
+  again after an OpenCode upgrade.
+- **A SmallTide server must run its series' settings (#1790).** SmallTide
+  refuses configuration flags, so its argv is always `smalltide-cli serve
+  <file>`, and the argv pooling guard cannot tell two launches apart.
+  `run.py` reads the env file of the live process into
+  `env.smalltide_config` and refuses when the settings (less host and port)
+  differ from the newest recorded row's, when the file changed after the
+  server started, and when `SMALLTIDE_REASONING_BUDGET` or
+  `SMALLTIDE_MAX_THINKING_TOKENS` is set: those are server-side reasoning
+  caps. Its `POST /v1/tide/config` and `/v1/overlay/reload` routes are not
+  limited to loopback, so any LAN host can change the running server
+  mid-batch; nothing records that.
 - **A backend states who owns the reasoning effort with `client_effort`.**
   `"unset"`: the server owns it, and the OpenCode entry must send none (#1503).
   `"low"`: the model's `options` in the OpenCode entry must send

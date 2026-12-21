@@ -740,6 +740,34 @@ def test_a_release_archive_without_a_version_file_is_unknown(tmp_path):
     assert currency.refusal(items) is not None
 
 
+# #1790: SmallTide's linux-aarch64-cuda release archive, VERSION at its root.
+ST_LATEST = {"--repo raspy135/SmallTide --json tagName": "v0.4.3"}
+
+
+def test_a_smalltide_archive_at_the_latest_release_passes(tmp_path):
+    backend = {"engine": "smalltide", "engine_tree": str(_tf_tree(tmp_path, "0.4.3"))}
+    items = currency.backend_items(backend, fake(ST_LATEST))
+    assert [(i.state, i.installed, i.latest) for i in items] == [
+        ("current", "0.4.3", "v0.4.3")
+    ]
+
+
+def test_a_smalltide_archive_behind_its_latest_release_refuses(tmp_path):
+    backend = {"engine": "smalltide", "engine_tree": str(_tf_tree(tmp_path, "0.4.2"))}
+    items = currency.backend_items(backend, fake(ST_LATEST))
+    assert [i.state for i in items] == ["behind"]
+    assert currency.refusal(items) is not None
+    assert "smalltide-v0.4.3-linux-aarch64-cuda.tar.gz" in items[0].fix
+    assert "no checksum" in items[0].fix
+
+
+def test_a_smalltide_archive_whose_release_cannot_be_read_refuses(tmp_path):
+    backend = {"engine": "smalltide", "engine_tree": str(_tf_tree(tmp_path, "0.4.3"))}
+    items = currency.backend_items(backend, fake({}))
+    assert [i.state for i in items] == ["unknown"]
+    assert currency.refusal(items) is not None
+
+
 # #1067: TandemLLM installs a tagged git checkout (`install.sh --ref vX.Y.Z`)
 # whose root carries a `VERSION` file, so it is checked like an archive, and
 # the fix names its installer rather than a tarball.

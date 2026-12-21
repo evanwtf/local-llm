@@ -122,6 +122,24 @@ def test_the_facts_record_the_server_instance(tasks, monkeypatch):
     assert got == {"engine": "tensorfold", "kind": "counter", "value": 7}
 
 
+def test_the_facts_warn_on_a_counter_at_zero(tasks, monkeypatch, caplog):
+    """#1790 review L6: a restart from 0 back to 0 is not seen, so say so."""
+    import remote
+
+    monkeypatch.setattr(
+        remote, "_fetch", lambda url, timeout, token=None: '{"requests_total": 0}'
+    )
+    got = server_facts.collect("tf", tasks, cluster_peer="peer")["instance"]
+    assert got["value"] == 0
+    assert "instance counter is 0" in caplog.text
+    caplog.clear()
+    monkeypatch.setattr(
+        remote, "_fetch", lambda url, timeout, token=None: '{"requests_total": 3}'
+    )
+    server_facts.collect("tf", tasks, cluster_peer="peer")
+    assert "instance counter is 0" not in caplog.text
+
+
 def test_the_facts_refuse_a_server_that_does_not_answer_its_marker(tasks, monkeypatch):
     import remote
 
@@ -269,6 +287,7 @@ def test_the_engines_with_an_argv_reader():
         "tandemllm",
         "ds4",
         "hyperflare",
+        "smalltide",
     }
 
 

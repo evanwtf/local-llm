@@ -6448,6 +6448,56 @@ topology = "remote"
 smoke_protocol = "openai"
 image = "lmsysorg/sglang:dev-cu13-muse-glimmer-15"
 
+# #1790 (operator, 2026-12-21T09:05-0500): Mistral 5 Nano (NemoChonk-Nano-95B-A7B-Preview,
+# MXFP4 MoE + built-in MTP) on ONE DGX Spark (head) via stock SmallTide v0.4.3, the
+# release archive smalltide-v0.4.3-linux-aarch64-cuda.tar.gz (raspy135/SmallTide, MIT; tag
+# v0.4.3 = commit 49959b5c00629ef34ee7e037c62447ec3a24119f; archive sha256
+# df511dc0c339b2eed1c0a36e9b21cb97b625947a47bdaa1705b3c89799133602, read on the head: the
+# release publishes no checksum file). BUILD_INFO: CUDA 13.0, sm_121.
+# Weights: mistralai/NemoChonk-Nano-95B-A7B-Preview @8b1fcd46ea in
+# ~/models/mistralai--NemoChonk-Nano-95B-A7B-Preview-8b1fcd46ea. SmallTide reads them through
+# symlinks in ~/smalltide/models/NemoChonk-Nano-95B-A7B-Preview, which also holds
+# experts_mxfp4.stide (46.28 GiB), made once with
+#   smalltide-cli pack-nemochonk ~/smalltide/models/NemoChonk-Nano-95B-A7B-Preview
+# The env file is the release's .env.nemochonk.dgx-spark.example with these edits:
+# SMALLTIDE_MODEL_DIR absolute, SMALLTIDE_PORT=8890, and SMALLTIDE_HOST=0.0.0.0 for the remote
+# client (the runbook's "bind 0.0.0.0" rule). The 2026-12-21 smoke server bound 127.0.0.1.
+# run.py reads the env file of the live process and records it on every row as
+# env.smalltide_config (smalltide_argv).
+# Launch, on the head:
+#   I=~/smalltide/v0.4.3/smalltide-v0.4.3-linux-aarch64-cuda
+#   systemd-run --user --unit smalltide-serve --property=KillMode=process \
+#     "$I/smalltide-cli" serve "$I/.env.nemochonk.dgx-spark"
+# Reasoning effort: SmallTide has no server default for the level. Each request may send
+# reasoning_effort; with none, the chat encoder picks "high" (resolve_nemochonk_effort in
+# crates/smalltide-cli/src/nemochonk_chat.rs at 49959b5c). So the client must send low:
+# client_effort = "low", and run.py refuses this engine without it (#1790, #1783). The one
+# server-side reasoning control, SMALLTIDE_REASONING_BUDGET (0 turns thinking off), is
+# refused by run.py, and so is a change to any other env-file setting from the recorded rows.
+# POST /v1/tide/config and /v1/overlay/reload are not limited to loopback
+# (serving_core.rs at 49959b5c): any LAN host can change the server mid-batch.
+[backend.mistral5nanomxfp4mtpsmalltidedgx]
+description = "#1790: Mistral 5 Nano (mistralai/NemoChonk-Nano-95B-A7B-Preview @8b1fcd46ea, 95B MoE, 7B active, MXFP4 routed experts packed by SmallTide into experts_mxfp4.stide, 46.28 GiB) + built-in MTP drafter on ONE DGX Spark (head) via stock SmallTide v0.4.3 (raspy135/SmallTide release archive smalltide-v0.4.3-linux-aarch64-cuda, tag commit 49959b5c00, archive sha256 df511dc0c339, CUDA 13.0, sm_121). Env file: SMALLTIDE_ENGINE=nemochonk, SMALLTIDE_NEMOCHONK_DENSE=fp8, SMALLTIDE_MTP_DEPTH=3, SMALLTIDE_MTP_DRAFT_VOCAB=32768, SMALLTIDE_MAX_SEQ=262144, SMALLTIDE_KV_INITIAL_TOKENS=65536, SMALLTIDE_KV_ELASTIC=1, SMALLTIDE_LANES=4, SMALLTIDE_PREFILL_CHUNK=1024, all 14,848 experts resident, prefix cache 4096 MiB / 8 conversations, :8890. Server sampling as logged: temp 1.00, think_temp 1.00, top_p 1.00, top_k 0, min_p 0.005. reasoning_effort low sent per request by the client (the server has no default level and runs a request with none at high; SMALLTIDE_REASONING_BUDGET is refused). Speculative decoding on (MTP depth 3) but not declared `speculative`: no SmallTide draft-counter reader exists; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
+tier = "gb10-spark"
+base_url = "http://127.0.0.1:8890"
+auth_token = "local"
+engine = "smalltide"
+# engine_runtime (#324): the linux-aarch64-cuda release archive, unpacked in ~/smalltide/v0.4.3.
+engine_runtime = "prebuilt"
+model = "mistral-nano"
+active_params_b = 7
+aider_model = "openai/mistral-nano"
+opencode_model = "smalltide8890/mistral-nano"
+client_effort = "low"
+# #1783: the server argv names no effort; the client sends it (#1790).
+server_effort = "unset"
+context_tokens = 262144
+client_output_limit = 32768
+idle_floor_watts = 12.0
+topology = "remote"
+smoke_protocol = "openai"
+engine_tree = "~/smalltide/v0.4.3/smalltide-v0.4.3-linux-aarch64-cuda"
+
 # #1716: GLM-5.3-Flash EXL3 2.5bpw + DFlash2 on ONE DGX Spark (head) using MiaAI-Lab 96-patch TensorFold Zig recipe.
 [backend.glm53fexl325dflash2tfmiaaircdgx]
 description = "#1716: GLM-5.3-Flash EXL3 2.5bpw (Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw @f286c77ace, mixed 2.56 bpw mul1 routed experts + native 5/6-bit EXL3 dense/attention/lm_head, 94.1 GiB weights, 100.27 GiB resident) + DFlash2 drafter (incoai/GLM-5.3-Flash-DFlash2 @bf582e4eac, 4-bit linears, 0.60 GiB) on ONE DGX Spark (head) via MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark @ccfc2be6 (image tensorfold-glm53-spark:d9244d16f2dc built locally from ashhart/TensorFold @81de26f64967 + 96 engine patches, Zig 0.17.0, sm_121). Serve flags: --name GLM-5.3-Flash --host 0.0.0.0 --port 8888 --context 262144 --parallel 4 --max-tokens 32768 --kv-cache fp8 --no-update-check --thinking --reasoning-effort low --vision --vision-max-images 50 --chat-template /templates/chat_template.jinja --drafter /dflash2 --drafter-bits 4 --prompt-cache-gib 1 (TF_KV_PAGES=on, TF_KV_SHARE=2, TF_GLM_L2PF=1, TF_GLM_L2PF_SITES=f, TF_GLM_ABSORB_MMA=1, TF_GLM_DENSE_BITS=8, TF_GLM_HEAD_BITS=8, TENSORFOLD_MEMORY_RESERVE_GIB=4.5; 1,126 shared FP8 KV pages = 3.74 GiB covering 2x 262K windows, 5.1 GiB MemAvailable, 64.4 tok/s live smoke at reasoning_effort=low). reasoning_effort low set server-side and sent per request by the client; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"

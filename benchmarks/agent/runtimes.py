@@ -131,6 +131,11 @@ RUNTIMES: dict[str, dict[Host, Runtime]] = {
         LINUX_AARCH64: _rt("a released CUDA image", "prebuilt"),
         LINUX_X86_64: _rt("released wheels and images", "prebuilt"),
     },
+    # #1790: SmallTide's release archive (raspy135/SmallTide), CUDA or HIP only.
+    "smalltide": {
+        DARWIN_ARM64: _rt(_NO_METAL),
+        LINUX_AARCH64: _rt("the linux-aarch64-cuda release archive", "prebuilt"),
+    },
     "sushi": {
         DARWIN_ARM64: _rt("an mlx-serve fork built from source", "source"),
         LINUX_AARCH64: _rt(_NO_MLX),

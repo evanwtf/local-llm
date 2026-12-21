@@ -109,6 +109,7 @@ Each script explains itself in full at the top of its own file -- what it comput
 | `node_image.py` | any | Read and compare a serving image on both DGX Sparks (#1515, #1516). |
 | `nvme_coalescing_ab.py` | any | A/B NVMe interrupt coalescing on a DGX Spark with fio (#884). |
 | `oom_watchdog.py` | any | Notice an OOM kill and put the box's reachability back. #459 |
+| `opencode_request_capture.py` | any | Record the request bodies a client sends, to prove its reasoning effort (#1790). |
 | `opencode_step_caps.py` | any | Count OpenCode steps that ran to the client's output-token cap. #672 |
 | `os_compare.py` | any | Build the macOS 26-vs-27 dataset for the M5 Max (#499). |
 | `paired_ab_report.py` | any | Read out a paired two-arm A/B from the ledger. #240 |
@@ -163,6 +164,7 @@ Each script explains itself in full at the top of its own file -- what it comput
 | `test_client_container.py` | any | The container invocation is where a silent confound would hide. #611 |
 | `test_client_tool_smoke.py` | any | The OpenCode tool self-test must fail loudly on a broken tool. #968 |
 | `test_install_opencode.py` | any | The image's OpenCode installer must refuse anything it cannot verify (#1086). |
+| `test_opencode_request_capture.py` | any | The request-capture stub reads the effort as SmallTide does (#1790). |
 | `test_server_facts.py` | any | The server facts decide which ledger a remote row joins. #562, #647 |
 | `thermals.py` | mac | Read this machine's temperatures, with a timestamp, without sudo. |
 | `thermals_summary.py` | any | Summarize a `thermals.py --watch --json` log into a run's thermal envelope. |

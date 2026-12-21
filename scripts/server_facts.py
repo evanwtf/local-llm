@@ -74,11 +74,20 @@ def check_current(
 
 #: Engines whose launch argv `run.capture_versions` reads on the server (#213):
 #: vLLM, SGLang and TensorFold from their containers or processes, llama.cpp,
-#: ds4 and Hyperflare (#1529) from the process on the backend's port, TandemLLM
-#: from its checkout. Facts for one of these without a `server_argv` mean the
+#: ds4, Hyperflare (#1529) and SmallTide (#1790) from the process on the
+#: backend's port, TandemLLM from its checkout. Facts for one of these without a `server_argv` mean the
 #: reader missed the server, so they refuse unless someone states why.
 ARGV_ENGINES = frozenset(
-    {"vllm", "tensorfold", "sglang", "llama.cpp", "tandemllm", "ds4", "hyperflare"}
+    {
+        "vllm",
+        "tensorfold",
+        "sglang",
+        "llama.cpp",
+        "tandemllm",
+        "ds4",
+        "hyperflare",
+        "smalltide",
+    }
 )
 
 
@@ -552,6 +561,16 @@ def collect(
             f"{spec.get('engine')!r} (#948). Add a probe to "
             "remote.INSTANCE_PROBES, or the reason it has none to "
             "remote.NO_INSTANCE_MARKER."
+        )
+    if instance["kind"] == "counter" and instance["value"] == 0:
+        # #1790: a counter at 0 is a fresh server. A restart before the batch
+        # starts lands at 0 again and reads as the same instance, so the
+        # restart check sees nothing until the counter has grown.
+        logger.warning(
+            "server_facts: the %s instance counter is 0 at %s: send one request "
+            "before writing the facts, or a restart before the batch goes unseen",
+            instance["engine"],
+            spec.get("base_url"),
         )
     if instance["kind"] != "none" and instance["value"] is None:
         raise SystemExit(
