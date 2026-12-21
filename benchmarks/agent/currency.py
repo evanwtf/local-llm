@@ -534,6 +534,9 @@ ARCHIVE_ENGINE_REPOS = {
     "tandemllm": "0xBakeer/TandemLLM",
     # #1790: smalltide-v<v>-linux-aarch64-cuda.tar.gz, VERSION at its root.
     "smalltide": "raspy135/SmallTide",
+    # #1791: one prebuilt binary, no VERSION file: its asset name carries the
+    # release (`engine_identity.release_binary`).
+    "rexl3": "REXL3/REXL3",
 }
 
 #: How to update an archive-style engine other than by a release tarball.
@@ -546,6 +549,16 @@ ENGINE_UPDATE_HINTS = {
         "file is published: record its sha256 in docs/approved-sources.md), "
         "unpack it, and point the backend's `engine_tree` at it; a new version "
         "starts a new series"
+    ),
+    # #1791: the recipe's setup.sh checks the binary against a pinned sha256;
+    # a new release needs a new approval and new sha256s in
+    # docs/approved-sources.md.
+    "rexl3": (
+        "download rexl3-serve-{v}-<sha8>-linux-aarch64-sm121 from "
+        "https://github.com/REXL3/REXL3/releases/tag/v{v} into a new directory "
+        "~/rexl3/v{v} on both nodes, check its sha256 against the release's "
+        "digest, and point the backend's `engine_tree` at it; a new version needs "
+        "a new approval and starts a new series"
     ),
     "tandemllm": (
         "run TandemLLM's `install.sh --ref v{v} --dir <a new dir> --no-start`, and "
@@ -764,12 +777,30 @@ def venv_engine_item(
 
 
 def archive_engine_item(engine: str, tree: pathlib.Path, run: Runner = _run) -> Item:
-    """A release-archive engine's `VERSION` against its newest release."""
+    """A release-archive engine's `VERSION` against its newest release.
+
+    An engine with a release binary instead (`engine_identity.release_binary`,
+    #1791) has its version read from the binary's name.
+    """
+    import engine_identity
+
     name = f"engine {engine} (archive {tree})"
     repo = ARCHIVE_ENGINE_REPOS[engine]
     want = latest_release(repo, run)
-    version_file = tree / "VERSION"
-    have = version_file.read_text().strip() if version_file.is_file() else None
+    if "binary_pattern" in engine_identity.ENGINES.get(engine, {}):
+        found = engine_identity.release_binary(engine, tree)
+        if found is None:
+            return Item(
+                name,
+                None,
+                want,
+                "unknown",
+                f"no single {engine} release binary in {tree}",
+            )
+        have: str | None = found[1]
+    else:
+        version_file = tree / "VERSION"
+        have = version_file.read_text().strip() if version_file.is_file() else None
     if not have:
         return Item(name, None, want, "unknown", f"no VERSION file in {tree}")
     state = staleness.compare(have, want)

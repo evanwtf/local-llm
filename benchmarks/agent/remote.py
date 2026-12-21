@@ -267,6 +267,10 @@ CLIENT_ENGINE_KEYS = frozenset(
         # #1790: SmallTide's release version and the env file its server runs.
         "smalltide",
         "smalltide_config",
+        # #1791: REXL3's release version, from the asset name on the server,
+        # and the hash of the binary rank 0 runs.
+        "rexl3",
+        "rexl3_exe",
         "parallelism",
         "sglang",
         "sglang_image",
@@ -396,6 +400,12 @@ INSTANCE_PROBES: dict[str, tuple[str, str]] = {
     # (crates/smalltide-cli/src/serving_core.rs `PrefixStats` at 49959b5c).
     # Their sum is the request counter. No flag is needed.
     "smalltide": ("counter", "/v1/tide/stats"),
+    # #1791: REXL3 v0.1.5 exports `rexl3_uptime_seconds` ("Seconds since the
+    # process started", crates/server/src/http.rs `metrics` at 5b710c61), timed
+    # from `gb_engine::boot::start()`, the first call of `serve_main`
+    # (crates/server/src/main.rs). /metrics is always routed; it needs the API
+    # key only when the server has one (crates/server/src/access.rs).
+    "rexl3": ("uptime", "/metrics"),
 }
 
 #: Engines checked and found to publish no instance marker over HTTP (#948).
@@ -584,7 +594,7 @@ def _fallback_counter(metrics: str) -> int | None:
 
 #: Monotonic uptime gauges on /metrics (#1529 item 4). Paired with capture
 #: timestamp `at`, the derived start `at - value` moves on every restart.
-_UPTIME_NAMES = frozenset({"flare_uptime_seconds"})
+_UPTIME_NAMES = frozenset({"flare_uptime_seconds", "rexl3_uptime_seconds"})
 
 #: Max shift allowed in `at - uptime` before declaring a restart (#1529 item 4).
 #: Covers whole-second gauge truncation, HTTP round-trip, and minor NTP skew

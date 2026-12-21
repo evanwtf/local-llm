@@ -7,8 +7,10 @@ facts refuse a backend whose tier does not belong to the machine they name.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import pathlib
+import shutil
 import subprocess
 
 import cluster_id
@@ -288,6 +290,7 @@ def test_the_engines_with_an_argv_reader():
         "ds4",
         "hyperflare",
         "smalltide",
+        "rexl3",
     }
 
 
@@ -1051,3 +1054,138 @@ def test_collect_records_the_engine_version(tasks, monkeypatch):
     assert got["env"]["atlas_version"] == "unknown (test)"
     out = remote.stamp({"atlas_version": "unknown"}, got)
     assert out["atlas_version"] == "unknown (test)"
+
+
+# --- the REXL3 worker rank (#1791) -------------------------------------------
+
+_RX_BIN = "/opt/rx/v0.1.5/rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121"
+_RX_RANK1 = f"{_RX_BIN} --model /m --port 8888 --tp-ranks 2 --tp-rank 1 --tp-peer 10.0.0.1:29500"
+_RX_SHA = "c" * 64
+
+
+def _ps_rexl3(*procs: tuple[int, str, list[str]], sha: str = _RX_SHA) -> str:
+    """`PS_REXL3` output: the ps lines, then each rexl3-serve's environment
+    and the hash of its binary."""
+    lines = [f"{pid} {cmd}" for pid, cmd, _ in procs]
+    for pid, cmd, env in procs:
+        if pathlib.PurePath(cmd.split()[0]).name.startswith("rexl3-serve"):
+            lines += [f"{server_facts.ENVIRON_HEADER}{pid}", *env]
+            lines.append(f"{server_facts.SHA256_HEADER}{sha}")
+    return "\n".join(lines)
+
+
+def test_the_rexl3_listing_splits_into_ps_environments_and_hashes():
+    text = _ps_rexl3(
+        (1, "/sbin/init", []),
+        (42, _RX_RANK1, ["REXL3_GLM_PDL=15", "PATH=/usr/bin", "NOEQUALS"]),
+    )
+    ps, environs, hashes = server_facts.parse_ps_rexl3(text)
+    assert ps == f"1 /sbin/init\n42 {_RX_RANK1}"
+    assert environs == {42: {"REXL3_GLM_PDL": "15", "PATH": "/usr/bin"}}
+    assert hashes == {42: _RX_SHA}
+    # An empty or malformed hash (an unreadable exe) is no hash.
+    _, environs, hashes = server_facts.parse_ps_rexl3(
+        _ps_rexl3((42, _RX_RANK1, []), sha="")
+    )
+    assert hashes == {}
+    assert environs == {42: {}}
+
+
+def _rx_peer(monkeypatch, out=None, exc=None):
+    def ssh(peer, command):
+        assert command == server_facts.PS_REXL3
+        if exc is not None:
+            raise exc
+        return out
+
+    monkeypatch.setattr(cluster_id, "ssh", ssh)
+    return server_facts.peer_rexl3_settings("peer")
+
+
+def test_the_rexl3_worker_rank_is_recorded_with_the_heads_filter(monkeypatch):
+    env = ["REXL3_GLM_PDL=15", "REXL3_API_KEY=not-real", "NCCL_COMM_ID=10.0.0.1:29600"]
+    got = _rx_peer(monkeypatch, _ps_rexl3((42, _RX_RANK1, env)))
+    assert got == {
+        "server_argv": _RX_RANK1,
+        "exe_sha256": _RX_SHA,
+        "server_env": {"NCCL_COMM_ID": "<ipv4>:29600", "REXL3_GLM_PDL": "15"},
+    }
+
+
+def test_a_rexl3_worker_rank_without_engine_variables_says_so(monkeypatch):
+    got = _rx_peer(monkeypatch, _ps_rexl3((42, _RX_RANK1, ["PATH=/usr/bin"]), sha="x"))
+    assert got["server_argv"] == _RX_RANK1
+    assert "no variables" in got["server_env_missing"]
+    assert "server_env" not in got
+    assert "exe_sha256" not in got
+
+
+@pytest.mark.parametrize(
+    "procs",
+    [
+        [],
+        # A rank 0 on the worker is not the head's follower.
+        [(42, f"{_RX_BIN} --model /m --tp-rank 0", [])],
+        # Two followers cannot be told apart.
+        [(42, _RX_RANK1, []), (43, _RX_RANK1, [])],
+    ],
+)
+def test_no_single_rexl3_follower_is_recorded_as_missing(monkeypatch, procs):
+    got = _rx_peer(monkeypatch, _ps_rexl3(*procs))
+    assert set(got) == {"server_env_missing"}
+    assert "no single follower" in got["server_env_missing"]
+
+
+def test_an_unreadable_rexl3_worker_is_recorded_as_missing(monkeypatch):
+    exc = cluster_id.ClusterVerificationError(
+        "peer 'p' failed: host 10.0.0.2 said no", "ssh failed, exit 255"
+    )
+    got = _rx_peer(monkeypatch, exc=exc)
+    assert got == {
+        "server_env_missing": "cannot read the peer's processes: ssh failed, exit 255"
+    }
+    exc = cluster_id.ClusterVerificationError("x", "the command failed", 3)
+    got = _rx_peer(monkeypatch, exc=exc)
+    assert "ps failed on the peer, exit 3" in got["server_env_missing"]
+
+
+def test_the_rexl3_listing_runs_in_a_shell(tmp_path):
+    """The script is valid sh and prints the ps listing first (no ssh)."""
+    r = subprocess.run(
+        ["sh", "-c", server_facts.PS_REXL3],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r.returncode == 0
+    ps, _, _ = server_facts.parse_ps_rexl3(r.stdout)
+    assert ps.strip()
+
+
+@pytest.mark.skipif(not pathlib.Path("/proc/self/exe").exists(), reason="needs /proc")
+def test_the_rexl3_listing_hashes_a_real_process(tmp_path):
+    """The shell part names a running rexl3-serve and hashes its binary."""
+    fake = tmp_path / "rexl3-serve"
+    fake.write_text("#!/bin/sh\nexec sleep 30\n")
+    fake.chmod(0o755)
+    # A copy of `sleep` under the server's name, so the process's own argv[0]
+    # and exe are that file.
+    sleep = shutil.which("sleep")
+    assert sleep
+    shutil.copy(sleep, fake)
+    proc = subprocess.Popen([str(fake), "30"])
+    try:
+        r = subprocess.run(
+            ["sh", "-c", server_facts.PS_REXL3],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        _, environs, hashes = server_facts.parse_ps_rexl3(r.stdout)
+        assert proc.pid in environs
+        assert hashes[proc.pid] == hashlib.sha256(fake.read_bytes()).hexdigest()
+    finally:
+        proc.kill()
+        proc.wait()

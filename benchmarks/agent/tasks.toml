@@ -6079,6 +6079,107 @@ recipe_dir = "~/miaai-dsv41-1017"
 # What the S5f rows' server argv reads (#1783).
 server_effort = "high"
 
+# #1791 (operator, 2026-12-21T09:05-0500): DeepSeek-V4.1-Flash-1214 as vcruz305's SAGE REXL3
+# 2.84 bpw pack on BOTH Sparks (TP=2) via stock REXL3 v0.1.5. Approvals: docs/approved-sources.md.
+# Engine: REXL3/REXL3 release v0.1.5 (AGPL-3.0; engine commit
+# 5b710c61554ea4a65ba798a32e3405a12ce3a9c1, release tag commit ed252cc228), the prebuilt
+# rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121 (413,263,448 bytes, sha256
+# 438ecd8692cec6884531afb6dcad00d0eb8a37810b3434ee687cad945bad2b5d: the release's digest and the
+# recipe's pin), alone in ~/rexl3/v0.1.5 on each node (`engine_tree`; engine_identity reads the
+# version from the asset name). NCCL is dlopened: REXL3_NCCL_LIB names the 2.30.7+cuda13.3 copy
+# in ~/tensorfold-native/nccl, the version the release qualifies.
+# Recipe: vcruz305/DeepSeek-V4.1-Flash-1214-SAGE-REXL3-recipe @c03c45fb9b (MIT), folder
+# 2x-dgx-spark/. The launch below is its serve.sh with its defaults (VARIANT=base-2.84bpw,
+# SLOTS=4, MAX_MODEL_LEN=262144, PREFILL_CHUNK=4096, KV_DTYPE=q4, SPEC_MODE=auto, SPEC_LEARN=1,
+# MOE_TOPP=1.0, REXL3_GLM_PDL=15, GRAPH_TP=0, PREFIX_CACHE=on), and these departures:
+# - port 8888 (the runbook's two-Spark port), not 18093;
+# - --host 0.0.0.0 with --allow-keyless-network-bind on rank 0, for the remote client (a network
+#   bind without a key is refused otherwise, main.rs at 5b710c61);
+# - --default-reasoning-effort low (the recipe's default is high), and no --default-thinking:
+#   --default-reasoning-effort replaces it at boot (main.rs:1206-1207), so it had no effect;
+# - VISION=0 (--no-vision --no-video), as the #1745 arm ran; the recipe's default is vision on;
+# - --model is the pack's directory under ~/models as this repo names it, not
+#   ~/models/DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw; --served-model-name keeps the recipe's name;
+# - REXL3_NCCL_LIB names the NCCL copy (the recipe sets none, and no node has a system NCCL);
+# - the four NCCL rails of scripts/tensorfold_native_two_node.py, NCCL_IB_HCA as a plain list
+#   (the recipe writes "==<hca>", an exact match, and only when IB_HCA is given), and
+#   NCCL_IB_GID_INDEX=3 (the RoCE v2 IPv4 GID on these nodes; the recipe sets none);
+# - none of env.sh's exports (REXL3_RELEASE_TAG, REXL3_COMMIT, REXL3_BIN and the paths) reach the
+#   server: systemd-run passes only the --setenv list.
+# Both ranks take rank 0's fabric address as --tp-peer: rank 0 listens on it and rank 1 connects
+# to it (`listen` in crates/model/src/lockstep.rs and the header of crates/server/src/main.rs at
+# 5b710c61; the v0.1.5 dsv41-tp2 profile does the same). The recipe README's "each other's
+# fabric IP" for rank 0 would fail to bind.
+# Weights: vcruz305/DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw @a75f74da3903ce55c50e5c3a22592492a5dc86b2,
+# 383.1 GiB, in ~/models/vcruz305--DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw-a75f74da39 on both nodes;
+# scripts/verify_hf_weights.py matched all 44 files on each (#1791, 2026-12-21).
+# --allow-unvalidated-pack: v0.1.5 seals the 1017 packs only.
+# Launch, worker first (each a systemd-run --user unit with KillMode=process; --collect so a
+# failed unit does not block the next launch under its name). Set on each node:
+#   B=~/rexl3/v0.1.5/rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121
+#   M=~/models/vcruz305--DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw-a75f74da39
+# then run, on the worker (rank 1) and then on the head (rank 0), the same command with the
+# last line of each rank:
+#   systemd-run --user --collect --unit rexl3-rank<R> --property=KillMode=process \
+#     --property=LimitNOFILE=65536 \
+#     --setenv=REXL3_DSV41_KV=q4 --setenv=REXL3_DSV41_SPEC_LEARN=1 --setenv=REXL3_DSV41_MOE_TOPP=1.0 \
+#     --setenv=REXL3_GLM_PDL=15 --setenv=NCCL_MAX_NCHANNELS=4 \
+#     --setenv=REXL3_NCCL_LIB=$HOME/tensorfold-native/nccl/libnccl.so.2 \
+#     --setenv=NCCL_SOCKET_IFNAME=enp1s0f1np1,enP2p1s0f1np1,enp1s0f0np0,enP2p1s0f0np0 \
+#     --setenv=NCCL_IB_HCA=rocep1s0f1,roceP2p1s0f1,rocep1s0f0,roceP2p1s0f0 --setenv=NCCL_IB_GID_INDEX=3 \
+#     "$B" --model "$M" --served-model-name DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw --port 8888 \
+#     --slots 4 --max-model-len 262144 --prefill-chunk 4096 --kv-dtype q4 --spec auto \
+#     --default-reasoning-effort low --prefix-cache on \
+#     --request-timeout 3600 --queue-timeout 3600 --tp-ranks 2 --tp-peer 10.0.0.1:29500 \
+#     --tp-connect-timeout 300 --tp-ready-timeout 900 --tp-peer-timeout 60 --shutdown-grace 5 \
+#     --allow-unvalidated-pack --no-vision --no-video \
+#     <rank line>
+#   worker, R=1: --host 127.0.0.1 --tp-rank 1
+#   head,   R=0: --host 0.0.0.0 --allow-keyless-network-bind --tp-rank 0
+# Stop: `systemctl --user stop rexl3-rank0` on the head (SIGTERM; rank 1 exits on its Shutdown),
+# then `systemctl --user stop rexl3-rank1` on the worker if it is still active.
+# run.py reads rank 0's argv, engine variables and binary hash on the head (`rexl3_argv`,
+# `rexl3_exe`), and server_facts.py --cluster-peer reads rank 1's (`peer_rexl3_settings`).
+# run.py refuses a live batch when the worker rank is not recorded, when the two ranks differ
+# in flags (less --host, --tp-rank and --allow-keyless-network-bind), variables or binary, when
+# rank 0 does not run the engine_tree binary, and when the head's argv or variables or the
+# worker's differ from the newest recorded row (`rexl3_settings_gaps`).
+# Reasoning effort: --default-reasoning-effort low gives a request that names no effort the low
+# level (DeepSeek-V4.1 "Reasoning Effort: 50"); a request that names one keeps its own
+# (resolve_with in crates/server/src/reasoning_controls.rs and effort_value in
+# crates/server/src/formats/deepseek_v41.rs at 5b710c61). Without the flag, such a request does
+# not think: the default --default-thinking off inserts enable_thinking false
+# (DefaultThinking::Off), and under --default-thinking template the template's default is not
+# to think (template_thinks_by_default: false). So the server owns the effort, and the OpenCode
+# entry sends none (client_effort = "unset"). Sampling a request leaves out: temperature
+# 1.0 and top_p 1.0 (the pack's generation_config.json), top_k 20 and min_p 0 (GenDefaults in
+# crates/server/src/api.rs). Tool calls: the DeepSeek-V4.1 DSML format, chosen by the pack's
+# architecture. Speculative decoding on (built-in MTP, --spec auto) but not declared
+# `speculative`: no REXL3 draft-counter reader exists. Instance marker: rexl3_uptime_seconds on
+# /metrics (remote.INSTANCE_PROBES).
+[backend.dsv41f1214sage284rexl3dual2xrc]
+description = "#1791: DeepSeek V4.1 Flash 1214 as vcruz305's SAGE REXL3 2.84 bpw pack (vcruz305/DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw @a75f74da39, 383.1 GiB: 194.2 GiB of weights split TP=2 plus 188.8 GiB of BF16 Engram tables streamed from NVMe) with its built-in MTP (--spec auto) on BOTH Sparks via stock REXL3 v0.1.5 (REXL3/REXL3 prebuilt rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121, sha256 438ecd8692ce, engine commit 5b710c61) and the vcruz305/DeepSeek-V4.1-Flash-1214-SAGE-REXL3-recipe @c03c45fb9b 2x-dgx-spark settings: 262,144-token context, 4 slots, Q4 KV, 4096-row prefill chunks, prefix cache on, vision and video off (#1745's VISION=0), REXL3_DSV41_SPEC_LEARN=1, REXL3_DSV41_MOE_TOPP=1.0, REXL3_GLM_PDL=15, --allow-unvalidated-pack, NCCL 2.30.7 over the four CX7 rails, :8888. reasoning_effort low server-side (--default-reasoning-effort low; the OpenCode entry sends none). REMOTE CLIENT, OpenCode"
+tier = "gb10-spark-x2"
+base_url = "http://127.0.0.1:8888"
+auth_token = "local"
+engine = "rexl3"
+# engine_runtime (#324): the release's prebuilt linux-aarch64-sm121 binary.
+engine_runtime = "prebuilt"
+model = "DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw"
+aider_model = "openai/DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw"
+opencode_model = "rexl38888/DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw"
+# #1783: the launch passes --default-reasoning-effort low; run.py refuses any other.
+server_effort = "low"
+client_effort = "unset"
+context_tokens = 262144
+topology = "remote"
+# REXL3 serves no /v1/messages (crates/server/src/http.rs `router` at 5b710c61).
+smoke_protocol = "openai"
+engine_tree = "~/rexl3/v0.1.5"
+recipe_dir = "~/rexl3/recipe"
+recipe_pin = "c03c45fb9b"
+recipe_pin_reason = "the recipe revision the operator approved for #1791 (2x-dgx-spark at REXL3 v0.1.5); a later commit needs a new approval"
+
 # #930 (operator 2026-10-27: "Yes"): bertholomus's two-node TensorFold build of
 # DeepSeek-V4.1-Flash-1017, its own 2.5 bpw EXL3 pack. Engine
 # bertholomus/TensorFold deepseek-v41-zig-tp2 @a57deb9d47 plus one local commit

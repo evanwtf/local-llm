@@ -1272,3 +1272,60 @@ def test_check_instance_refuses_a_restarted_smalltide():
 def test_smalltide_provenance_comes_only_from_the_server_facts():
     """#1790 review L5: the client's own disk says nothing about SmallTide."""
     assert {"smalltide", "smalltide_config"} <= remote.CLIENT_ENGINE_KEYS
+
+
+#: /metrics lines of REXL3 v0.1.5 around its uptime gauge, in the shape that
+#: `metrics` in crates/server/src/http.rs at 5b710c61 writes them (#1791).
+REXL3_METRICS = """\
+# HELP rexl3_ready 1 while the engine is up and healthy (what /health reports).
+# TYPE rexl3_ready gauge
+rexl3_ready 1
+# HELP rexl3_uptime_seconds Seconds since the process started.
+# TYPE rexl3_uptime_seconds gauge
+rexl3_uptime_seconds 812.4
+# HELP rexl3_requests_total Requests admitted.
+# TYPE rexl3_requests_total counter
+rexl3_requests_total 3
+"""
+
+
+def test_rexl3_reads_its_uptime_marker_from_metrics():
+    asked = []
+
+    def fetch(url, timeout):
+        asked.append(url)
+        return REXL3_METRICS
+
+    got = remote.read_instance("http://srv:8888", "rexl3", fetch, now=5000.0)
+    assert asked == ["http://srv:8888/metrics"]
+    assert got == {"engine": "rexl3", "kind": "uptime", "value": 812.4, "at": 5000.0}
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        # No gauge: a build without it, or another engine on the port.
+        "rexl3_requests_total 3\n",
+        # Two gauges cannot name one process.
+        "rexl3_uptime_seconds 1.0\nrexl3_uptime_seconds 2.0\n",
+        "rexl3_uptime_seconds -4.0\n",
+        "rexl3_uptime_seconds nan\n",
+    ],
+)
+def test_a_rexl3_page_without_one_good_uptime_is_unreadable(page):
+    assert remote.parse_instance("uptime", page) is None
+
+
+def test_check_instance_refuses_a_restarted_rexl3():
+    """A relaunch lowers the uptime against the facts' (#1791)."""
+    facts = {
+        "backend": "b",
+        "instance": {"engine": "rexl3", "kind": "uptime", "value": 9000.0, "at": 1.0},
+    }
+    backends = {"b": {"engine": "rexl3", "base_url": "http://srv:8888"}}
+    with pytest.raises(SystemExit, match="restart"):
+        remote.check_instance(facts, backends, lambda url, timeout: REXL3_METRICS)
+
+
+def test_rexl3_provenance_comes_only_from_the_server_facts():
+    assert "rexl3" in remote.CLIENT_ENGINE_KEYS

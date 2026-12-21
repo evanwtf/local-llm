@@ -101,6 +101,11 @@ logger = logging.getLogger(__name__)
 # `load-test` and `vision-check` load the model, and the packs and benches hold
 # the GPU or the disk. On 2026-12-21 `smalltide-cli serve` held Mistral 5 Nano
 # on the DGX head while machine_state said FREE.
+# `rexl3-serve` is REXL3's server (#1791), one rank per node in a two-Spark
+# group: rank 0 serves HTTP, rank 1 follows on the worker and holds its half
+# of the model. The release names the binary
+# `rexl3-serve-<version>-<sha8>-linux-aarch64-sm121`. It is matched by name
+# (`rexl3_server`): the modes that print and exit are not servers.
 INFERENCE = (
     "llama-server",
     "ollama",
@@ -114,7 +119,45 @@ INFERENCE = (
     "flare",
     "acemusic",
     "smalltide-cli",
+    "rexl3-serve",
 )
+
+#: The `rexl3-serve` arguments after which it prints and exits, and holds no
+#: model: `NON_SERVING_FLAGS` in crates/server/src/main.rs at 5b710c61 (#1791).
+REXL3_NON_SERVING_FLAGS = frozenset(
+    {
+        "--version",
+        "-V",
+        "-h",
+        "--help",
+        "--print-fingerprints",
+        "--print-crc32",
+        "--capabilities",
+        "--pack-layout",
+        "--plan",
+    }
+)
+
+#: The executable names of a REXL3 server (#1791): `rexl3-serve` as the
+#: recipe's setup.sh installs it, or the release asset's own name,
+#: `rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121`.
+REXL3_EXECUTABLE = re.compile(
+    r"rexl3-serve(-\d+\.\d+\.\d+-[0-9a-f]{8}-linux-\w+-sm\d+)?"
+)
+
+
+def rexl3_server(tokens: Sequence[str]) -> bool:
+    """True if this argv is a `rexl3-serve` that may hold a model (#1791).
+
+    The executable's name must match `REXL3_EXECUTABLE` exactly, so a log
+    tail or a `.part` download does not count, and no argument may be one of
+    `REXL3_NON_SERVING_FLAGS`. Both ranks of a group count: rank 1 serves no
+    HTTP, but it holds its half of the weights.
+    """
+    if not tokens or not REXL3_EXECUTABLE.fullmatch(pathlib.PurePath(tokens[0]).name):
+        return False
+    return not any(arg in REXL3_NON_SERVING_FLAGS for arg in tokens[1:])
+
 
 #: The `smalltide-cli` subcommands that hold no model and no GPU for long
 #: (#1790): a GPU probe, a tensor listing, a profile writer, a kernel check.
@@ -227,6 +270,8 @@ def _marker_matches(marker: str, command: str) -> bool:
         return flare_server(tokens)
     if marker == "smalltide-cli":
         return smalltide_server(tokens)
+    if marker == "rexl3-serve":
+        return rexl3_server(tokens)
     if marker == "acemusic":
         # `serve` is the first argument: the only global option is `--version`
         # (src/crates/acemusic/src/args.rs at bcd16f84).

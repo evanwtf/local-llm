@@ -126,6 +126,11 @@ RUNTIMES: dict[str, dict[Host, Runtime]] = {
         LINUX_AARCH64: _rt("the release installer", "prebuilt"),
         LINUX_X86_64: _rt("the release installer", "prebuilt"),
     },
+    # #1791: REXL3's prebuilt rexl3-serve (REXL3/REXL3 releases), sm_121 only.
+    "rexl3": {
+        DARWIN_ARM64: _rt(_NO_METAL),
+        LINUX_AARCH64: _rt("the linux-aarch64-sm121 release binary", "prebuilt"),
+    },
     "sglang": {
         DARWIN_ARM64: _rt(_NO_METAL),
         LINUX_AARCH64: _rt("a released CUDA image", "prebuilt"),
