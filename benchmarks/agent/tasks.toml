@@ -6620,47 +6620,65 @@ engine_tree = "~/smalltide/v0.4.3/smalltide-v0.4.3-linux-aarch64-cuda"
 #   serve guided = true, reuse_prefix = true, sampling_defaults = "model", max_batch_rows = 4096,
 #     served_model_name qwen4-35b-a3b; lower compute bf16, fast_qsa_cert barred; KV ladder bf16,
 #     fp8 (min fp8);
-#   sampler (generation_config.json of the sm_121 nodes=1 k4 overlay): temperature 0.8,
-#     think_temperature 1.0, top_k 20, top_p 0.95, min_p 0.05. The recipe base (temperature 1,
-#     top_k 20, top_p 0.95, min_p 0) applies only where no overlay replaces it.
+#   sampler (generation_config.json of the sm_121 nodes=1 k4 overlay, kept as the recipe has
+#     it): temperature 0.8, think_temperature 1.0, top_k 20, top_p 0.95, min_p 0.05. The recipe
+#     base (temperature 1, top_k 20, top_p 0.95, min_p 0) applies only where no overlay
+#     replaces it.
 # tesserax fetches 105 files of the EXLR8 repo (62,210,157,941 bytes: exlr8_files in
-# frontend/recipe/src/hub.rs at 76a511fe) and 7 of the drafter repo (405,397,218 bytes), with
-# HF_HUB_CACHE below. Nothing from Qwen/Qwen4-35B-A3B or Qwen/Qwen4-35B-A3B-FP8: only the
-# recipe's bf16 and fp8 variants use them.
+# frontend/recipe/src/hub.rs at 76a511fe) and 7 of the drafter repo (405,397,218 bytes). It
+# keeps them in ~/.cache/tessera/recipes/hf/<owner>/<repo>/<revision>/ and does not read
+# HF_HUB_CACHE for them (the #1792 fetch, 2026-12-21). Nothing comes from Qwen/Qwen4-35B-A3B
+# or Qwen/Qwen4-35B-A3B-FP8: only the recipe's bf16 and fp8 variants use them.
+# Weights, in the CLAUDE.md order: first the NAS archive (its dgx/manifest.json); if they are
+# not there, fetch once with the launch below and the verb `fetch` in place of `serve ...`
+# (`size` in place of `serve` prints the resolved plan without a load). Then check both
+# revision directories with scripts/verify_hf_weights.py: it lists the repo files tesserax did
+# not fetch as missing, so every failure must be "missing" and none a mismatch.
 # Launch, on the head (T: the release binary alone in its directory; R: a clone of
 # kindlingai/recipes checked out at b238f71e12, which preflight checks against recipe_pin):
 #   T=~/tessera/v0.8.14 R=~/tessera/recipes
 #   systemd-run --user --collect --unit tesserax-serve --property=KillMode=process \
-#     --setenv=HF_HUB_CACHE=$HOME/models/hf-hub \
-#     "$T/tesserax-linux-arm64" --recipe "$R/qwen4-35b-a3b" --no-p2p serve \
-#     --host 0.0.0.0 --port 8891 --slots 4 --kv-dtype fp8 --max-model-len 262144 \
+#     "$T/tesserax-linux-arm64" --recipe "$R/qwen4-35b-a3b" --variant k4 \
+#     --component ple_v2=bf16 --no-p2p serve --host 0.0.0.0 --port 8891 --slots 4 \
+#     --kv-dtype fp8 --max-model-len 262144 --kv-cache-tokens 1048576 \
 #     --default-reasoning-effort low
-# Fetch the weights first, once, with the same recipe and flags and the verb `fetch` in place
-# of `serve ...`. `size` in place of `serve` prints the resolved plan without a load.
+# server_args below is that argv less the executable, with the home folded to `~`. run.py
+# refuses any other argv from the first row on (tesserax_settings_gaps), so nothing may be
+# added: no --model, --recipe-overlay, --profile, --p2p-seed, and nothing after `--`.
 # Departures from the recipe, each with its reason:
 # - --recipe "$R/qwen4-35b-a3b", a local clone at the pin, not kindling:qwen4-35b-a3b: without
 #   @<ref> tesserax reads the recipe from main (Spec::parse in frontend/recipe/src/kindling.rs),
 #   which moves. The local folder holds the same model.json and overlays.json as the generated
-#   index.v2.json and overlays.v2.json at b238f71e12 (read on 2026-12-21).
-# - --no-p2p: tesserax downloads from peers by default; the approval covers the Hugging Face
-#   revisions only.
+#   index.v2.json and overlays.v2.json at b238f71e12 (read on 2026-12-21). run.py checks, on the
+#   server, that the folder resolves inside recipe_dir, at recipe_pin, with no local change.
+# - --variant k4 --component ple_v2=bf16: the recipe's default variant and the first rung of
+#   its PLE ladder, named so that a host with less free memory fails instead of falling back
+#   to the nf4_row table (@d3642c1435, "weaker tool calling").
+# - --no-p2p: tesserax reaches peers only through a model-loader daemon
+#   (MODEL_LOADER_STORE); the flag, and run.py's refusal of MODEL_LOADER* and TESSERA_P2P*
+#   variables, keep that off. The approval covers the Hugging Face revisions only.
 # - --host 0.0.0.0 (the runbook's "bind 0.0.0.0" rule, for the remote client) and --port 8891
-#   (free among the live backends; tesserax's default is 127.0.0.1).
-# - --slots 4, --kv-dtype fp8 and --max-model-len 262144: the recipe sizes slots, KV type and
-#   context from the memory free at launch (resolve.js step 6), so two launches could differ.
-#   These are the #1712 comparator's settings (qwen435ba3bfp8tfmiaaircdgx: PARALLEL=4,
-#   CONTEXT=262144, FP8 KV) and the KV type the overlay sizes (12,172 B/token FP8). The
-#   author's own 1x Spark figure is at 16 slots and 1M context.
+#   (free among the live backends; tesserax's default is 127.0.0.1:8080).
+# - --slots 4, --kv-dtype fp8, --max-model-len 262144 and --kv-cache-tokens 1048576: the recipe
+#   sizes slots, KV type, context and the KV pool from the memory free at launch (resolve.js
+#   step 6), so two launches could differ. 4 slots, FP8 KV and a 262,144-token window are the
+#   #1712 comparator's settings (qwen435ba3bfp8tfmiaaircdgx: PARALLEL=4, CONTEXT=262144, FP8
+#   KV). The pool is 4 x 262,144 = 1,048,576 tokens, so every slot can hold a full window at
+#   once: 12.8 GB at the overlay's 12,172 B/token FP8. The author's own 1x Spark figure is at
+#   16 slots and 1M context.
 # - --default-reasoning-effort low: the Qwen4 chat template (tokenizer-compat/chat_template.jinja
 #   of the pack) takes xhigh, high, low or off, and with none it renders "high". tesserax checks
 #   the level against the template at boot (open_chat in frontend/tasks/src/lib.rs), and a
 #   request that names no effort gets it (choose_effort in frontend/chat/chat/src/lib.rs). So
 #   the server owns the effort and the OpenCode entry sends none (client_effort = "unset").
-# - HF_HUB_CACHE under ~/models: the weights go with the other weights, not in ~/.cache.
+# Version: the release binary's sha256 (run.TESSERAX_RELEASES). v0.8.17 and v0.8.18 exist;
+# the approval covers v0.8.14 only, and the recipe's CI action pins it, so no currency item
+# checks this engine (docs/harness-operations.md, beside #1049).
+# Instance marker: tessera:http_requests_total on /metrics (remote.INSTANCE_PROBES).
 # Speculative decoding on (adaptive DFlash2) but not declared `speculative`: no tesserax
 # draft-counter reader exists; idle_floor_watts = 12.0 (#1450/#1454).
 [backend.qwen435ba3bexlr8k4dflash2tesseraxdgx]
-description = "#1792: Qwen4-35B-A3B EXLR8 v2 k4 (kindlingai/Qwen4-35B-A3B-exlr8-k2-k3-k4 @d6134ef55e, manifest k4: uniform K4 routed experts, INT8 dense, BF16 host PLE table 40.96 GB; 62.21 GB fetched) + DFlash2 drafter (kindlingai/Qwen4-35B-A3B-DFlash2-exlr8-k4 @ec4c13c234, 0.41 GB, adaptive) on ONE DGX Spark (head) via stock tesserax v0.8.14 (kindlingai/tessera prebuilt tesserax-linux-arm64, sha256 a660bb8e5454, tag commit 76a511fecc) and the kindlingai/recipes v2 recipe @b238f71e12 (qwen4-35b-a3b, default variant k4, 1x sm_121 overlay: max_batch_rows 4096, fast_qsa_cert barred, bf16 compute, guided decoding, prefix reuse). Pinned on the command line: 4 slots, FP8 KV, 262,144-token context, --no-p2p, :8891. Sampling from the recipe's 1x sm_121 overlay: temperature 0.8, think_temperature 1.0, top_k 20, top_p 0.95, min_p 0.05. reasoning_effort low server-side (--default-reasoning-effort low; the OpenCode entry sends none). Speculative decoding on but not declared `speculative`: no tesserax draft-counter reader exists; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
+description = "#1792: Qwen4-35B-A3B EXLR8 v2 k4 (kindlingai/Qwen4-35B-A3B-exlr8-k2-k3-k4 @d6134ef55e, manifest k4: uniform K4 routed experts, INT8 dense, BF16 host PLE table 40.96 GB; 62.21 GB fetched) + DFlash2 drafter (kindlingai/Qwen4-35B-A3B-DFlash2-exlr8-k4 @ec4c13c234, 0.41 GB, adaptive) on ONE DGX Spark (head) via stock tesserax v0.8.14 (kindlingai/tessera prebuilt tesserax-linux-arm64, sha256 a660bb8e5454, tag commit 76a511fecc) and the kindlingai/recipes v2 recipe @b238f71e12 (qwen4-35b-a3b, variant k4, component ple_v2=bf16, 1x sm_121 overlay: max_batch_rows 4096, fast_qsa_cert barred, bf16 compute, guided decoding, prefix reuse). Pinned on the command line: 4 slots, FP8 KV, 262,144-token context, a 1,048,576-token KV pool, --no-p2p, :8891. Sampling from the recipe's 1x sm_121 overlay: temperature 0.8, think_temperature 1.0, top_k 20, top_p 0.95, min_p 0.05. reasoning_effort low server-side (--default-reasoning-effort low; the OpenCode entry sends none). Speculative decoding on but not declared `speculative`: no tesserax draft-counter reader exists; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
 tier = "gb10-spark"
 base_url = "http://127.0.0.1:8891"
 auth_token = "local"
@@ -6679,10 +6697,18 @@ client_output_limit = 32768
 idle_floor_watts = 12.0
 topology = "remote"
 smoke_protocol = "openai"
-engine_tree = "~/tessera/v0.8.14"
 recipe_dir = "~/tessera/recipes"
 recipe_pin = "b238f71e12"
 recipe_pin_reason = "the recipe revision the operator approved for #1792 (tesserax v0.8.14, one Spark); a later commit needs a new approval"
+# #1792: the argv run.py requires, flag for flag, less the executable (tesserax_settings_gaps).
+server_args = [
+    "--recipe", "~/tessera/recipes/qwen4-35b-a3b", "--variant", "k4",
+    "--component", "ple_v2=bf16", "--no-p2p", "serve", "--host", "0.0.0.0", "--port", "8891",
+    "--slots", "4", "--kv-dtype", "fp8", "--max-model-len", "262144",
+    "--kv-cache-tokens", "1048576", "--default-reasoning-effort", "low",
+]
+# #1792: the revision of each repository the server may map or hold open.
+weight_revisions = { "kindlingai/Qwen4-35B-A3B-exlr8-k2-k3-k4" = "d6134ef55ec96d81ea226208105d63dbee8b08f8", "kindlingai/Qwen4-35B-A3B-DFlash2-exlr8-k4" = "ec4c13c2345b646b92a2dcff0f6715f6da517fb8" }
 
 # #1716: GLM-5.3-Flash EXL3 2.5bpw + DFlash2 on ONE DGX Spark (head) using MiaAI-Lab 96-patch TensorFold Zig recipe.
 [backend.glm53fexl325dflash2tfmiaaircdgx]
