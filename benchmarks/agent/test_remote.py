@@ -1329,3 +1329,55 @@ def test_check_instance_refuses_a_restarted_rexl3():
 
 def test_rexl3_provenance_comes_only_from_the_server_facts():
     assert "rexl3" in remote.CLIENT_ENGINE_KEYS
+
+
+#: /metrics lines of tesserax v0.8.14 around its request counter, in the shape
+#: `text` in engine/settings/src/metrics.rs at 76a511fe writes them (#1792).
+TESSERAX_METRICS = """\
+# HELP tessera:http_requests_total Requests read and routed.
+# TYPE tessera:http_requests_total counter
+tessera:http_requests_total 41
+# HELP tessera:chat_requests_total Requests to /v1/chat/completions.
+# TYPE tessera:chat_requests_total counter
+tessera:chat_requests_total 12
+"""
+
+
+def test_tesserax_reads_its_request_counter_from_metrics():
+    asked = []
+
+    def fetch(url, timeout):
+        asked.append(url)
+        return TESSERAX_METRICS
+
+    got = remote.read_instance("http://srv:8891", "tesserax", fetch)
+    assert asked == ["http://srv:8891/metrics"]
+    # Only the http counter: the chat counter is a subset of it.
+    assert got is not None and got["kind"] == "counter" and got["value"] == 41
+
+
+def test_check_instance_refuses_a_restarted_tesserax():
+    facts = {
+        "backend": "b",
+        "instance": {"engine": "tesserax", "kind": "counter", "value": 900},
+    }
+    backends = {"b": {"engine": "tesserax", "base_url": "http://srv:8891"}}
+    with pytest.raises(SystemExit, match="restarted"):
+        remote.check_instance(facts, backends, lambda url, timeout: TESSERAX_METRICS)
+
+
+def test_every_live_backend_engine_is_classified_for_the_instance_check():
+    """#1792 review: a new engine must be placed in one table on purpose.
+
+    `check_instance` runs on remote batches only, so the remote backends."""
+    import tomllib
+
+    with (pathlib.Path(remote.__file__).parent / "tasks.toml").open("rb") as fh:
+        backends = tomllib.load(fh)["backend"]
+    engines = {
+        str(b["engine"]).lower()
+        for b in backends.values()
+        if b.get("engine") and b.get("topology") == "remote" and not b.get("retired")
+    }
+    known = set(remote.INSTANCE_PROBES) | set(remote.NO_INSTANCE_MARKER)
+    assert sorted(engines - known) == []

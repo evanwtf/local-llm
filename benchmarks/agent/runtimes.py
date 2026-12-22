@@ -141,6 +141,13 @@ RUNTIMES: dict[str, dict[Host, Runtime]] = {
         DARWIN_ARM64: _rt(_NO_METAL),
         LINUX_AARCH64: _rt("the linux-aarch64-cuda release archive", "prebuilt"),
     },
+    # #1792: tesserax's prebuilt release binary (kindlingai/tessera releases).
+    # The release also ships a darwin-arm64 (Metal) binary; no Mac backend uses it.
+    "tesserax": {
+        DARWIN_ARM64: _rt("the darwin-arm64 release binary", "prebuilt"),
+        LINUX_AARCH64: _rt("the linux-arm64 release binary", "prebuilt"),
+        LINUX_X86_64: _rt("the linux-x64 release binary", "prebuilt"),
+    },
     "sushi": {
         DARWIN_ARM64: _rt("an mlx-serve fork built from source", "source"),
         LINUX_AARCH64: _rt(_NO_MLX),

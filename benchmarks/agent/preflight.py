@@ -106,6 +106,8 @@ logger = logging.getLogger(__name__)
 # of the model. The release names the binary
 # `rexl3-serve-<version>-<sha8>-linux-aarch64-sm121`. It is matched by name
 # (`rexl3_server`): the modes that print and exit are not servers.
+# `tesserax` is tesserax's command (#1792), matched by name
+# (`tesserax_server`): it serves, fetches 62 GB of weights, or runs a task.
 INFERENCE = (
     "llama-server",
     "ollama",
@@ -120,7 +122,35 @@ INFERENCE = (
     "acemusic",
     "smalltide-cli",
     "rexl3-serve",
+    "tesserax",
 )
+
+#: The executable names of tesserax (#1792): `tesserax`, and `tessera`, the
+#: link its installer adds beside it, or the release asset's own name,
+#: `tesserax-linux-arm64`.
+TESSERAX_EXECUTABLE = re.compile(r"tesserax?(-linux-(arm64|x64)|-darwin-arm64)?")
+
+#: The tesserax arguments that, given alone, print and exit and hold no model
+#: (`USAGE` and `views` in frontend/command/src/lib.rs at 76a511fe, #1792).
+#: With anything else beside them, the process may still load a recipe.
+TESSERAX_NON_SERVING_FLAGS = frozenset({"--version", "--cli-json", "-h", "--help"})
+
+
+def tesserax_server(tokens: Sequence[str]) -> bool:
+    """True if this argv is a tesserax that may hold a model or the disk (#1792).
+
+    The executable's name must match `TESSERAX_EXECUTABLE` exactly, so a log
+    tail or a `.part` download does not count. Every verb counts, `fetch`
+    too: a fetch of the Qwen4 recipe moves 62 GB, which is bulk traffic that
+    never overlaps a benchmark. Only one of `TESSERAX_NON_SERVING_FLAGS`,
+    given as the sole argument, does not.
+    """
+    if not tokens or not TESSERAX_EXECUTABLE.fullmatch(
+        pathlib.PurePath(tokens[0]).name
+    ):
+        return False
+    return not (len(tokens) == 2 and tokens[1] in TESSERAX_NON_SERVING_FLAGS)
+
 
 #: The `rexl3-serve` arguments after which it prints and exits, and holds no
 #: model: `NON_SERVING_FLAGS` in crates/server/src/main.rs at 5b710c61 (#1791).
@@ -272,6 +302,8 @@ def _marker_matches(marker: str, command: str) -> bool:
         return smalltide_server(tokens)
     if marker == "rexl3-serve":
         return rexl3_server(tokens)
+    if marker == "tesserax":
+        return tesserax_server(tokens)
     if marker == "acemusic":
         # `serve` is the first argument: the only global option is `--version`
         # (src/crates/acemusic/src/args.rs at bcd16f84).

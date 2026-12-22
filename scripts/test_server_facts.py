@@ -291,6 +291,7 @@ def test_the_engines_with_an_argv_reader():
         "hyperflare",
         "smalltide",
         "rexl3",
+        "tesserax",
     }
 
 
