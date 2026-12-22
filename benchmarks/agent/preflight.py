@@ -120,7 +120,32 @@ INFERENCE = (
     "acemusic",
     "smalltide-cli",
     "rexl3-serve",
+    "tesserax",
 )
+
+#: The executable names of tesserax (#1792): `tesserax` as its installer
+#: names it, or the release asset's own name, `tesserax-linux-arm64`.
+TESSERAX_EXECUTABLE = re.compile(r"tesserax(-linux-(arm64|x64)|-darwin-arm64)?")
+
+#: The tesserax arguments after which it prints and exits, and holds no model
+#: (`USAGE` and `views` in frontend/command/src/lib.rs at 76a511fe, #1792).
+TESSERAX_NON_SERVING_FLAGS = frozenset({"--version", "--cli-json", "-h", "--help"})
+
+
+def tesserax_server(tokens: Sequence[str]) -> bool:
+    """True if this argv is a tesserax that may hold a model or the disk (#1792).
+
+    The executable's name must match `TESSERAX_EXECUTABLE` exactly, so a log
+    tail or a `.part` download does not count. Every verb counts, `fetch`
+    too: a fetch of the Qwen4 recipe moves 62 GB, which is bulk traffic that
+    never overlaps a benchmark. Only the flags that print and exit do not.
+    """
+    if not tokens or not TESSERAX_EXECUTABLE.fullmatch(
+        pathlib.PurePath(tokens[0]).name
+    ):
+        return False
+    return not any(arg in TESSERAX_NON_SERVING_FLAGS for arg in tokens[1:])
+
 
 #: The `rexl3-serve` arguments after which it prints and exits, and holds no
 #: model: `NON_SERVING_FLAGS` in crates/server/src/main.rs at 5b710c61 (#1791).
@@ -272,6 +297,8 @@ def _marker_matches(marker: str, command: str) -> bool:
         return smalltide_server(tokens)
     if marker == "rexl3-serve":
         return rexl3_server(tokens)
+    if marker == "tesserax":
+        return tesserax_server(tokens)
     if marker == "acemusic":
         # `serve` is the first argument: the only global option is `--version`
         # (src/crates/acemusic/src/args.rs at bcd16f84).

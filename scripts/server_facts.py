@@ -89,6 +89,7 @@ ARGV_ENGINES = frozenset(
         "hyperflare",
         "smalltide",
         "rexl3",
+        "tesserax",
     }
 )
 

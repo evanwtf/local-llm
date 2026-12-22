@@ -271,6 +271,9 @@ CLIENT_ENGINE_KEYS = frozenset(
         # and the hash of the binary rank 0 runs.
         "rexl3",
         "rexl3_exe",
+        # #1792: tesserax's release (from the binary's sha256) and that hash.
+        "tesserax",
+        "tesserax_exe",
         "parallelism",
         "sglang",
         "sglang_image",

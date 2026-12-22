@@ -174,6 +174,20 @@ Historical multi-client rows stay valid.
   (`run.REXL3_UNMEASURED_ENV`, such as `NCCL_DEBUG`) are not compared.
   Both ranks take rank 0's fabric address as `--tp-peer`: rank 0 listens
   on it.
+- **A tesserax server must run an approved binary, the pinned recipe
+  checkout, no peer downloads, and its series' flags (#1792).** The release
+  asset `tesserax-linux-arm64` carries no version, so `run.py` hashes the
+  binary the server runs (`env.tesserax_exe`) and takes the version from
+  `run.TESSERAX_RELEASES`; any other hash refuses. `--recipe` must be a
+  folder inside the backend's `recipe_dir`, which preflight holds at
+  `recipe_pin`: a `kindling:<model>` spec reads the recipe from `main`.
+  `--no-p2p` must be set: by default tesserax downloads weights from peers.
+  The recipe sizes slots, KV type and context from the memory free at
+  launch, so the backend pins them on the command line, and `run.py`
+  refuses a whole argv (the executable and `--recipe` reduced to their
+  names) that differs from the newest recorded row's. Preflight counts
+  every `tesserax` process as busy, `fetch` too, except `--version`,
+  `--cli-json` and `--help`.
 - **A backend states who owns the reasoning effort with `client_effort`.**
   `"unset"`: the server owns it, and the OpenCode entry must send none (#1503).
   `"low"`: the model's `options` in the OpenCode entry must send

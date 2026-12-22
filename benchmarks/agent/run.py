@@ -1969,6 +1969,7 @@ ARGV_ENGINES = frozenset(
         "hyperflare",
         "smalltide",
         "rexl3",
+        "tesserax",
     }
 )
 
@@ -2846,6 +2847,163 @@ def rexl3_settings_gaps(
     return gaps
 
 
+#: tesserax's HTTP port when the argv names none (`Options::default` in
+#: frontend/serve/src/start.rs at 76a511fe, #1792).
+TESSERAX_DEFAULT_PORT = 8080
+
+#: The tesserax release binaries an approval covers, by sha256 (#1792), with
+#: the release each is. docs/approved-sources.md holds the approval; a new
+#: release needs a new approval and a new entry here. The asset name
+#: (`tesserax-linux-arm64`) carries no version, so the hash is the version.
+TESSERAX_RELEASES = {
+    "a660bb8e5454d1598e7066e2355a2449e274e2a3b3ecc0a7ccc0a55c208668e0": "0.8.14",
+}
+
+
+def tesserax_flag(tokens: Sequence[str], name: str) -> str | None:
+    """The value of the last `name value` in a tesserax argv, or None."""
+    got = None
+    for i, tok in enumerate(tokens[:-1]):
+        if tok == name:
+            got = tokens[i + 1]
+    return got
+
+
+def tesserax_argv(ps_text: str, port: int | str) -> tuple[str, int] | None:
+    """(argv, pid) of the `tesserax ... serve` on `port`, or None (#1792).
+
+    `ps_text` is `ps ax -o pid=,command=`. The process must be a tesserax
+    (`preflight.tesserax_server`) whose verb is `serve`. The port is the last
+    `--port`, else `TESSERAX_DEFAULT_PORT`.
+    """
+    for line in ps_text.splitlines():
+        pid_text, _, command = line.strip().partition(" ")
+        tokens = command.split()
+        if not pid_text.isdigit() or not preflight.tesserax_server(tokens):
+            continue
+        if "serve" not in tokens[1:]:
+            continue
+        listens = tesserax_flag(tokens, "--port") or TESSERAX_DEFAULT_PORT
+        if str(listens) == str(port):
+            return " ".join(tokens), int(pid_text)
+    return None
+
+
+def tesserax_exe(pid: int) -> dict[str, Any]:
+    """Which tesserax binary the server runs (#1792): `env.tesserax_exe`.
+
+    `sha256` is the hash of `/proc/<pid>/exe`, None if it cannot be read;
+    `release` is its entry in `TESSERAX_RELEASES`, None for any other binary.
+    """
+    digest = sha256_of(f"/proc/{pid}/exe")
+    return {"sha256": digest, "release": TESSERAX_RELEASES.get(digest or "")}
+
+
+def tesserax_launch(argv: str) -> str:
+    """A tesserax argv in the form `tesserax_settings_gaps` compares (#1792).
+
+    The executable and the `--recipe` folder become their names, so the same
+    release and recipe under another home compare equal.
+    """
+    tokens = argv.split()
+    out = []
+    for i, tok in enumerate(tokens):
+        if i == 0 or tokens[i - 1] == "--recipe":
+            tok = pathlib.PurePath(tok).name
+        out.append(tok)
+    return " ".join(out)
+
+
+def _tesserax_recipe_gap(
+    name: str, b: Mapping[str, Any], tokens: list[str]
+) -> str | None:
+    """The refusal for a tesserax launch off its pinned recipe, or None."""
+    recipe = tesserax_flag(tokens, "--recipe")
+    folder = b.get("recipe_dir")
+    if recipe is None or folder is None:
+        return (
+            f"backend {name!r}: the tesserax argv names no --recipe, or the backend "
+            "declares no recipe_dir, so the recipe it runs is not known (#1792)."
+        )
+    if recipe.startswith(("kindling:", "git+")):
+        # Without @<ref> a kindling: spec reads the recipe from main
+        # (Spec::parse in frontend/recipe/src/kindling.rs at 76a511fe).
+        return (
+            f"backend {name!r}: the tesserax server reads the recipe {recipe!r} from "
+            "the network, not from the checkout that preflight holds at recipe_pin "
+            f"(#1792). Launch with --recipe <{folder}>/<model folder>."
+        )
+    root = pathlib.Path(str(folder)).expanduser()
+    try:
+        pathlib.Path(recipe).expanduser().relative_to(root)
+    except ValueError:
+        return (
+            f"backend {name!r}: the tesserax --recipe {recipe!r} is not inside the "
+            f"backend's recipe_dir {folder!r}, so recipe_pin does not cover it (#1792)."
+        )
+    return None
+
+
+def tesserax_settings_gaps(
+    env_for: Mapping[str, Mapping[str, Any]],
+    backends: Mapping[str, Mapping[str, Any]],
+    history: Iterable[dict[str, Any]],
+) -> list[str]:
+    """The refusals for a tesserax server that is not its series' (#1792).
+
+    - The server runs a release binary that an approval covers
+      (`env.tesserax_exe.release`): the asset name carries no version.
+    - `--recipe` is a folder inside `recipe_dir`, which preflight checks
+      against `recipe_pin`; a `kindling:` spec reads the recipe from main.
+    - `--no-p2p` is set: by default tesserax downloads weights from peers,
+      and the approval covers the Hugging Face revisions only.
+    - The argv, in the form `tesserax_launch` gives, equals the newest
+      non-excluded row's. The recipe sizes slots, KV type and context from
+      the memory free at launch, so the backend pins them on the command
+      line, and a relaunch with other values is another series.
+    A backend whose argv is not recorded is not checked here (`argv_gaps`).
+    """
+    recorded: dict[str, str] = {}
+    for row in history:
+        name = row.get("backend")
+        argv = (row.get("env") or {}).get("server_argv")
+        if name in backends and argv and not results.is_excluded(row):
+            recorded[str(name)] = tesserax_launch(str(argv))
+    gaps = []
+    for name, b in backends.items():
+        if str(b.get("engine") or "").lower() != "tesserax":
+            continue
+        env = env_for[name]
+        argv = env.get("server_argv")
+        if not argv:
+            continue
+        tokens = str(argv).split()
+        exe = env.get("tesserax_exe")
+        if not (isinstance(exe, Mapping) and exe.get("release")):
+            gaps.append(
+                f"backend {name!r}: the tesserax server does not run an approved "
+                f"release binary (env.tesserax_exe {exe!r}); TESSERAX_RELEASES lists "
+                "the approved sha256s (#1792)."
+            )
+        if gap := _tesserax_recipe_gap(name, b, tokens):
+            gaps.append(gap)
+        if "--no-p2p" not in tokens:
+            gaps.append(
+                f"backend {name!r}: the tesserax launch has no --no-p2p, so it may "
+                "fetch weights from peers; the approval covers the Hugging Face "
+                "revisions only (#1792)."
+            )
+        live = tesserax_launch(str(argv))
+        if name in recorded and recorded[name] != live:
+            gaps.append(
+                f"backend {name!r}: the tesserax argv differs from its newest "
+                f"recorded row's (#1792): {recorded[name]!r} then, {live!r} now. "
+                "Relaunch it with the recorded flags, or measure it under its own "
+                "backend name."
+            )
+    return gaps
+
+
 def engine_ports(
     backends: Mapping[str, Mapping[str, Any]], engine: str
 ) -> dict[str, int]:
@@ -3119,6 +3277,19 @@ def capture_versions(
                     env.setdefault("server_env", server_env)
                 # Which binary runs, and its hash: once per batch (#1791).
                 env.setdefault("rexl3_exe", rexl3_exe(pid, tree))
+                argv_by_backend.setdefault(name, own)
+    # #1792: tesserax's `serve` on the backend's port, and the hash of the
+    # binary it runs, which is its version (TESSERAX_RELEASES).
+    if ts_ports := engine_ports(backends, "tesserax"):
+        ps_text = preflight._capture(["ps", "ax", "-o", "pid=,command="])
+        for name, tport in ts_ports.items():
+            if found_ts := tesserax_argv(ps_text, tport):
+                own, pid = found_ts
+                env.setdefault("server_argv", own)
+                exe = tesserax_exe(pid)
+                env.setdefault("tesserax_exe", exe)
+                if exe["release"]:
+                    env.setdefault("tesserax", exe["release"])
                 argv_by_backend.setdefault(name, own)
     # vLLM is a wheel, not a checkout, so there is no commit to pin and the
     # ~/git/<engine> shape the two blocks above rely on does not exist. What
@@ -9156,11 +9327,14 @@ def main() -> None:
     # cannot show them), and with no server-side reasoning cap.
     # #1791: a REXL3 server sets an effort, and runs its series' variables
     # and worker rank.
+    # #1792: a tesserax server runs an approved binary, the pinned recipe
+    # checkout, no peer downloads, and its series' flags.
     earlier = results.trials(series_ledger(asked_results, server_facts))
     if (
         gaps := server_effort_gaps(env_for, backends, earlier, clients)
         + smalltide_config_gaps(env_for, backends, earlier)
         + rexl3_settings_gaps(env_for, backends, earlier)
+        + tesserax_settings_gaps(env_for, backends, earlier)
     ):
         if not args.dry_run:
             raise SystemExit("\n".join(gaps))

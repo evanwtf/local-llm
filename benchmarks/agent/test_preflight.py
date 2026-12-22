@@ -1785,3 +1785,48 @@ def test_a_rexl3_serve_that_may_hold_a_model_is_a_server(command):
 def test_a_light_or_foreign_rexl3_command_is_not_a_server(command):
     ps = f"  PID    RSS  ELAPSED COMMAND\n4242 26000000 00:10 {command}\n"
     assert preflight.parse_ps(ps) == []
+
+
+#: The #1792 launch (tasks.toml), paths shortened.
+TESSERAX_BIN = "/opt/ts/v0.8.14/tesserax-linux-arm64"
+TESSERAX_RECIPE = "--recipe /opt/ts/recipes/qwen4-35b-a3b --no-p2p"
+TESSERAX_SERVE = (
+    "serve --host 0.0.0.0 --port 8891 --slots 4 --kv-dtype fp8 "
+    "--max-model-len 262144 --default-reasoning-effort low"
+)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"{TESSERAX_BIN} {TESSERAX_RECIPE} {TESSERAX_SERVE}",
+        # A fetch moves 62 GB: bulk traffic, so it counts as busy.
+        f"{TESSERAX_BIN} {TESSERAX_RECIPE} fetch",
+        # The name the release installer gives it.
+        f"/opt/ts/bin/tesserax {TESSERAX_RECIPE} {TESSERAX_SERVE}",
+    ],
+)
+def test_a_tesserax_that_may_hold_a_model_is_a_server(command):
+    """#1792: a tesserax serve holds the model; a fetch holds the link."""
+    ps = f"  PID    RSS  ELAPSED COMMAND\n4242 54000000 06:00 {command}\n"
+    (got,) = preflight.parse_ps(ps)
+    assert got.short == pathlib.PurePath(command.split()[0]).name
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # The flags that print and exit (USAGE in frontend/command/src/lib.rs).
+        f"{TESSERAX_BIN} --version",
+        f"{TESSERAX_BIN} --cli-json",
+        f"{TESSERAX_BIN} {TESSERAX_RECIPE} serve --help",
+        # A wrapper, a download and a log reader that only name it.
+        f"systemd-run --user --unit tesserax-serve {TESSERAX_BIN} {TESSERAX_SERVE}",
+        f"curl -fL -o {TESSERAX_BIN}.part https://example.invalid/x",
+        f"{TESSERAX_BIN}.part {TESSERAX_SERVE}",
+        "tail -f /opt/ts/run/tesserax-serve.log",
+    ],
+)
+def test_a_light_or_foreign_tesserax_command_is_not_a_server(command):
+    ps = f"  PID    RSS  ELAPSED COMMAND\n4242 26000000 00:10 {command}\n"
+    assert preflight.parse_ps(ps) == []

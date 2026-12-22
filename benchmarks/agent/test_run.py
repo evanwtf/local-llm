@@ -4776,6 +4776,7 @@ def test_the_argv_engines_match_server_facts():
         "hyperflare",
         "smalltide",
         "rexl3",
+        "tesserax",
     }
 
 
@@ -5944,3 +5945,106 @@ def test_main_checks_the_rexl3_settings_with_the_others() -> None:
     src = inspect.getsource(run.main)
     assert src.index("row_envs(") < src.index("rexl3_settings_gaps(")
     assert src.index("rexl3_settings_gaps(") < src.index("setup_targets(pairs")
+
+
+# --- tesserax (#1792) --------------------------------------------------------
+
+TS_BIN = "/home/u/tessera/v0.8.14/tesserax-linux-arm64"
+TS_RECIPE = "/home/u/tessera/recipes/qwen4-35b-a3b"
+TS_ARGV = (
+    f"{TS_BIN} --recipe {TS_RECIPE} --no-p2p serve --host 0.0.0.0 --port 8891 "
+    "--slots 4 --kv-dtype fp8 --max-model-len 262144 --default-reasoning-effort low"
+)
+TS_SHA = next(iter(run.TESSERAX_RELEASES))
+TS_BACKEND = {
+    "engine": "tesserax",
+    "base_url": "http://127.0.0.1:8891",
+    "recipe_dir": "/home/u/tessera/recipes",
+    "server_effort": "low",
+}
+
+
+def _ts_env(argv=TS_ARGV, sha=TS_SHA):
+    return {
+        "server_argv": argv,
+        "tesserax_exe": {"sha256": sha, "release": run.TESSERAX_RELEASES.get(sha)},
+    }
+
+
+def test_the_tesserax_reader_finds_the_serve_on_its_port():
+    ps = (
+        f"10 {TS_BIN} --recipe {TS_RECIPE} --no-p2p fetch\n"
+        f"11 {TS_ARGV}\n"
+        f"12 {TS_BIN} --recipe {TS_RECIPE} serve\n"
+    )
+    assert run.tesserax_argv(ps, 8891) == (TS_ARGV, 11)
+    # No --port: tesserax's default, 8080 (start.rs at 76a511fe).
+    assert run.tesserax_argv(ps, 8080) == (f"{TS_BIN} --recipe {TS_RECIPE} serve", 12)
+    assert run.tesserax_argv(ps, 8890) is None
+
+
+def test_the_approved_tesserax_binary_is_v0_8_14():
+    """The value, not only the shape: the sha256 the #1792 approval names."""
+    assert run.TESSERAX_RELEASES == {
+        "a660bb8e5454d1598e7066e2355a2449e274e2a3b3ecc0a7ccc0a55c208668e0": "0.8.14"
+    }
+
+
+def test_the_pinned_tesserax_launch_passes():
+    backends = {"q": TS_BACKEND}
+    assert run.tesserax_settings_gaps({"q": _ts_env()}, backends, []) == []
+
+
+def test_tesserax_refuses_an_unapproved_binary():
+    backends = {"q": TS_BACKEND}
+    (gap,) = run.tesserax_settings_gaps({"q": _ts_env(sha="0" * 64)}, backends, [])
+    assert "approved release binary" in gap
+
+
+@pytest.mark.parametrize(
+    "recipe",
+    [
+        "kindling:qwen4-35b-a3b",
+        "kindling:qwen4-35b-a3b@b238f71e12",
+        "git+https://github.com/kindlingai/recipes#b238f71e12",
+        "/home/u/elsewhere/qwen4-35b-a3b",
+    ],
+)
+def test_tesserax_refuses_a_recipe_off_the_pinned_checkout(recipe):
+    """A kindling: spec reads main; another folder escapes recipe_pin."""
+    argv = TS_ARGV.replace(TS_RECIPE, recipe)
+    (gap,) = run.tesserax_settings_gaps({"q": _ts_env(argv)}, {"q": TS_BACKEND}, [])
+    assert "recipe" in gap
+
+
+def test_tesserax_refuses_peer_downloads():
+    argv = TS_ARGV.replace(" --no-p2p", "")
+    (gap,) = run.tesserax_settings_gaps({"q": _ts_env(argv)}, {"q": TS_BACKEND}, [])
+    assert "--no-p2p" in gap
+
+
+def test_tesserax_refuses_a_change_from_the_recorded_flags():
+    """The recipe sizes slots from free memory; the series pins them."""
+    old = TS_ARGV.replace("/home/u/", "/home/v/")
+    history = [{"backend": "q", "env": {"server_argv": old}}]
+    backends = {"q": TS_BACKEND}
+    # Another home is the same launch.
+    assert run.tesserax_settings_gaps({"q": _ts_env()}, backends, history) == []
+    argv = TS_ARGV.replace("--slots 4", "--slots 16")
+    (gap,) = run.tesserax_settings_gaps({"q": _ts_env(argv)}, backends, history)
+    assert "--slots 16" in gap
+
+
+def test_tesserax_skips_a_backend_with_no_recorded_argv():
+    assert run.tesserax_settings_gaps({"q": {}}, {"q": TS_BACKEND}, []) == []
+
+
+def test_the_tesserax_backend_pins_what_the_guard_reads():
+    """#1792: the live backend declares the checkout, the effort, and the port."""
+    with (pathlib.Path(run.__file__).parent / "tasks.toml").open("rb") as fh:
+        b = tomllib.load(fh)["backend"]["qwen435ba3bexlr8k4dflash2tesseraxdgx"]
+    assert b["engine"] == "tesserax"
+    assert b["recipe_dir"] == "~/tessera/recipes"
+    assert b["recipe_pin"] == "b238f71e12"
+    assert b["server_effort"] == "low" and b["client_effort"] == "unset"
+    assert b["base_url"] == "http://127.0.0.1:8891"
