@@ -274,6 +274,8 @@ CLIENT_ENGINE_KEYS = frozenset(
         # #1792: tesserax's release (from the binary's sha256) and that hash.
         "tesserax",
         "tesserax_exe",
+        "tesserax_recipe",
+        "tesserax_weights",
         "parallelism",
         "sglang",
         "sglang_image",
@@ -409,6 +411,13 @@ INSTANCE_PROBES: dict[str, tuple[str, str]] = {
     # (crates/server/src/main.rs). /metrics is always routed; it needs the API
     # key only when the server has one (crates/server/src/access.rs).
     "rexl3": ("uptime", "/metrics"),
+    # #1792: tesserax v0.8.14 counts every request it reads and routes in
+    # `tessera:http_requests_total` (frontend/http/src/lib.rs `REQUESTS` at
+    # 76a511fe), probes included, and prints it from launch, 0 or not
+    # (`text` in engine/settings/src/metrics.rs). /metrics is always routed
+    # (frontend/routes/src/lib.rs `route`). Read from source only: no
+    # tesserax server has run here yet.
+    "tesserax": ("counter", "/metrics"),
 }
 
 #: Engines checked and found to publish no instance marker over HTTP (#948).
@@ -496,6 +505,8 @@ _COUNTER_NAMES = frozenset(
         "sglang:num_requests_total",
         "atlas_requests_total",
         "flare_http_requests_total",
+        # #1792: tesserax v0.8.14.
+        "tessera:http_requests_total",
     }
 )
 

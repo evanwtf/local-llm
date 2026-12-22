@@ -174,20 +174,32 @@ Historical multi-client rows stay valid.
   (`run.REXL3_UNMEASURED_ENV`, such as `NCCL_DEBUG`) are not compared.
   Both ranks take rank 0's fabric address as `--tp-peer`: rank 0 listens
   on it.
-- **A tesserax server must run an approved binary, the pinned recipe
-  checkout, no peer downloads, and its series' flags (#1792).** The release
-  asset `tesserax-linux-arm64` carries no version, so `run.py` hashes the
-  binary the server runs (`env.tesserax_exe`) and takes the version from
-  `run.TESSERAX_RELEASES`; any other hash refuses. `--recipe` must be a
-  folder inside the backend's `recipe_dir`, which preflight holds at
-  `recipe_pin`: a `kindling:<model>` spec reads the recipe from `main`.
-  `--no-p2p` must be set: by default tesserax downloads weights from peers.
-  The recipe sizes slots, KV type and context from the memory free at
-  launch, so the backend pins them on the command line, and `run.py`
-  refuses a whole argv (the executable and `--recipe` reduced to their
-  names) that differs from the newest recorded row's. Preflight counts
-  every `tesserax` process as busy, `fetch` too, except `--version`,
-  `--cli-json` and `--help`.
+- **A tesserax server must run an approved binary, the declared argv, the
+  pinned recipe checkout, no peer downloads, and its series' variables
+  (#1792).** The release asset `tesserax-linux-arm64` carries no version, so
+  `run.py` hashes the binary the server runs (`env.tesserax_exe`) and takes
+  the version from `run.TESSERAX_RELEASES`; any other hash refuses. The
+  recipe sizes slots, KV type, context and the KV pool from the memory free
+  at launch, and `--variant`/`--component` pick the weights. So the backend
+  declares its whole argv as `server_args`, and `run.py` refuses any other
+  from the first row on: no `--model`, `--recipe-overlay`, `--profile` or
+  `--p2p-seed`, and nothing after `--`. The server's own facts record where
+  `--recipe` resolves (`env.tesserax_recipe`: symlinks and `..` resolved,
+  inside `recipe_dir`, the checkout's commit, and whether the folder has
+  local changes), because the client container has another home. `run.py`
+  refuses a folder outside `recipe_dir`, off `recipe_pin` or changed. A
+  `kindling:<model>` spec reads the recipe from `main`, so it refuses too.
+  tesserax reaches peers only through a model-loader (`MODEL_LOADER_STORE`):
+  `--no-p2p` is required, and so is the absence of `MODEL_LOADER*` and
+  `TESSERA_P2P*`. The facts also record the TESSERA_* and MODEL_LOADER*
+  variables (`env.server_env`), compared with the newest recorded row's, and
+  the weight revisions the process maps or holds open
+  (`env.tesserax_weights`), each of which must be the one `weight_revisions`
+  pins. When no weight file is open, that check only warns. tesserax keeps
+  fetched weights in `~/.cache/tessera/recipes/hf/<owner>/<repo>/<revision>/`
+  and ignores `HF_HUB_CACHE` for them. Preflight counts every `tesserax` or
+  `tessera` process as busy, `fetch` too; only `--version`, `--cli-json`,
+  `--help` or `-h`, as the sole argument, is not.
 - **A backend states who owns the reasoning effort with `client_effort`.**
   `"unset"`: the server owns it, and the OpenCode entry must send none (#1503).
   `"low"`: the model's `options` in the OpenCode entry must send
@@ -257,6 +269,13 @@ uv run python benchmarks/agent/preflight.py    # servers, memory, versions, noti
 ```
 
 - **An engine behind its newest release makes preflight refuse** (#1049).
+  Exempt: **tesserax** (#1792). The operator approved v0.8.14 only, and the
+  recipe at `b238f71e12` tests that release (its CI action,
+  `.github/actions/tesserax/action.yml`, pins v0.8.14; the `k4` variant needs
+  `>=0.8.14`). v0.8.17 and v0.8.18 shipped on 2026-12-21. So no currency
+  item checks it. `run.TESSERAX_RELEASES` holds the approved binary's
+  sha256 instead, and `run.py` refuses any other binary. A newer release
+  needs a new approval, a new sha256 there, and a new series.
 - **A client behind its release makes preflight warn** with the upgrade command
   (`opencode upgrade`, `claude update`, `codex update`). Preflight never
   upgrades a client itself, because that would move the version mid-batch.

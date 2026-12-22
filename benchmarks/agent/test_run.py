@@ -5949,102 +5949,267 @@ def test_main_checks_the_rexl3_settings_with_the_others() -> None:
 
 # --- tesserax (#1792) --------------------------------------------------------
 
-TS_BIN = "/home/u/tessera/v0.8.14/tesserax-linux-arm64"
-TS_RECIPE = "/home/u/tessera/recipes/qwen4-35b-a3b"
-TS_ARGV = (
-    f"{TS_BIN} --recipe {TS_RECIPE} --no-p2p serve --host 0.0.0.0 --port 8891 "
-    "--slots 4 --kv-dtype fp8 --max-model-len 262144 --default-reasoning-effort low"
-)
-TS_SHA = next(iter(run.TESSERAX_RELEASES))
-TS_BACKEND = {
-    "engine": "tesserax",
-    "base_url": "http://127.0.0.1:8891",
-    "recipe_dir": "/home/u/tessera/recipes",
-    "server_effort": "low",
-}
+
+def _ts_backend() -> dict[str, Any]:
+    """The live #1792 backend, as tasks.toml declares it."""
+    with (pathlib.Path(run.__file__).parent / "tasks.toml").open("rb") as fh:
+        return tomllib.load(fh)["backend"]["qwen435ba3bexlr8k4dflash2tesseraxdgx"]
 
 
-def _ts_env(argv=TS_ARGV, sha=TS_SHA):
-    return {
-        "server_argv": argv,
-        "tesserax_exe": {"sha256": sha, "release": run.TESSERAX_RELEASES.get(sha)},
+TS_BIN = "/home/evan/tessera/v0.8.14/tesserax-linux-arm64"
+TS_SHA = "a660bb8e5454d1598e7066e2355a2449e274e2a3b3ecc0a7ccc0a55c208668e0"
+TS_PACK = "kindlingai/Qwen4-35B-A3B-exlr8-k2-k3-k4"
+TS_PACK_REV = "d6134ef55ec96d81ea226208105d63dbee8b08f8"
+
+
+def _ts_argv(home: str = "/home/evan") -> str:
+    args = " ".join(_ts_backend()["server_args"]).replace("~", home)
+    return f"{home}/tessera/v0.8.14/tesserax-linux-arm64 {args}"
+
+
+def _ts_env(argv: str | None = None, **over: Any) -> dict[str, Any]:
+    env: dict[str, Any] = {
+        "server_argv": argv or _ts_argv(),
+        "tesserax_exe": {"sha256": TS_SHA, "release": "0.8.14"},
+        "tesserax_recipe": {
+            "inside_recipe_dir": True,
+            "folder": "qwen4-35b-a3b",
+            "head": "b238f71e1235ac9e1761c9d0d465eb1f66dbd749",
+            "dirty": False,
+        },
+        "tesserax_weights": {TS_PACK: [TS_PACK_REV]},
     }
+    env.update(over)
+    return env
+
+
+def _ts_gaps(env, history=()):
+    return run.tesserax_settings_gaps({"q": env}, {"q": _ts_backend()}, list(history))
 
 
 def test_the_tesserax_reader_finds_the_serve_on_its_port():
+    argv = _ts_argv()
     ps = (
-        f"10 {TS_BIN} --recipe {TS_RECIPE} --no-p2p fetch\n"
-        f"11 {TS_ARGV}\n"
-        f"12 {TS_BIN} --recipe {TS_RECIPE} serve\n"
+        f"10 {TS_BIN} --recipe /r/q --no-p2p fetch\n"
+        f"11 {argv}\n"
+        f"12 {TS_BIN} --recipe /r/q serve\n"
+        # `serve` and `--port` after `--` are not tesserax's own.
+        f"13 {TS_BIN} --recipe /r/q fetch -- serve --port 8892\n"
     )
-    assert run.tesserax_argv(ps, 8891) == (TS_ARGV, 11)
+    assert run.tesserax_argv(ps, 8891) == (argv, 11)
     # No --port: tesserax's default, 8080 (start.rs at 76a511fe).
-    assert run.tesserax_argv(ps, 8080) == (f"{TS_BIN} --recipe {TS_RECIPE} serve", 12)
-    assert run.tesserax_argv(ps, 8890) is None
+    assert run.tesserax_argv(ps, 8080) == (f"{TS_BIN} --recipe /r/q serve", 12)
+    assert run.tesserax_argv(ps, 8892) is None
 
 
 def test_the_approved_tesserax_binary_is_v0_8_14():
     """The value, not only the shape: the sha256 the #1792 approval names."""
-    assert run.TESSERAX_RELEASES == {
-        "a660bb8e5454d1598e7066e2355a2449e274e2a3b3ecc0a7ccc0a55c208668e0": "0.8.14"
-    }
+    assert run.TESSERAX_RELEASES == {TS_SHA: "0.8.14"}
 
 
-def test_the_pinned_tesserax_launch_passes():
-    backends = {"q": TS_BACKEND}
-    assert run.tesserax_settings_gaps({"q": _ts_env()}, backends, []) == []
+def test_the_declared_tesserax_launch_passes():
+    assert _ts_gaps(_ts_env()) == []
+
+
+def test_the_declared_launch_pins_the_variant_rung_and_pool():
+    """#1792 review M1: the PLE rung and the KV pool are on the command line."""
+    args = " ".join(_ts_backend()["server_args"])
+    for flag in (
+        "--variant k4",
+        "--component ple_v2=bf16",
+        "--no-p2p",
+        "--slots 4",
+        "--kv-dtype fp8",
+        "--max-model-len 262144",
+        "--kv-cache-tokens 1048576",
+        "--default-reasoning-effort low",
+        "--port 8891",
+    ):
+        assert flag in args
+    assert _ts_backend()["weight_revisions"][TS_PACK] == TS_PACK_REV
 
 
 def test_tesserax_refuses_an_unapproved_binary():
-    backends = {"q": TS_BACKEND}
-    (gap,) = run.tesserax_settings_gaps({"q": _ts_env(sha="0" * 64)}, backends, [])
+    (gap,) = _ts_gaps(_ts_env(tesserax_exe={"sha256": "0" * 64, "release": None}))
     assert "approved release binary" in gap
 
 
 @pytest.mark.parametrize(
-    "recipe",
+    "change",
     [
-        "kindling:qwen4-35b-a3b",
-        "kindling:qwen4-35b-a3b@b238f71e12",
-        "git+https://github.com/kindlingai/recipes#b238f71e12",
-        "/home/u/elsewhere/qwen4-35b-a3b",
+        ("--no-p2p ", ""),
+        ("--variant k4", "--variant k6"),
+        ("--component ple_v2=bf16", "--component ple_v2=nf4_row"),
+        ("--slots 4", "--slots 16"),
+        ("--no-p2p", "--no-p2p --p2p-seed"),
+        ("--no-p2p", "--no-p2p --model /m"),
+        ("--no-p2p", "--no-p2p --recipe-overlay /o.json"),
+        ("--no-p2p", "--no-p2p --profile x"),
+        (
+            "--default-reasoning-effort low",
+            "--default-reasoning-effort low -- --slots 16",
+        ),
+        ("--default-reasoning-effort low", "--default-reasoning-effort high"),
     ],
 )
-def test_tesserax_refuses_a_recipe_off_the_pinned_checkout(recipe):
-    """A kindling: spec reads main; another folder escapes recipe_pin."""
-    argv = TS_ARGV.replace(TS_RECIPE, recipe)
-    (gap,) = run.tesserax_settings_gaps({"q": _ts_env(argv)}, {"q": TS_BACKEND}, [])
-    assert "recipe" in gap
+def test_tesserax_refuses_any_argv_but_the_declared_one(change):
+    """#1792 review M2: checked from the first row on, with no history."""
+    argv = _ts_argv().replace(*change)
+    (gap,) = _ts_gaps(_ts_env(argv))
+    assert "server_args" in gap
 
 
-def test_tesserax_refuses_peer_downloads():
-    argv = TS_ARGV.replace(" --no-p2p", "")
-    (gap,) = run.tesserax_settings_gaps({"q": _ts_env(argv)}, {"q": TS_BACKEND}, [])
-    assert "--no-p2p" in gap
+@pytest.mark.parametrize(
+    ("recipe", "why"),
+    [
+        ({"inside_recipe_dir": False, "why": "resolves outside"}, "not inside"),
+        ({"inside_recipe_dir": True, "head": "0" * 40, "dirty": False}, "recipe_pin"),
+        (
+            {"inside_recipe_dir": True, "head": "b238f71e12aa", "dirty": True},
+            "local changes",
+        ),
+        (
+            {"inside_recipe_dir": True, "head": "b238f71e12aa", "dirty": None},
+            "local changes",
+        ),
+        (None, "not recorded"),
+    ],
+)
+def test_tesserax_refuses_a_recipe_off_its_checkout(recipe, why):
+    (gap,) = _ts_gaps(_ts_env(tesserax_recipe=recipe))
+    assert why in gap
 
 
-def test_tesserax_refuses_a_change_from_the_recorded_flags():
-    """The recipe sizes slots from free memory; the series pins them."""
-    old = TS_ARGV.replace("/home/u/", "/home/v/")
-    history = [{"backend": "q", "env": {"server_argv": old}}]
-    backends = {"q": TS_BACKEND}
-    # Another home is the same launch.
-    assert run.tesserax_settings_gaps({"q": _ts_env()}, backends, history) == []
-    argv = TS_ARGV.replace("--slots 4", "--slots 16")
-    (gap,) = run.tesserax_settings_gaps({"q": _ts_env(argv)}, backends, history)
-    assert "--slots 16" in gap
+def test_tesserax_refuses_peer_variables():
+    env = _ts_env(server_env={"MODEL_LOADER_STORE": "~/store", "TESSERA_READS": "mmap"})
+    (gap,) = _ts_gaps(env)
+    assert "MODEL_LOADER_STORE" in gap
+
+
+def test_tesserax_refuses_another_weight_revision():
+    env = _ts_env(
+        tesserax_weights={TS_PACK: ["d3642c1435a1e1c5e685a44bdb01bc6bf125c853"]}
+    )
+    (gap,) = _ts_gaps(env)
+    assert "weight_revisions" in gap
+
+
+def test_tesserax_passes_with_no_weight_file_open(caplog):
+    assert _ts_gaps(_ts_env(tesserax_weights={})) == []
+    assert "not checked" in caplog.text
+
+
+def test_tesserax_refuses_a_change_from_the_recorded_variables():
+    """#1792 review M3: TESSERA_* variables are compared like REXL3's."""
+    history = [{"backend": "q", "env": {"server_env": {"TESSERA_READS": "cached"}}}]
+    assert _ts_gaps(_ts_env(server_env={"TESSERA_READS": "cached"}), history) == []
+    (gap,) = _ts_gaps(_ts_env(server_env={"TESSERA_READS": "mmap"}), history)
+    assert "server_env" in gap
+
+
+def test_tesserax_compares_the_recorded_argv_across_homes():
+    history = [{"backend": "q", "env": {"server_argv": _ts_argv("/home/other")}}]
+    assert _ts_gaps(_ts_env(), history) == []
 
 
 def test_tesserax_skips_a_backend_with_no_recorded_argv():
-    assert run.tesserax_settings_gaps({"q": {}}, {"q": TS_BACKEND}, []) == []
+    assert run.tesserax_settings_gaps({"q": {}}, {"q": _ts_backend()}, []) == []
+
+
+def _git_at(head: str, status: str):
+    def git(root, *args):
+        return head + "\n" if args[0] == "rev-parse" else status
+
+    return git
+
+
+def test_the_recipe_check_runs_where_the_server_is(tmp_path, monkeypatch):
+    """#1792 review H1: the server resolves `~` with its own home. The client
+    container's HOME is /root, so a check there refused every batch."""
+    home = tmp_path / "evan"
+    folder = home / "tessera" / "recipes" / "qwen4-35b-a3b"
+    folder.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    tokens = ["tx", "--recipe", str(folder), "--no-p2p", "serve"]
+    got = run.tesserax_recipe(
+        tokens, "~/tessera/recipes", None, _git_at("b238f71e12", "")
+    )
+    assert got == {
+        "inside_recipe_dir": True,
+        "folder": "qwen4-35b-a3b",
+        "head": "b238f71e12",
+        "dirty": False,
+    }
+    # The same argv read with the client's home cannot resolve the checkout.
+    monkeypatch.setenv("HOME", "/root")
+    got = run.tesserax_recipe(tokens, "~/tessera/recipes", None, _git_at("x", ""))
+    assert got["inside_recipe_dir"] is False
+
+
+def test_the_recipe_check_resolves_links_and_dot_dot(tmp_path, monkeypatch):
+    """#1792 review L3: a link or `..` cannot lead out of recipe_dir."""
+    root = tmp_path / "recipes"
+    (root / "qwen4-35b-a3b").mkdir(parents=True)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (root / "evil").symlink_to(outside)
+    git = _git_at("b238f71e12", "")
+    for recipe in (str(root / "evil"), str(root / ".." / "elsewhere")):
+        got = run.tesserax_recipe(["tx", "--recipe", recipe], str(root), None, git)
+        assert got["inside_recipe_dir"] is False, recipe
+    # A relative --recipe resolves against the process's directory.
+    got = run.tesserax_recipe(["tx", "--recipe", "qwen4-35b-a3b"], str(root), root, git)
+    assert got["inside_recipe_dir"] is True
+
+
+def test_the_recipe_check_sees_a_dirty_folder(tmp_path):
+    root = tmp_path / "recipes"
+    (root / "qwen4-35b-a3b").mkdir(parents=True)
+    git = _git_at("b238f71e12", " M qwen4-35b-a3b/overlays.json\n")
+    got = run.tesserax_recipe(
+        ["tx", "--recipe", str(root / "qwen4-35b-a3b")], str(root), None, git
+    )
+    assert got["dirty"] is True
+
+
+@pytest.mark.parametrize(
+    "recipe", ["kindling:qwen4-35b-a3b", "git+https://x#b238f71e12"]
+)
+def test_the_recipe_check_refuses_a_network_recipe(recipe, tmp_path):
+    got = run.tesserax_recipe(["tx", "--recipe", recipe], str(tmp_path), None)
+    assert got["inside_recipe_dir"] is False and "network" in got["why"]
+
+
+def test_tesserax_weights_reads_the_revision_directories():
+    cache = "/home/evan/.cache/tessera/recipes/hf"
+    paths = [
+        f"{cache}/{TS_PACK}/{TS_PACK_REV}/ple/bf16/exlr8-ple-000.safetensors",
+        f"{cache}/{TS_PACK}/{TS_PACK_REV}/experts/exlr8-layer-000.k4.safetensors",
+        "/usr/lib/libc.so.6",
+        "socket:[123]",
+    ]
+    assert run.tesserax_weights(paths) == {TS_PACK: [TS_PACK_REV]}
+
+
+def test_tesserax_server_env_keeps_its_settings_and_drops_secrets():
+    got = run.tesserax_server_env(
+        {
+            "TESSERA_READS": "cached",
+            "MODEL_LOADER_STORE": "/home/evan/store",
+            "MODEL_LOADER_LOCAL_TOKEN": "s3cret",
+            "HF_TOKEN": "s3cret",
+            "PATH": "/usr/bin",
+        }
+    )
+    assert got == {"MODEL_LOADER_STORE": "~/store", "TESSERA_READS": "cached"}
 
 
 def test_the_tesserax_backend_pins_what_the_guard_reads():
     """#1792: the live backend declares the checkout, the effort, and the port."""
-    with (pathlib.Path(run.__file__).parent / "tasks.toml").open("rb") as fh:
-        b = tomllib.load(fh)["backend"]["qwen435ba3bexlr8k4dflash2tesseraxdgx"]
+    b = _ts_backend()
     assert b["engine"] == "tesserax"
     assert b["recipe_dir"] == "~/tessera/recipes"
     assert b["recipe_pin"] == "b238f71e12"
     assert b["server_effort"] == "low" and b["client_effort"] == "unset"
     assert b["base_url"] == "http://127.0.0.1:8891"
+    assert "engine_tree" not in b

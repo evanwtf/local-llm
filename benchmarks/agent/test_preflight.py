@@ -1802,8 +1802,12 @@ TESSERAX_SERVE = (
         f"{TESSERAX_BIN} {TESSERAX_RECIPE} {TESSERAX_SERVE}",
         # A fetch moves 62 GB: bulk traffic, so it counts as busy.
         f"{TESSERAX_BIN} {TESSERAX_RECIPE} fetch",
-        # The name the release installer gives it.
+        # The name the release installer gives it, and the link beside it.
         f"/opt/ts/bin/tesserax {TESSERAX_RECIPE} {TESSERAX_SERVE}",
+        f"/opt/ts/bin/tessera {TESSERAX_RECIPE} {TESSERAX_SERVE}",
+        # A print-and-exit flag beside a verb may still load the recipe.
+        f"{TESSERAX_BIN} {TESSERAX_RECIPE} serve --help",
+        f"{TESSERAX_BIN} --recipe /r --version serve",
     ],
 )
 def test_a_tesserax_that_may_hold_a_model_is_a_server(command):
@@ -1816,10 +1820,11 @@ def test_a_tesserax_that_may_hold_a_model_is_a_server(command):
 @pytest.mark.parametrize(
     "command",
     [
-        # The flags that print and exit (USAGE in frontend/command/src/lib.rs).
+        # The flags that print and exit, alone (USAGE in frontend/command/src/lib.rs).
         f"{TESSERAX_BIN} --version",
         f"{TESSERAX_BIN} --cli-json",
-        f"{TESSERAX_BIN} {TESSERAX_RECIPE} serve --help",
+        f"{TESSERAX_BIN} --help",
+        "/opt/ts/bin/tessera -h",
         # A wrapper, a download and a log reader that only name it.
         f"systemd-run --user --unit tesserax-serve {TESSERAX_BIN} {TESSERAX_SERVE}",
         f"curl -fL -o {TESSERAX_BIN}.part https://example.invalid/x",
