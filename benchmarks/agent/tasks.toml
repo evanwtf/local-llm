@@ -6602,6 +6602,88 @@ topology = "remote"
 smoke_protocol = "openai"
 engine_tree = "~/smalltide/v0.4.3/smalltide-v0.4.3-linux-aarch64-cuda"
 
+# #1792 (operator, 2026-12-21T09:05-0500): Qwen4-35B-A3B as the kindlingai EXLR8 v2 k4 pack
+# with its DFlash2 drafter, on ONE DGX Spark (head), via stock tesserax v0.8.14
+# (kindlingai/tessera, MIT; release asset tesserax-linux-arm64, 70,436,136 bytes, sha256
+# a660bb8e5454d1598e7066e2355a2449e274e2a3b3ecc0a7ccc0a55c208668e0; tag v0.8.14 = commit
+# 76a511fecc853a4b31d8535a2c4fe2612ed39eec) and the kindlingai/recipes v2 recipe at
+# b238f71e1235ac9e1761c9d0d465eb1f66dbd749 (folder qwen4-35b-a3b/, MIT).
+# The recipe has no launch script. Its README launch is `tesserax --recipe kindling:qwen4-35b-a3b
+# serve`, and tesserax resolves the settings for the machine from model.json and overlays.json
+# (frontend/recipe/src/resolve.js at 76a511fe). On 1x GB10 (cuda, sm_121) the default variant
+# k4 resolves to:
+#   weights kindlingai/Qwen4-35B-A3B-exlr8-k2-k3-k4 @d6134ef55ec96d81ea226208105d63dbee8b08f8,
+#     manifest k4 (uniform K4 routed experts, INT8 dense, "ple": "bf16" in the manifest header),
+#     component ple_v2 rung bf16 (the 40.96 GB BF16 host PLE table, ple/bf16/);
+#   drafter kindlingai/Qwen4-35B-A3B-DFlash2-exlr8-k4 @ec4c13c2345b646b92a2dcff0f6715f6da517fb8
+#     (weights.extra.draft of the sm_121 nodes=1 k4 overlay), serve spec_adaptive = true, mtp = null;
+#   serve guided = true, reuse_prefix = true, sampling_defaults = "model", max_batch_rows = 4096,
+#     served_model_name qwen4-35b-a3b; lower compute bf16, fast_qsa_cert barred; KV ladder bf16,
+#     fp8 (min fp8);
+#   sampler (generation_config.json of the sm_121 nodes=1 k4 overlay): temperature 0.8,
+#     think_temperature 1.0, top_k 20, top_p 0.95, min_p 0.05. The recipe base (temperature 1,
+#     top_k 20, top_p 0.95, min_p 0) applies only where no overlay replaces it.
+# tesserax fetches 105 files of the EXLR8 repo (62,210,157,941 bytes: exlr8_files in
+# frontend/recipe/src/hub.rs at 76a511fe) and 7 of the drafter repo (405,397,218 bytes), with
+# HF_HUB_CACHE below. Nothing from Qwen/Qwen4-35B-A3B or Qwen/Qwen4-35B-A3B-FP8: only the
+# recipe's bf16 and fp8 variants use them.
+# Launch, on the head (T: the release binary alone in its directory; R: a clone of
+# kindlingai/recipes checked out at b238f71e12, which preflight checks against recipe_pin):
+#   T=~/tessera/v0.8.14 R=~/tessera/recipes
+#   systemd-run --user --collect --unit tesserax-serve --property=KillMode=process \
+#     --setenv=HF_HUB_CACHE=$HOME/models/hf-hub \
+#     "$T/tesserax-linux-arm64" --recipe "$R/qwen4-35b-a3b" --no-p2p serve \
+#     --host 0.0.0.0 --port 8891 --slots 4 --kv-dtype fp8 --max-model-len 262144 \
+#     --default-reasoning-effort low
+# Fetch the weights first, once, with the same recipe and flags and the verb `fetch` in place
+# of `serve ...`. `size` in place of `serve` prints the resolved plan without a load.
+# Departures from the recipe, each with its reason:
+# - --recipe "$R/qwen4-35b-a3b", a local clone at the pin, not kindling:qwen4-35b-a3b: without
+#   @<ref> tesserax reads the recipe from main (Spec::parse in frontend/recipe/src/kindling.rs),
+#   which moves. The local folder holds the same model.json and overlays.json as the generated
+#   index.v2.json and overlays.v2.json at b238f71e12 (read on 2026-12-21).
+# - --no-p2p: tesserax downloads from peers by default; the approval covers the Hugging Face
+#   revisions only.
+# - --host 0.0.0.0 (the runbook's "bind 0.0.0.0" rule, for the remote client) and --port 8891
+#   (free among the live backends; tesserax's default is 127.0.0.1).
+# - --slots 4, --kv-dtype fp8 and --max-model-len 262144: the recipe sizes slots, KV type and
+#   context from the memory free at launch (resolve.js step 6), so two launches could differ.
+#   These are the #1712 comparator's settings (qwen435ba3bfp8tfmiaaircdgx: PARALLEL=4,
+#   CONTEXT=262144, FP8 KV) and the KV type the overlay sizes (12,172 B/token FP8). The
+#   author's own 1x Spark figure is at 16 slots and 1M context.
+# - --default-reasoning-effort low: the Qwen4 chat template (tokenizer-compat/chat_template.jinja
+#   of the pack) takes xhigh, high, low or off, and with none it renders "high". tesserax checks
+#   the level against the template at boot (open_chat in frontend/tasks/src/lib.rs), and a
+#   request that names no effort gets it (choose_effort in frontend/chat/chat/src/lib.rs). So
+#   the server owns the effort and the OpenCode entry sends none (client_effort = "unset").
+# - HF_HUB_CACHE under ~/models: the weights go with the other weights, not in ~/.cache.
+# Speculative decoding on (adaptive DFlash2) but not declared `speculative`: no tesserax
+# draft-counter reader exists; idle_floor_watts = 12.0 (#1450/#1454).
+[backend.qwen435ba3bexlr8k4dflash2tesseraxdgx]
+description = "#1792: Qwen4-35B-A3B EXLR8 v2 k4 (kindlingai/Qwen4-35B-A3B-exlr8-k2-k3-k4 @d6134ef55e, manifest k4: uniform K4 routed experts, INT8 dense, BF16 host PLE table 40.96 GB; 62.21 GB fetched) + DFlash2 drafter (kindlingai/Qwen4-35B-A3B-DFlash2-exlr8-k4 @ec4c13c234, 0.41 GB, adaptive) on ONE DGX Spark (head) via stock tesserax v0.8.14 (kindlingai/tessera prebuilt tesserax-linux-arm64, sha256 a660bb8e5454, tag commit 76a511fecc) and the kindlingai/recipes v2 recipe @b238f71e12 (qwen4-35b-a3b, default variant k4, 1x sm_121 overlay: max_batch_rows 4096, fast_qsa_cert barred, bf16 compute, guided decoding, prefix reuse). Pinned on the command line: 4 slots, FP8 KV, 262,144-token context, --no-p2p, :8891. Sampling from the recipe's 1x sm_121 overlay: temperature 0.8, think_temperature 1.0, top_k 20, top_p 0.95, min_p 0.05. reasoning_effort low server-side (--default-reasoning-effort low; the OpenCode entry sends none). Speculative decoding on but not declared `speculative`: no tesserax draft-counter reader exists; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
+tier = "gb10-spark"
+base_url = "http://127.0.0.1:8891"
+auth_token = "local"
+engine = "tesserax"
+# engine_runtime (#324): the release's prebuilt linux-arm64 binary.
+engine_runtime = "prebuilt"
+model = "qwen4-35b-a3b"
+active_params_b = 3
+aider_model = "openai/qwen4-35b-a3b"
+opencode_model = "tesserax8891/qwen4-35b-a3b"
+# #1783: the launch passes --default-reasoning-effort low; run.py refuses any other.
+server_effort = "low"
+client_effort = "unset"
+context_tokens = 262144
+client_output_limit = 32768
+idle_floor_watts = 12.0
+topology = "remote"
+smoke_protocol = "openai"
+engine_tree = "~/tessera/v0.8.14"
+recipe_dir = "~/tessera/recipes"
+recipe_pin = "b238f71e12"
+recipe_pin_reason = "the recipe revision the operator approved for #1792 (tesserax v0.8.14, one Spark); a later commit needs a new approval"
+
 # #1716: GLM-5.3-Flash EXL3 2.5bpw + DFlash2 on ONE DGX Spark (head) using MiaAI-Lab 96-patch TensorFold Zig recipe.
 [backend.glm53fexl325dflash2tfmiaaircdgx]
 description = "#1716: GLM-5.3-Flash EXL3 2.5bpw (Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw @f286c77ace, mixed 2.56 bpw mul1 routed experts + native 5/6-bit EXL3 dense/attention/lm_head, 94.1 GiB weights, 100.27 GiB resident) + DFlash2 drafter (incoai/GLM-5.3-Flash-DFlash2 @bf582e4eac, 4-bit linears, 0.60 GiB) on ONE DGX Spark (head) via MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark @ccfc2be6 (image tensorfold-glm53-spark:d9244d16f2dc built locally from ashhart/TensorFold @81de26f64967 + 96 engine patches, Zig 0.17.0, sm_121). Serve flags: --name GLM-5.3-Flash --host 0.0.0.0 --port 8888 --context 262144 --parallel 4 --max-tokens 32768 --kv-cache fp8 --no-update-check --thinking --reasoning-effort low --vision --vision-max-images 50 --chat-template /templates/chat_template.jinja --drafter /dflash2 --drafter-bits 4 --prompt-cache-gib 1 (TF_KV_PAGES=on, TF_KV_SHARE=2, TF_GLM_L2PF=1, TF_GLM_L2PF_SITES=f, TF_GLM_ABSORB_MMA=1, TF_GLM_DENSE_BITS=8, TF_GLM_HEAD_BITS=8, TENSORFOLD_MEMORY_RESERVE_GIB=4.5; 1,126 shared FP8 KV pages = 3.74 GiB covering 2x 262K windows, 5.1 GiB MemAvailable, 64.4 tok/s live smoke at reasoning_effort=low). reasoning_effort low set server-side and sent per request by the client; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
