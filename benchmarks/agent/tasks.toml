@@ -6161,7 +6161,7 @@ server_effort = "high"
 # `speculative`: no REXL3 draft-counter reader exists. Instance marker: rexl3_uptime_seconds on
 # /metrics (remote.INSTANCE_PROBES).
 [backend.dsv41f1214sage284rexl3dual2xrc]
-description = "#1791: DeepSeek V4.1 Flash 1214 as vcruz305's SAGE REXL3 2.84 bpw pack (vcruz305/DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw @a75f74da39, 383.1 GiB: 194.2 GiB of weights split TP=2 plus 188.8 GiB of BF16 Engram tables streamed from NVMe) with its built-in MTP (--spec auto) on BOTH Sparks via stock REXL3 v0.1.5 (REXL3/REXL3 prebuilt rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121, sha256 438ecd8692ce, engine commit 5b710c61) and the vcruz305/DeepSeek-V4.1-Flash-1214-SAGE-REXL3-recipe @c03c45fb9b 2x-dgx-spark settings: 262,144-token context, 4 slots, Q4 KV, 4096-row prefill chunks, prefix cache on, vision and video off (#1745's VISION=0), REXL3_DSV41_SPEC_LEARN=1, REXL3_DSV41_MOE_TOPP=1.0, REXL3_GLM_PDL=15, --allow-unvalidated-pack, NCCL 2.30.7 over the four CX7 rails, :8888. reasoning_effort low server-side (--default-reasoning-effort low; the OpenCode entry sends none). REMOTE CLIENT, OpenCode"
+description = "#1791: DeepSeek V4.1 Flash 1214 as vcruz305's SAGE REXL3 2.84 bpw pack (vcruz305/DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw @a75f74da39, 383.1 GiB: 194.0 GiB of weights split TP=2 plus 189.1 GiB of FP8 Engram tables streamed from NVMe) with its built-in MTP (--spec auto) on BOTH Sparks via stock REXL3 v0.1.5 (REXL3/REXL3 prebuilt rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121, sha256 438ecd8692ce, engine commit 5b710c61) and the vcruz305/DeepSeek-V4.1-Flash-1214-SAGE-REXL3-recipe @c03c45fb9b 2x-dgx-spark settings: 262,144-token context, 4 slots, Q4 KV, 4096-row prefill chunks, prefix cache on, vision and video off (#1745's VISION=0), REXL3_DSV41_SPEC_LEARN=1, REXL3_DSV41_MOE_TOPP=1.0, REXL3_GLM_PDL=15, --allow-unvalidated-pack, NCCL 2.30.7 over two RoCE rails, :8888. reasoning_effort low server-side (--default-reasoning-effort low; the OpenCode entry sends none). REMOTE CLIENT, OpenCode"
 tier = "gb10-spark-x2"
 base_url = "http://127.0.0.1:8888"
 auth_token = "local"
@@ -6182,6 +6182,141 @@ engine_tree = "~/rexl3/v0.1.5"
 recipe_dir = "~/rexl3/recipe"
 recipe_pin = "c03c45fb9b"
 recipe_pin_reason = "the recipe revision the operator approved for #1791 (2x-dgx-spark at REXL3 v0.1.5); a later commit needs a new approval"
+# The pack (#1791): run.py refuses a rank whose --model directory is not
+# ~/models/<owner>--<name>-<rev[:10]> for this pin (`_rexl3_pack_gaps`).
+weight_revisions = { "vcruz305/DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw" = "a75f74da3903ce55c50e5c3a22592492a5dc86b2" }
+
+# #1791 (operator, 2026-12-22T01:35-0500, approximate: "Approved"): the same model, engine and
+# recipe as dsv41f1214sage284rexl3dual2xrc above, with the recipe's 1.55 bpw pack, as a second
+# arm on BOTH Sparks (TP=2). Approvals: docs/approved-sources.md. Why this pack: REXL3 v0.1.5 leaks host
+# memory, about 52 MB for each new prefix-cache entry, and an eviction does not give it back
+# (#1791, the soak of 2026-12-21). The 2.84 bpw pack leaves 3.6 GiB free on each node at idle,
+# so that arm runs out of memory after about 35 minutes of serving and cannot finish a screen.
+# This pack's files other than the Engram tables hold 109.2 GiB, against 194.0 GiB (Hub file
+# sizes), so each node (TP=2) keeps about 42 GiB more free. The leak is still in the engine: the run watches
+# available memory on both nodes.
+# Engine: REXL3/REXL3 release v0.1.5 (AGPL-3.0; engine commit
+# 5b710c61554ea4a65ba798a32e3405a12ce3a9c1, release tag commit ed252cc228), the prebuilt
+# rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121 (413,263,448 bytes, sha256
+# 438ecd8692cec6884531afb6dcad00d0eb8a37810b3434ee687cad945bad2b5d: the release's digest and the
+# recipe's pin), alone in ~/rexl3/v0.1.5 on each node (`engine_tree`; engine_identity reads the
+# version from the asset name). NCCL is dlopened: REXL3_NCCL_LIB names the 2.30.7+cuda13.3 copy
+# in ~/tensorfold-native/nccl, the version the release qualifies.
+# Recipe: vcruz305/DeepSeek-V4.1-Flash-1214-SAGE-REXL3-recipe @c03c45fb9b (MIT), folder
+# 2x-dgx-spark/. The launch below is its serve.sh with VARIANT=base-1.55bpw and its other
+# defaults (SLOTS=4, MAX_MODEL_LEN=262144, PREFILL_CHUNK=4096, KV_DTYPE=q4, SPEC_MODE=auto,
+# SPEC_LEARN=1, MOE_TOPP=1.0, REXL3_GLM_PDL=15, GRAPH_TP=0, PREFIX_CACHE=on). At c03c45fb9b the
+# variant changes only PACK_REPO, PACK_REV, PACK_NAME and SUMS_PACK, the name of its checksum
+# file (`select_variant` in scripts/env.sh);
+# serve.sh has no flag, variable or memory setting that depends on it. So the launch is the
+# 2.84 bpw arm's, less the pack directory and the served name. Departures from the recipe:
+# - port 8888 (the runbook's two-Spark port), not 18093;
+# - --host 0.0.0.0 with --allow-keyless-network-bind on rank 0, for the remote client (a network
+#   bind without a key is refused otherwise, main.rs at 5b710c61);
+# - --default-reasoning-effort low (the recipe's default is high), and no --default-thinking:
+#   --default-reasoning-effort replaces it at boot (main.rs:1206-1207), so it had no effect;
+# - VISION=0 (--no-vision --no-video), as the #1745 arm ran; the recipe's default is vision on;
+# - --model is the pack's directory under ~/models as this repo names it, not
+#   ~/models/DSV4.1-Flash-1214-SAGE-REXL3-1.55bpw; --served-model-name keeps the recipe's name;
+# - REXL3_NCCL_LIB names the NCCL copy (the recipe sets none, and no node has a system NCCL);
+# - two RoCE rails, NCCL_IB_HCA as a plain list (the recipe writes "==<hca>", an exact match,
+#   and only when IB_HCA is given), and NCCL_IB_GID_INDEX=3 (the RoCE v2 IPv4 GID on these
+#   nodes; the recipe sets none). The rails are rocep1s0f1 (10.0.0.x, the --tp-peer subnet) and
+#   roceP2p1s0f1 (10.0.1.x), port f1 on each PCIe root. Not the four rails of
+#   scripts/tensorfold_native_two_node.py: REXL3's own RoCE transport (REXL3_TP_TRANSPORT=auto)
+#   refuses more than two devices at boot ("one or two RDMA devices", exit 101, 2026-12-21);
+# - none of env.sh's exports (REXL3_RELEASE_TAG, REXL3_COMMIT, REXL3_BIN and the paths) reach the
+#   server: systemd-run passes only the --setenv list.
+# Both ranks take rank 0's fabric address as --tp-peer: rank 0 listens on it and rank 1 connects
+# to it (`listen` in crates/model/src/lockstep.rs and the header of crates/server/src/main.rs at
+# 5b710c61; the v0.1.5 dsv41-tp2 profile does the same). The recipe README's "each other's
+# fabric IP" for rank 0 would fail to bind.
+# Weights: vcruz305/DSV4.1-Flash-1214-SAGE-REXL3-1.55bpw @943a30c66b391db14b70bf01efdeffde23d45a90
+# (MIT), 35 files, 320,274,070,023 bytes (298.3 GiB) on the Hub, in
+# ~/models/vcruz305--DSV4.1-Flash-1214-SAGE-REXL3-1.55bpw-943a30c66b on both nodes
+# (`weight_revisions`; run.py refuses a rank whose --model is another directory). Its FP8 Engram
+# shards model-00016/00017-of-00017 (189.1 GiB of F8_E4M3 tables with F8_E8M0 scales, streamed
+# from NVMe) have the same LFS sha256 on the Hub as the 2.84 bpw pack's
+# model-00026/00027-of-00027; the other 33 files hold 109.2 GiB. So the pack arrives this way
+# (the lead's decision, 2026-12-22):
+# 1. On the head, download the 33 files other than model-00016/00017-of-00017 (about 109 GiB),
+#    once, into the directory above.
+# 2. Copy them to the worker over the fabric with an explicit file list that leaves out
+#    model-00016-of-00017.safetensors and model-00017-of-00017.safetensors.
+# 3. On each node, hardlink the two Engram shards from
+#    ~/models/vcruz305--DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw-a75f74da39: model-00026-of-00027
+#    to model-00016-of-00017, and model-00027-of-00027 to model-00017-of-00017.
+# 4. Run scripts/verify_hf_weights.py on both nodes. It checks 34 files (it skips
+#    .gitattributes), the hardlinks too.
+# Do not run the recipe's download_and_verify.sh: it looks for sibling packs under the recipe's
+# directory names (~/models/DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw), which do not exist here.
+# A hardlink shares its data: do not edit or truncate a shard in either pack directory.
+# --allow-unvalidated-pack: v0.1.5 seals the 1017 packs only.
+# Launch, worker first (each a systemd-run --user unit with KillMode=process; --collect so a
+# failed unit does not block the next launch under its name). Stop the 2.84 bpw arm first: both
+# arms use the unit names and :8888. Set on each node:
+#   B=~/rexl3/v0.1.5/rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121
+#   M=~/models/vcruz305--DSV4.1-Flash-1214-SAGE-REXL3-1.55bpw-943a30c66b
+# then run, on the worker (rank 1) and then on the head (rank 0), the same command with the
+# last line of each rank:
+#   systemd-run --user --collect --unit rexl3-rank<R> --property=KillMode=process \
+#     --property=LimitNOFILE=65536 \
+#     --setenv=REXL3_DSV41_KV=q4 --setenv=REXL3_DSV41_SPEC_LEARN=1 --setenv=REXL3_DSV41_MOE_TOPP=1.0 \
+#     --setenv=REXL3_GLM_PDL=15 --setenv=NCCL_MAX_NCHANNELS=4 \
+#     --setenv=REXL3_NCCL_LIB=$HOME/tensorfold-native/nccl/libnccl.so.2 \
+#     --setenv=NCCL_SOCKET_IFNAME=enp1s0f1np1,enP2p1s0f1np1 \
+#     --setenv=NCCL_IB_HCA=rocep1s0f1,roceP2p1s0f1 --setenv=NCCL_IB_GID_INDEX=3 \
+#     "$B" --model "$M" --served-model-name DSV4.1-Flash-1214-SAGE-REXL3-1.55bpw --port 8888 \
+#     --slots 4 --max-model-len 262144 --prefill-chunk 4096 --kv-dtype q4 --spec auto \
+#     --default-reasoning-effort low --prefix-cache on \
+#     --request-timeout 3600 --queue-timeout 3600 --tp-ranks 2 --tp-peer 10.0.0.1:29500 \
+#     --tp-connect-timeout 300 --tp-ready-timeout 900 --tp-peer-timeout 60 --shutdown-grace 5 \
+#     --allow-unvalidated-pack --no-vision --no-video \
+#     <rank line>
+#   worker, R=1: --host 127.0.0.1 --tp-rank 1
+#   head,   R=0: --host 0.0.0.0 --allow-keyless-network-bind --tp-rank 0
+# Stop: `systemctl --user stop rexl3-rank0` on the head (SIGTERM; rank 1 exits on its Shutdown),
+# then `systemctl --user stop rexl3-rank1` on the worker if it is still active.
+# The guards are the 2.84 bpw arm's, by engine and by backend name: run.py reads rank 0's argv,
+# engine variables and binary hash on the head (`rexl3_argv`, `rexl3_exe`), and
+# server_facts.py --cluster-peer reads rank 1's (`peer_rexl3_settings`). run.py refuses a live
+# batch when the worker rank is not recorded, when the two ranks differ in flags (less --host,
+# --tp-rank and --allow-keyless-network-bind), variables or binary, when rank 0 does not run the
+# engine_tree binary, and when the head's argv or variables or the worker's differ from this
+# backend's newest recorded row (`rexl3_settings_gaps`). It also refuses a rank whose --model
+# directory is not the one weight_revisions names (`<owner>--<name>-<rev[:10]>`) or whose
+# --served-model-name is not `model` (`_rexl3_pack_gaps`), on the first batch too: so the 2.84
+# bpw pack under this name, or this pack under that one, is refused.
+# Reasoning effort, sampling, tool calls and the instance marker are the 2.84 bpw arm's (see its
+# comment): the server owns the effort (low), the OpenCode entry sends none, and
+# rexl3_uptime_seconds on /metrics marks the instance. The pack's generation_config.json is
+# the 2.84 bpw pack's (temperature 1.0, top_p 1.0). Speculative decoding on (built-in MTP,
+# --spec auto) but not declared `speculative`: no REXL3 draft-counter reader exists.
+[backend.dsv41f1214sage155rexl3dual2xrc]
+description = "#1791: DeepSeek V4.1 Flash 1214 as vcruz305's SAGE REXL3 1.55 bpw pack (vcruz305/DSV4.1-Flash-1214-SAGE-REXL3-1.55bpw @943a30c66b, 298.3 GiB: 109.2 GiB of weights split TP=2 plus 189.1 GiB of FP8 Engram tables streamed from NVMe) with its built-in MTP (--spec auto) on BOTH Sparks via stock REXL3 v0.1.5 (REXL3/REXL3 prebuilt rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121, sha256 438ecd8692ce, engine commit 5b710c61) and the vcruz305/DeepSeek-V4.1-Flash-1214-SAGE-REXL3-recipe @c03c45fb9b 2x-dgx-spark settings (VARIANT=base-1.55bpw): 262,144-token context, 4 slots, Q4 KV, 4096-row prefill chunks, prefix cache on, vision and video off (#1745's VISION=0), REXL3_DSV41_SPEC_LEARN=1, REXL3_DSV41_MOE_TOPP=1.0, REXL3_GLM_PDL=15, --allow-unvalidated-pack, NCCL 2.30.7 over two RoCE rails, :8888. The second REXL3 arm: the smaller pack leaves about 42 GiB more host memory free per node against REXL3 v0.1.5's prefix-cache leak, which ends the 2.84 bpw arm. reasoning_effort low server-side (--default-reasoning-effort low; the OpenCode entry sends none). REMOTE CLIENT, OpenCode"
+tier = "gb10-spark-x2"
+base_url = "http://127.0.0.1:8888"
+auth_token = "local"
+engine = "rexl3"
+# engine_runtime (#324): the release's prebuilt linux-aarch64-sm121 binary.
+engine_runtime = "prebuilt"
+model = "DSV4.1-Flash-1214-SAGE-REXL3-1.55bpw"
+aider_model = "openai/DSV4.1-Flash-1214-SAGE-REXL3-1.55bpw"
+opencode_model = "rexl38888/DSV4.1-Flash-1214-SAGE-REXL3-1.55bpw"
+# #1783: the launch passes --default-reasoning-effort low; run.py refuses any other.
+server_effort = "low"
+client_effort = "unset"
+context_tokens = 262144
+topology = "remote"
+# REXL3 serves no /v1/messages (crates/server/src/http.rs `router` at 5b710c61).
+smoke_protocol = "openai"
+engine_tree = "~/rexl3/v0.1.5"
+recipe_dir = "~/rexl3/recipe"
+recipe_pin = "c03c45fb9b"
+recipe_pin_reason = "the recipe revision the operator approved for #1791 (2x-dgx-spark at REXL3 v0.1.5, whose VARIANT=base-1.55bpw pins this pack); a later commit needs a new approval"
+# The pack (#1791): run.py refuses a rank whose --model directory is not
+# ~/models/<owner>--<name>-<rev[:10]> for this pin (`_rexl3_pack_gaps`).
+weight_revisions = { "vcruz305/DSV4.1-Flash-1214-SAGE-REXL3-1.55bpw" = "943a30c66b391db14b70bf01efdeffde23d45a90" }
 
 # #930 (operator 2026-10-27: "Yes"): bertholomus's two-node TensorFold build of
 # DeepSeek-V4.1-Flash-1017, its own 2.5 bpw EXL3 pack. Engine
