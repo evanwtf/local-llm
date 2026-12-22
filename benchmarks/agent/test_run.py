@@ -5629,10 +5629,15 @@ def test_main_checks_the_effort_before_the_lock_and_the_config_after() -> None:
 
 # --- REXL3 (#1791) -----------------------------------------------------------
 
+#: The pack a synthetic REXL3 backend pins, and the directory it lives in.
+RX_PACK = "o/dsv41"
+RX_REV = "0123456789" + "a" * 30
+RX_DIR = "o--dsv41-0123456789"
+
 #: The rank-0 argv of the #1791 launch (tasks.toml), paths shortened.
 RX_BIN = "/opt/rx/v0.1.5/rexl3-serve-0.1.5-5b710c61-linux-aarch64-sm121"
 RX_ARGS = (
-    "--model /m/dsv41 --served-model-name DSV4.1 --port 8888 --slots 4 "
+    f"--model /m/{RX_DIR} --served-model-name DSV4.1 --port 8888 --slots 4 "
     "--default-reasoning-effort low --tp-ranks 2 "
     "--tp-peer 10.0.0.1:29500 --allow-unvalidated-pack --no-vision --no-video"
 )
@@ -5791,7 +5796,14 @@ RX_TIER = "gb10-spark-x2"
 
 
 def _rx_gaps(live, history=(), **backend):
-    spec = {"engine": "rexl3", "server_effort": "low", "tier": RX_TIER, **backend}
+    spec = {
+        "engine": "rexl3",
+        "server_effort": "low",
+        "tier": RX_TIER,
+        "model": "DSV4.1",
+        "weight_revisions": {RX_PACK: RX_REV},
+        **backend,
+    }
     return run.rexl3_settings_gaps({"b": live}, {"b": spec}, list(history))
 
 
@@ -5838,10 +5850,10 @@ def test_the_same_rexl3_settings_pass() -> None:
     assert _rx_gaps(_rx_env(), [row]) == []
     # The same release and pack under another home is the same launch.
     moved = _rx_env(
-        head=RX_RANK0.replace("/m/dsv41", "/home/other/models/dsv41").replace(
+        head=RX_RANK0.replace("/m/", "/home/other/models/").replace(
             "/opt/rx", "/home/other/rexl3"
         ),
-        peer_argv=RX_RANK1.replace("/m/dsv41", "/home/other/models/dsv41").replace(
+        peer_argv=RX_RANK1.replace("/m/", "/home/other/models/").replace(
             "/opt/rx", "/home/other/rexl3"
         ),
     )
@@ -5945,6 +5957,161 @@ def test_main_checks_the_rexl3_settings_with_the_others() -> None:
     src = inspect.getsource(run.main)
     assert src.index("row_envs(") < src.index("rexl3_settings_gaps(")
     assert src.index("rexl3_settings_gaps(") < src.index("setup_targets(pairs")
+
+
+def test_a_rexl3_backend_pins_one_full_pack_revision() -> None:
+    assert run.rexl3_pack_dir({"weight_revisions": {RX_PACK: RX_REV}}) == RX_DIR
+    for pinned in (
+        None,
+        {},
+        {RX_PACK: RX_REV[:10]},
+        {"dsv41": RX_REV},
+        {RX_PACK: RX_REV, "o/other": RX_REV},
+    ):
+        assert run.rexl3_pack_dir({"weight_revisions": pinned}) is None, pinned
+
+
+def test_a_rexl3_backend_without_a_pack_pin_is_refused() -> None:
+    gaps = _rx_gaps(_rx_env(), weight_revisions=None)
+    assert any("pins no pack" in g for g in gaps), gaps
+
+
+@pytest.mark.parametrize(
+    "live, words",
+    [
+        # Either rank on another pack, on a first batch (no history).
+        (
+            _rx_env(
+                head=RX_RANK0.replace(RX_DIR, "o--other-0123456789"),
+                peer_argv=RX_RANK1.replace(RX_DIR, "o--other-0123456789"),
+            ),
+            "rank 0 serves --model 'o--other-0123456789'",
+        ),
+        (_rx_env(peer_argv=RX_RANK1.replace(RX_DIR, "o--dsv41-ffffffffff")), "rank 1"),
+        (
+            _rx_env(
+                head=RX_RANK0.replace("DSV4.1 ", "DSV4.2 "),
+                peer_argv=RX_RANK1.replace("DSV4.1 ", "DSV4.2 "),
+            ),
+            "serves the name 'DSV4.2'",
+        ),
+    ],
+)
+def test_a_rexl3_rank_on_another_pack_is_refused(live, words) -> None:
+    gaps = _rx_gaps(live)
+    assert any(words in g for g in gaps), gaps
+
+
+def _real_rexl3() -> dict[str, dict[str, Any]]:
+    backends = tomllib.loads((HERE / "tasks.toml").read_text())["backend"]
+    return {n: b for n, b in backends.items() if b.get("engine") == "rexl3"}
+
+
+#: The pack each REXL3 backend serves, read from its `weight_revisions`.
+RX_PACKS = {
+    name: next(iter(b.get("weight_revisions", {}).items()), ("", ""))
+    for name, b in _real_rexl3().items()
+}
+
+
+def _launch_comment(name: str) -> str:
+    """The comment lines right above `[backend.<name>]` in tasks.toml."""
+    lines = (HERE / "tasks.toml").read_text().splitlines()
+    at = lines.index(f"[backend.{name}]")
+    start = at
+    while start > 0 and lines[start - 1].startswith("#"):
+        start -= 1
+    return "\n".join(lines[start:at])
+
+
+def test_the_rexl3_packs_are_the_recipes_pins() -> None:
+    """Anchors: `select_variant` in the recipe's 2x-dgx-spark/scripts/env.sh at
+    c03c45fb9b pins these revisions for base-2.84bpw and base-1.55bpw (#1791)."""
+    assert RX_PACKS == {
+        "dsv41f1214sage284rexl3dual2xrc": (
+            "vcruz305/DSV4.1-Flash-1214-SAGE-REXL3-2.84bpw",
+            "a75f74da3903ce55c50e5c3a22592492a5dc86b2",
+        ),
+        "dsv41f1214sage155rexl3dual2xrc": (
+            "vcruz305/DSV4.1-Flash-1214-SAGE-REXL3-1.55bpw",
+            "943a30c66b391db14b70bf01efdeffde23d45a90",
+        ),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(RX_PACKS))
+def test_a_rexl3_backend_serves_and_launches_its_pinned_pack(name) -> None:
+    """The pack pin (#1791): names, description and launch agree on one pack."""
+    b = _real_rexl3()[name]
+    repo, rev = RX_PACKS[name]
+    served = repo.split("/")[1]
+    assert b["model"] == served
+    assert b["aider_model"] == f"openai/{served}"
+    assert b["opencode_model"] == f"rexl38888/{served}"
+    assert f"{repo} @{rev[:10]}" in b["description"]
+    comment = _launch_comment(name)
+    assert f"{repo} @{rev}" in comment
+    assert f"M=~/models/{run.rexl3_pack_dir(b)}\n" in comment
+    assert f"--served-model-name {served} " in comment
+    # The fields the rank and settings guards read.
+    assert b["tier"] == RX_TIER
+    assert (b["server_effort"], b["client_effort"]) == ("low", "unset")
+    assert b["engine_tree"] == "~/rexl3/v0.1.5"
+    assert (b["recipe_dir"], b["recipe_pin"]) == ("~/rexl3/recipe", "c03c45fb9b")
+
+
+def _real_rx_env(b: dict[str, Any]) -> dict[str, Any]:
+    """A two-rank launch of the pack and name that backend `b` pins."""
+    path = f"/home/someone/models/{run.rexl3_pack_dir(b)}"
+
+    def argv(rank: str) -> str:
+        return rank.replace(f"/m/{RX_DIR}", path).replace(
+            "--served-model-name DSV4.1 ", f"--served-model-name {b['model']} "
+        )
+
+    return _rx_env(head=argv(RX_RANK0), peer_argv=argv(RX_RANK1))
+
+
+@pytest.mark.parametrize("name", sorted(RX_PACKS))
+def test_the_rexl3_guards_hold_each_real_backend(name) -> None:
+    """The pack, rank and settings guards on each backend as tasks.toml has it."""
+    real = _real_rexl3()
+    spec = real[name]
+    (other,) = set(real) - {name}
+
+    def gaps(live: dict[str, Any], history: list[dict[str, Any]]) -> list[str]:
+        return run.rexl3_settings_gaps({name: live}, {name: spec}, history)
+
+    own = _real_rx_env(spec)
+    row = {"backend": name, "env": own}
+    assert gaps(own, []) == []
+    assert gaps(own, [row]) == []
+    # The other arm's launch under this name is refused, on a first batch too.
+    swapped = _real_rx_env(real[other])
+    for history in ([], [row]):
+        got = gaps(swapped, history)
+        assert any("rank 0 serves --model" in g for g in got), got
+        assert any("rank 1 serves --model" in g for g in got), got
+        assert any("serves the name" in g for g in got), got
+    # A batch without the worker rank is refused.
+    alone = _real_rx_env(spec)
+    alone["cluster"]["peer"] = {"server_env_missing": "ssh failed, exit 255"}
+    (gap,) = gaps(alone, [row])
+    assert "worker rank is not recorded" in gap
+
+
+def test_both_rexl3_arms_in_one_batch() -> None:
+    real = _real_rexl3()
+    assert len(real) == 2
+    own = {name: _real_rx_env(b) for name, b in real.items()}
+    assert run.rexl3_settings_gaps(own, real, []) == []
+    first, second = sorted(real)
+    crossed = {first: own[second], second: own[first]}
+    got = run.rexl3_settings_gaps(crossed, real, [])
+    for name in real:
+        assert any(
+            g.startswith(f"backend {name!r}: REXL3 rank 0 serves --model") for g in got
+        ), got
 
 
 # --- tesserax (#1792) --------------------------------------------------------

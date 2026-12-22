@@ -2725,6 +2725,69 @@ def _rexl3_part(path: Sequence[str], value: Any) -> Any:
     return value
 
 
+def rexl3_pack_dir(b: Mapping[str, Any]) -> str | None:
+    """The `--model` directory name a REXL3 backend pins (#1791), or None.
+
+    The backend's `weight_revisions` must hold exactly one Hugging Face repo
+    and its full 40-character revision. The directory is then named as this
+    repo names a pack under ~/models: `<owner>--<name>-<rev[:10]>`.
+    """
+    pinned = b.get("weight_revisions")
+    if not isinstance(pinned, Mapping) or len(pinned) != 1:
+        return None
+    key, value = next(iter(pinned.items()))
+    repo, rev = str(key), str(value)
+    if repo.count("/") != 1 or not re.fullmatch(r"[0-9a-f]{40}", rev):
+        return None
+    return f"{repo.replace('/', '--')}-{rev[:10]}"
+
+
+def _rexl3_pack_gaps(
+    name: str, b: Mapping[str, Any], env: Mapping[str, Any]
+) -> list[str]:
+    """The refusals for a REXL3 rank that serves another pack (#1791).
+
+    Two arms share the engine, the recipe, the port and the unit names, and
+    differ only in the pack. Without this check a first batch of either arm
+    accepts the other arm's `--model`: the settings check compares only with
+    rows under the same backend name. So each rank's `--model` directory
+    name must be the one `rexl3_pack_dir` derives, and its
+    `--served-model-name` must be the backend's `model`.
+    """
+    want = rexl3_pack_dir(b)
+    if want is None:
+        return [
+            (
+                f"backend {name!r} runs on rexl3 and pins no pack: declare "
+                "weight_revisions with exactly one repo and its full revision (#1791)."
+            )
+        ]
+    peer = _dig(env, ("cluster", "peer"))
+    peer = peer if isinstance(peer, Mapping) else {}
+    gaps = []
+    ranks = (("0", env.get("server_argv")), ("1", peer.get("server_argv")))
+    for rank, argv in ranks:
+        if not argv:
+            continue
+        tokens = str(argv).split()
+        model = rexl3_flag(tokens, "--model")
+        got = pathlib.PurePath(model).name if model else None
+        if got != want:
+            gaps.append(
+                f"backend {name!r}: REXL3 rank {rank} serves --model {got!r}, but "
+                f"weight_revisions pins the pack directory {want!r} (#1791). "
+                "Launch this backend's pack, or measure under the backend that "
+                "pins this one."
+            )
+        served = rexl3_flag(tokens, "--served-model-name")
+        if served != b.get("model"):
+            gaps.append(
+                f"backend {name!r}: REXL3 rank {rank} serves the name {served!r}, "
+                f"not the backend's model {b.get('model')!r} (#1791)."
+            )
+    return gaps
+
+
 def _rexl3_launch_gaps(
     name: str, b: Mapping[str, Any], env: Mapping[str, Any]
 ) -> list[str]:
@@ -2735,9 +2798,10 @@ def _rexl3_launch_gaps(
     `REXL3_UNMEASURED_ENV`), and both must run the same binary. No variable
     differs between the two nodes in this launch: the fabric interface and
     device names are the same on both, and the NCCL library path is masked
-    to `~`. The head must run the backend's release binary.
+    to `~`. The head must run the backend's release binary, and each rank
+    the backend's pack (`_rexl3_pack_gaps`).
     """
-    gaps = []
+    gaps = _rexl3_pack_gaps(name, b, env)
     head_argv = env.get("server_argv")
     exe = env.get("rexl3_exe")
     if head_argv and not (isinstance(exe, Mapping) and exe.get("engine_tree_binary")):
