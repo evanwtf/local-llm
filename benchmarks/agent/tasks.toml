@@ -6877,10 +6877,13 @@ weight_revisions = { "kindlingai/Qwen4-35B-A3B-exlr8-k2-k3-k4" = "d6134ef55ec96d
 #     --kv-dtype fp8 --max-model-len 262144 --kv-cache-tokens 1048576 \
 #     --default-reasoning-effort low --rank <N> --peers 10.0.0.1:29500,10.0.0.2:29500 \
 #     --moe tp --sums arx --verbs rocep1s0f1 --join-timeout 300
-# with N=1 on the worker and N=0 on the head. The clients talk to rank 0 on :8891. A load on two
-# Sparks took 896 s to its `ready:` log line in the lead's hand test (2026-12-22), so wait for that
-# line, then GET /v1/models on the head, with a deadline of 1800 s; past it, stop both units.
-# /v1/models answers id qwen4-35b-a3b.
+# with N=1 on the worker and N=0 on the head. The clients talk to rank 0 on :8891. Wait for the
+# `ready:` log line, then GET /v1/models on the head, with a deadline of 1800 s; past it, stop both
+# units. /v1/models answers id qwen4-35b-a3b. The lead's hand test of this argv (2026-12-22; logs
+# ~/bench-logs/1792-k4x2-smoke-rank0.log on the head, rank1 on the worker): `ready: qwen4-35b-a3b
+# in 70.0 s` with a warm page cache. A cold two-node load (the legacy variant) took 896 s, hence
+# the margin. Three prompts of 64,724, 68,432 and 67,196 tokens finished in 16.3, 15.3 and 16.2 s,
+# and memory stayed flat on both ranks (head 29 GB used, worker 28 GB used).
 # Stop: `systemctl --user stop tesserax-rank0` on the head, then `systemctl --user stop
 # tesserax-rank1` on the worker.
 # server_args below is rank 0's argv less the executable, with the home folded to `~`. The
