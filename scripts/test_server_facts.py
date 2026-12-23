@@ -1224,10 +1224,10 @@ def _ps_tesserax(
             continue
         lines += [f"{server_facts.ENVIRON_HEADER}{pid}", *env]
         lines += [f"{server_facts.SHA256_HEADER}{sha}", f"@@recipe {recipe}"]
-        if status is not None:
-            lines += ["@@status", *status.splitlines()]
         lines += ["@@paths", *paths]
     lines += [f"@@root {root}", f"@@head {head}"]
+    if status is not None:
+        lines += ["@@status", *status.splitlines()]
     return "\n".join(lines)
 
 
@@ -1271,11 +1271,15 @@ def test_a_tesserax_worker_without_engine_variables_says_so(monkeypatch):
     ("kw", "want"),
     [
         ({"status": " M qwen4-35b-a3b/overlays.json\n"}, {"dirty": True}),
+        # The checkout's root files count too (index.v2.json, overlays.v2.json).
+        ({"status": " M overlays.v2.json\n"}, {"dirty": True}),
         # git did not run in the folder: unknown, which the guard refuses.
         ({"status": None}, {"dirty": None}),
         ({"recipe": "/elsewhere/qwen4-35b-a3b"}, {"inside_recipe_dir": False}),
         ({"recipe": ""}, {"inside_recipe_dir": False}),
         ({"root": ""}, {"inside_recipe_dir": False}),
+        # --recipe names the checkout itself: a clear refusal, not dirty=None.
+        ({"recipe": "/home/u/tessera/recipes"}, {"inside_recipe_dir": False}),
     ],
 )
 def test_the_tesserax_worker_recipe_is_read_on_the_worker(monkeypatch, kw, want):
@@ -1373,12 +1377,12 @@ def test_the_tesserax_listing_reads_a_real_process(tmp_path, monkeypatch):
             check=False,
         )
         assert r.returncode == 0, r.stderr
-        _, procs, got_root, head = server_facts.parse_ps_tesserax(r.stdout)
+        _, procs, got_root, head, status = server_facts.parse_ps_tesserax(r.stdout)
         got = procs[proc.pid]
         real = pathlib.Path(sys.executable).resolve()
         assert got.sha256 == hashlib.sha256(real.read_bytes()).hexdigest()
         assert got.recipe_real == str(folder.resolve())
-        assert got.status == ""
+        assert status == ""
         assert str(weight) in got.paths
         assert got_root == str(root.resolve())
         want_head = subprocess.run(
@@ -1388,6 +1392,17 @@ def test_the_tesserax_listing_reads_a_real_process(tmp_path, monkeypatch):
             check=True,
         ).stdout.strip()
         assert head == want_head
+        # A change at the checkout's root, outside the folder, is seen.
+        (root / "overlays.v2.json").write_text("{}\n")
+        r = subprocess.run(
+            ["sh", "-c", server_facts.ps_tesserax(str(root))],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        *_, status = server_facts.parse_ps_tesserax(r.stdout)
+        assert status == "?? overlays.v2.json\n"
     finally:
         proc.kill()
         proc.wait()
@@ -1398,3 +1413,25 @@ def os_readlink(path: pathlib.Path) -> str:
         return str(path.readlink())
     except OSError:
         return ""
+
+
+def test_the_tesserax_listing_names_every_executable_preflight_counts():
+    """#1792 review: the shell's name list and preflight's regex agree."""
+    names = set(server_facts.TESSERAX_NAMES)
+    assert names == {
+        f"{base}{suffix}"
+        for base in ("tessera", "tesserax")
+        for suffix in ("", "-linux-arm64", "-linux-x64", "-darwin-arm64")
+    }
+    assert all(preflight.TESSERAX_EXECUTABLE.fullmatch(n) for n in names)
+    # Every string the regex accepts, by its alternatives, is in the list.
+    for base in ("tessera", "tesserax"):
+        for suffix in ("", "-linux-arm64", "-linux-x64", "-darwin-arm64"):
+            assert preflight.TESSERAX_EXECUTABLE.fullmatch(base + suffix)
+    for near in ("tesser", "tesseraxx", "tesserax-linux-arm64.part", "tessera-win"):
+        assert not preflight.TESSERAX_EXECUTABLE.fullmatch(near)
+    assert preflight.TESSERAX_EXECUTABLE.pattern == (
+        r"tesserax?(-linux-(arm64|x64)|-darwin-arm64)?"
+    )
+    script = server_facts.ps_tesserax("~/r")
+    assert "|".join(server_facts.TESSERAX_NAMES) + ") ;;" in script

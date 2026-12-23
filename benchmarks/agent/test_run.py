@@ -6385,12 +6385,13 @@ def test_the_tesserax_backend_pins_what_the_guard_reads():
 # --- tesserax on two Sparks (#1792) -------------------------------------------
 
 TP_NAME = "qwen435ba3bexlr8k4dflash2tesseraxdual2xrc"
-TP_PACK_REV = "73fae1d0c5861237fa3f8b046edf25f8b27bdb4f"
+#: The pack revision of the recipe's legacy two-node variant: no backend reads it.
+TP_LEGACY_REV = "73fae1d0c5861237fa3f8b046edf25f8b27bdb4f"
 TS_DRAFT = "kindlingai/Qwen4-35B-A3B-DFlash2-exlr8-k4"
 TS_DRAFT_REV = "ec4c13c2345b646b92a2dcff0f6715f6da517fb8"
-#: The launch the lead tested by hand on 2026-12-22, rank left open.
+#: The two-Spark launch of the recipe's default variant k4, rank left open.
 TP_TESTED = (
-    "--recipe ~/tessera/recipes/qwen4-35b-a3b --variant k4-dflash2-tp2 "
+    "--recipe ~/tessera/recipes/qwen4-35b-a3b --variant k4 "
     "--component ple_v2=bf16 --no-p2p serve --host 0.0.0.0 --port 8891 --slots 4 "
     "--kv-dtype fp8 --max-model-len 262144 --kv-cache-tokens 1048576 "
     "--default-reasoning-effort low --rank {rank} --peers "
@@ -6419,7 +6420,7 @@ def _tp_rank(rank: str, **over: Any) -> dict[str, Any]:
             "head": "b238f71e1235ac9e1761c9d0d465eb1f66dbd749",
             "dirty": False,
         },
-        "tesserax_weights": {TS_PACK: [TP_PACK_REV], TS_DRAFT: [TS_DRAFT_REV]},
+        "tesserax_weights": {TS_PACK: [TS_PACK_REV]},
     }
     rec.update(over)
     return rec
@@ -6437,8 +6438,8 @@ def _tp_gaps(env, history=()):
     )
 
 
-def test_the_two_spark_backend_declares_the_tested_launch():
-    """The value: rank 0's argv is the launch the lead ran by hand."""
+def test_the_two_spark_backend_declares_the_k4_launch():
+    """The value: rank 0's argv, flag for flag."""
     b = _tp_backend()
     assert " ".join(b["server_args"]) == TP_TESTED.format(rank="0")
     assert (
@@ -6447,16 +6448,23 @@ def test_the_two_spark_backend_declares_the_tested_launch():
     )
     assert b["tier"] == "gb10-spark-x2"
     assert b["base_url"] == "http://127.0.0.1:8891"
-    assert b["weight_revisions"] == {TS_PACK: TP_PACK_REV, TS_DRAFT: TS_DRAFT_REV}
+    assert b["weight_revisions"] == {TS_PACK: TS_PACK_REV, TS_DRAFT: TS_DRAFT_REV}
     assert (b["recipe_dir"], b["recipe_pin"]) == ("~/tessera/recipes", "b238f71e12")
     assert (b["server_effort"], b["client_effort"]) == ("low", "unset")
-    assert "legacy" in b["description"]
+    assert "idle_floor_watts" not in b
+    assert "k4-dflash2-tp2" not in b["description"]
+    assert "fast_qsa_cert barred" in b["description"]
 
 
-def test_the_two_spark_arms_pin_different_pack_revisions():
-    """The recipe pins @73fae1d0c5 for k4-dflash2-tp2 and @d6134ef55e for k4."""
-    assert _ts_backend()["weight_revisions"][TS_PACK] == TS_PACK_REV
-    assert _tp_backend()["weight_revisions"][TS_PACK] == TP_PACK_REV
+def test_both_tesserax_arms_serve_one_variant_and_pack():
+    """#1792 review H1: the recipe's two-Spark path is variant k4 at
+    @d6134ef55e, as on one Spark; k4-dflash2-tp2 (@73fae1d0c5) is legacy."""
+    one, two = _ts_backend(), _tp_backend()
+    assert one["weight_revisions"] == two["weight_revisions"]
+    assert TP_LEGACY_REV not in two["weight_revisions"].values()
+    i = two["server_args"].index("--variant")
+    assert two["server_args"][i + 1] == "k4"
+    assert one["server_args"] == two["server_args"][: len(one["server_args"])]
 
 
 def test_the_declared_two_spark_launch_passes():
@@ -6494,21 +6502,46 @@ def test_a_two_spark_batch_without_the_worker_rank_is_refused(peer):
     assert "worker rank is not recorded" in gap
 
 
-def test_the_worker_on_another_weight_revision_is_refused():
-    peer = _tp_rank("1", tesserax_weights={TS_PACK: [TS_PACK_REV]})
-    (gap,) = _tp_gaps(_tp_env(peer))
-    assert "worker rank 1 reads" in gap and "weight_revisions" in gap
+def test_the_worker_on_the_legacy_pack_is_refused():
+    peer = _tp_rank("1", tesserax_weights={TS_PACK: [TP_LEGACY_REV]})
+    gaps = _tp_gaps(_tp_env(peer))
+    assert any("worker rank 1 reads" in g and TP_LEGACY_REV in g for g in gaps), gaps
 
 
-def test_the_head_on_the_one_spark_revision_is_refused():
-    (gap,) = _tp_gaps(_tp_env(tesserax_weights={TS_PACK: [TS_PACK_REV]}))
-    assert "server reads" in gap and TP_PACK_REV in gap
+def test_the_head_on_the_legacy_pack_is_refused():
+    gaps = _tp_gaps(_tp_env(tesserax_weights={TS_PACK: [TP_LEGACY_REV]}))
+    assert any("server reads" in g and TP_LEGACY_REV in g for g in gaps), gaps
+
+
+@pytest.mark.parametrize("who", ["head", "worker"])
+def test_a_two_spark_rank_with_no_pack_file_open_is_refused(who):
+    """#1792 review: on two Sparks a warning is not enough. A file of any
+    pinned repository counts; the drafter is never mapped, so it is not
+    required."""
+    bare: dict[str, Any] = {"tesserax_weights": {}}
+    env = _tp_env(_tp_rank("1", **bare)) if who == "worker" else _tp_env(**bare)
+    (gap,) = _tp_gaps(env)
+    assert "no file of a pinned weight repository" in gap
+    assert ("worker rank 1" in gap) == (who == "worker")
+    drafter_only = {"tesserax_weights": {TS_DRAFT: [TS_DRAFT_REV]}}
+    assert _tp_gaps(_tp_env(**drafter_only)) == []
+
+
+def test_a_two_spark_batch_without_the_head_argv_still_needs_the_worker():
+    """#1792 review: with --no-argv-reason the head's argv is missing; the
+    worker rank is still required, as for REXL3."""
+    env = _tp_env()
+    del env["server_argv"]
+    assert _tp_gaps(env) == []
+    env["cluster"]["peer"] = {"server_env_missing": "ssh failed"}
+    (gap,) = _tp_gaps(env)
+    assert "worker rank is not recorded" in gap
 
 
 @pytest.mark.parametrize(
     "change",
     [
-        ("--variant k4-dflash2-tp2", "--variant k4"),
+        ("--variant k4 ", "--variant k4-dflash2-tp2 "),
         ("--rank 1", "--rank 0"),
         ("--moe tp", "--moe ep"),
         ("10.0.0.1:29500,10.0.0.2:29500", "10.0.0.2:29500,10.0.0.1:29500"),
@@ -6524,7 +6557,7 @@ def test_the_worker_on_another_argv_is_refused(change):
 @pytest.mark.parametrize(
     "change",
     [
-        ("--variant k4-dflash2-tp2", "--variant k4"),
+        ("--variant k4 ", "--variant k4-dflash2-tp2 "),
         ("--rank 0", "--rank 1"),
         (" --peers 10.0.0.1:29500,10.0.0.2:29500", ""),
     ],
@@ -6540,7 +6573,7 @@ def test_the_worker_off_the_recipe_checkout_is_refused():
     assert "worker rank 1's recipe checkout" in gap
     recipe = {"inside_recipe_dir": True, "head": "b238f71e12aa", "dirty": True}
     (gap,) = _tp_gaps(_tp_env(_tp_rank("1", tesserax_recipe=recipe)))
-    assert "local changes" in gap
+    assert "worker rank 1's recipe checkout" in gap and "local changes" in gap
 
 
 def test_the_worker_on_another_binary_is_refused():
@@ -6557,11 +6590,29 @@ def test_the_worker_with_peer_or_other_variables_is_refused():
     assert any("different variables ['MODEL_LOADER_STORE']" in g for g in gaps)
 
 
-def test_the_worker_differs_from_its_recorded_row():
+def test_variables_added_after_a_row_without_them_are_refused():
+    """#1792 review: a row with an argv and no variables ran with none, so a
+    variable added later is a change, on each rank."""
     row = {"backend": TP_NAME, "env": _tp_env()}
     peer = _tp_rank("1", server_env={"TESSERA_READS": "mmap"})
     gaps = _tp_gaps(_tp_env(peer, server_env={"TESSERA_READS": "mmap"}), [row])
-    assert gaps == []  # nothing recorded for server_env yet
+    assert any("server's server_env differs" in g for g in gaps), gaps
+    assert any("cluster.peer.server_env differs" in g for g in gaps), gaps
+
+
+def test_variables_removed_after_a_row_with_them_are_refused():
+    both = {"server_env": {"TESSERA_READS": "mmap"}}
+    row = {"backend": TP_NAME, "env": _tp_env(_tp_rank("1", **both), **both)}
+    gaps = _tp_gaps(_tp_env(), [row])
+    assert any("server's server_env differs" in g for g in gaps), gaps
+    assert any("cluster.peer.server_env differs" in g for g in gaps), gaps
+    # One-Spark too.
+    one = {"backend": "q", "env": _ts_env(server_env={"TESSERA_READS": "mmap"})}
+    (gap,) = _ts_gaps(_ts_env(), [one])
+    assert "server_env" in gap
+
+
+def test_the_worker_differs_from_its_recorded_row():
     row = {
         "backend": TP_NAME,
         "env": _tp_env(
@@ -6569,6 +6620,7 @@ def test_the_worker_differs_from_its_recorded_row():
             server_env={"TESSERA_READS": "cached"},
         ),
     }
+    peer = _tp_rank("1", server_env={"TESSERA_READS": "mmap"})
     gaps = _tp_gaps(_tp_env(peer, server_env={"TESSERA_READS": "mmap"}), [row])
     assert any("cluster.peer.server_env differs" in g for g in gaps), gaps
     assert any("server's server_env differs" in g for g in gaps), gaps

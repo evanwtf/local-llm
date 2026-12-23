@@ -393,12 +393,12 @@ def peer_rexl3_settings(peer: str) -> dict[str, Any]:
 #: header, its environment, `@@sha256 <hex>` (the hash of the binary it runs),
 #: `@@recipe <path>` (its `--recipe`, resolved on the worker: `~` to the
 #: worker's home, relative paths against the process's directory, links and
-#: `..` by `readlink -f`), `@@folder` and `@@status` (that path inside the
-#: recipe checkout, and `git status --porcelain` of it, given only when git
-#: ran), then `@@paths` and the files under `/hf/` it maps or holds open.
-#: Last, `@@root` and `@@head`: the checkout, resolved, and its commit
-#: (#1792). The script's one input is the backend's `recipe_dir`
-#: (`ps_tesserax`). tesserax runs natively, so there is no container.
+#: `..` by `readlink -f`), then `@@paths` and the files under `/hf/` it maps
+#: or holds open. Last, `@@root` and `@@head` (the checkout, resolved, and
+#: its commit) and `@@status` with `git status --porcelain` of the whole
+#: checkout, given only when git ran (#1792). The script's inputs are the
+#: backend's `recipe_dir` and the executable names (`ps_tesserax`). tesserax
+#: runs natively, so there is no container.
 _PS_TESSERAX = r"""ps ax -o pid=,command= || exit 3
 recipe_dir=@RECIPE_DIR@
 case "$recipe_dir" in "~/"*) recipe_dir="$HOME/${recipe_dir#\~/}" ;; esac
@@ -406,7 +406,7 @@ root=$(readlink -f -- "$recipe_dir" 2>/dev/null)
 for d in /proc/[0-9]*; do
   exe=$(tr '\0' '\n' < "$d/cmdline" 2>/dev/null | head -n 1)
   case "${exe##*/}" in
-    tesserax|tessera|tesserax-linux-arm64|tesserax-linux-x64|tesserax-darwin-arm64) ;;
+    @NAMES@) ;;
     *) continue ;;
   esac
   echo "@@environ ${d#/proc/}"
@@ -422,22 +422,27 @@ for d in /proc/[0-9]*; do
     *) real=$(cd "$d/cwd" 2>/dev/null && readlink -f -- "$rec" 2>/dev/null) ;;
   esac
   echo "@@recipe $real"
-  folder=""
-  if [ -n "$root" ] && [ -n "$real" ]; then
-    case "$real" in "$root"/*) folder=${real#"$root"/} ;; esac
-  fi
-  if [ -n "$folder" ] && st=$(git -C "$root" status --porcelain -- "$folder" 2>/dev/null); then
-    echo "@@status"
-    printf '%s\n' "$st"
-  fi
   echo "@@paths"
   { awk 'NF >= 6 {print $6}' "$d/maps"; for f in "$d"/fd/*; do readlink "$f"; done; } \
     2>/dev/null | grep '/hf/' | sort -u
 done
 echo "@@root $root"
 echo "@@head $(git -C "$root" rev-parse HEAD 2>/dev/null)"
+if [ -n "$root" ] && st=$(git -C "$root" status --porcelain 2>/dev/null); then
+  echo "@@status"
+  printf '%s\n' "$st"
+fi
 true
 """
+
+#: The executable names `preflight.TESSERAX_EXECUTABLE` matches, for the
+#: shell's `case` (#1792 review): `tesserax` or `tessera`, bare or with a
+#: release asset's suffix. test_server_facts.py pins this to the regex.
+TESSERAX_NAMES = tuple(
+    f"{base}{suffix}"
+    for base in ("tessera", "tesserax")
+    for suffix in ("", "-linux-arm64", "-linux-x64", "-darwin-arm64")
+)
 
 
 def ps_tesserax(recipe_dir: str | None) -> str:
@@ -446,7 +451,9 @@ def ps_tesserax(recipe_dir: str | None) -> str:
     The value is quoted for the shell; a leading `~/` is expanded there, to
     the worker's home.
     """
-    return _PS_TESSERAX.replace("@RECIPE_DIR@", shlex.quote(recipe_dir or ""))
+    return _PS_TESSERAX.replace("@RECIPE_DIR@", shlex.quote(recipe_dir or "")).replace(
+        "@NAMES@", "|".join(TESSERAX_NAMES)
+    )
 
 
 class TesseraxProcess:
@@ -461,20 +468,21 @@ class TesseraxProcess:
         self.environ: dict[str, str] = {}
         self.sha256: str | None = None
         self.recipe_real: str | None = None
-        self.status: str | None = None
         self.paths: list[str] = []
 
 
 def parse_ps_tesserax(
     text: str,
-) -> tuple[str, dict[int, TesseraxProcess], str | None, str | None]:
-    """(the `ps` text, pid -> process, checkout root, checkout commit) from
-    `ps_tesserax`'s output. Empty values read as None; a hash that is not 64
-    hex digits is left out."""
+) -> tuple[str, dict[int, TesseraxProcess], str | None, str | None, str | None]:
+    """(the `ps` text, pid -> process, checkout root, checkout commit, the
+    checkout's `git status --porcelain`) from `ps_tesserax`'s output. Empty
+    values read as None, and so does the status when git did not run; a hash
+    that is not 64 hex digits is left out."""
     ps_lines: list[str] = []
     procs: dict[int, TesseraxProcess] = {}
     root: str | None = None
     head: str | None = None
+    status: str | None = None
     cur: TesseraxProcess | None = None
     section = ""
     for line in text.splitlines():
@@ -496,9 +504,8 @@ def parse_ps_tesserax(
                 cur.recipe_real = line.removeprefix("@@recipe").strip() or None
             section = ""
         elif line == "@@status":
-            if cur is not None:
-                cur.status = ""
-            section = "status"
+            status = ""
+            cur, section = None, "status"
         elif line == "@@paths":
             section = "paths"
         elif line.startswith("@@root"):
@@ -507,6 +514,9 @@ def parse_ps_tesserax(
         elif line.startswith("@@head"):
             head = line.removeprefix("@@head").strip() or None
             cur, section = None, ""
+        elif section == "status":
+            if line:
+                status = (status or "") + line + "\n"
         elif cur is None:
             if not procs:
                 ps_lines.append(line)
@@ -514,11 +524,9 @@ def parse_ps_tesserax(
             name, eq, value = line.partition("=")
             if eq:
                 cur.environ[name] = value
-        elif section == "status" and line:
-            cur.status = (cur.status or "") + line + "\n"
         elif section == "paths" and line:
             cur.paths.append(line)
-    return "\n".join(ps_lines), procs, root, head
+    return "\n".join(ps_lines), procs, root, head, status
 
 
 def peer_tesserax_settings(peer: str, spec: dict[str, Any]) -> dict[str, Any]:
@@ -541,7 +549,7 @@ def peer_tesserax_settings(peer: str, spec: dict[str, Any]) -> dict[str, Any]:
         logger.warning("cannot read the peer's processes: %s", exc)
         why = "ps failed on the peer, exit 3" if exc.returncode == 3 else exc.category
         return {"server_env_missing": f"cannot read the peer's processes: {why}"}
-    ps_text, procs, root, head = parse_ps_tesserax(out)
+    ps_text, procs, root, head, status = parse_ps_tesserax(out)
     found = run.tesserax_follower(ps_text)
     if found is None:
         return {
@@ -567,7 +575,7 @@ def peer_tesserax_settings(peer: str, spec: dict[str, Any]) -> dict[str, Any]:
         assert proc.recipe_real is not None and root is not None
 
         def git(_root: Any, *args: str) -> str | None:
-            return head if args[0] == "rev-parse" else proc.status
+            return head if args[0] == "rev-parse" else status
 
         got["tesserax_recipe"] = run.tesserax_recipe_resolved(
             pathlib.PurePosixPath(proc.recipe_real), pathlib.PurePosixPath(root), git
