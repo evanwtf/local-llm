@@ -6845,6 +6845,100 @@ server_args = [
 # #1792: the revision of each repository the server may map or hold open.
 weight_revisions = { "kindlingai/Qwen4-35B-A3B-exlr8-k2-k3-k4" = "d6134ef55ec96d81ea226208105d63dbee8b08f8", "kindlingai/Qwen4-35B-A3B-DFlash2-exlr8-k4" = "ec4c13c2345b646b92a2dcff0f6715f6da517fb8" }
 
+# #1792 (two Sparks; the operator's #1792 approval of the engine, the recipe and its pinned weights,
+# then "DOwnload the weights." in chat, 2026-12-22T20:50-0500, answering the ask to run it across
+# both Sparks; docs/approved-sources.md): the same engine binary, recipe checkout, weights and
+# drafter as qwen435ba3bexlr8k4dflash2tesseraxdgx above, served across BOTH Sparks (TP=2).
+# The recipe's two-Spark path for the default variant k4 is the sm_121 overlay for nodes = 2 plus
+# the one for nodes = 2 and variant k4 (overlays.json at b238f71e12, sm_121 `scoped` entries 8 and
+# 11). They resolve to:
+#   weights kindlingai/Qwen4-35B-A3B-exlr8-k2-k3-k4 @d6134ef55ec96d81ea226208105d63dbee8b08f8,
+#     manifest k4, component ple_v2 rung bf16 (as on one Spark);
+#   drafter kindlingai/Qwen4-35B-A3B-DFlash2-exlr8-k4 @ec4c13c2345b646b92a2dcff0f6715f6da517fb8
+#     (weights.extra.draft), serve spec_adaptive = true, mtp = null, max_batch_rows = 4096;
+#   two ranks: serve moe = tp, sums = arx, sum_wire = fp8; KV ladder fp8 only, 7,052 B/token per
+#     rank;
+#   lower: fast_qsa_cert barred (the note: it prevents a second KV-arena realloc on contexts over
+#     2,048 tokens), activations pinned to bf16;
+#   sampler (the nodes = 2 k4 entry's generation_config.json, the author's "sampling lock"):
+#     temperature 0.6, think_temperature 1.0, top_k 20, top_p 0.95, min_p 0.1;
+#   size per rank: 14,214,525,632 device bytes.
+# The recipe's other two-node variant, k4-dflash2-tp2, is legacy and bars nothing; it reads
+# @73fae1d0c5, which no backend uses (docs/approved-sources.md).
+# Weights on both nodes under ~/.cache/tessera/recipes/hf/kindlingai/ (tesserax ignores
+# HF_HUB_CACHE), at the revisions weight_revisions pins.
+# Launch, rank 1 (worker, fabric 10.0.0.2) first, then rank 0 (head, fabric 10.0.0.1); each a
+# systemd-run --user unit with KillMode=process; --collect so a failed unit does not block the next
+# launch under its name. The one-Spark arm uses :8891 too: stop it first. On each node:
+#   T=~/tessera/v0.8.14 R=~/tessera/recipes
+#   systemd-run --user --collect --unit tesserax-rank<N> --property=KillMode=process \
+#     "$T/tesserax-linux-arm64" --recipe "$R/qwen4-35b-a3b" --variant k4 \
+#     --component ple_v2=bf16 --no-p2p serve --host 0.0.0.0 --port 8891 --slots 4 \
+#     --kv-dtype fp8 --max-model-len 262144 --kv-cache-tokens 1048576 \
+#     --default-reasoning-effort low --rank <N> --peers 10.0.0.1:29500,10.0.0.2:29500 \
+#     --moe tp --sums arx --verbs rocep1s0f1 --join-timeout 300
+# with N=1 on the worker and N=0 on the head. The clients talk to rank 0 on :8891. Wait for the
+# `ready:` log line, then GET /v1/models on the head, with a deadline of 1800 s; past it, stop both
+# units. /v1/models answers id qwen4-35b-a3b. The lead's hand test of this argv (2026-12-22; logs
+# ~/bench-logs/1792-k4x2-smoke-rank0.log on the head, rank1 on the worker): `ready: qwen4-35b-a3b
+# in 70.0 s` with a warm page cache. A cold two-node load (the legacy variant) took 896 s, hence
+# the margin. Three prompts of 64,724, 68,432 and 67,196 tokens finished in 16.3, 15.3 and 16.2 s,
+# and memory stayed flat on both ranks (head 29 GB used, worker 28 GB used).
+# Stop: `systemctl --user stop tesserax-rank0` on the head, then `systemctl --user stop
+# tesserax-rank1` on the worker.
+# server_args below is rank 0's argv less the executable, with the home folded to `~`. The
+# worker must run the same argv with `--rank 1` (run.tesserax_rank_args): `--peers` lists both
+# ranks in one order on both nodes. Departures from the recipe are the one-Spark arm's (see its
+# comment), plus the flags of the two-node launch: --rank, --peers (rank order, port 29500),
+# --moe tp and --sums arx (the nodes = 2 overlay's values, named), --verbs rocep1s0f1 (the RoCE
+# device on the 10.0.0.x fabric, the same name on both nodes) and --join-timeout 300.
+# Guards (run.tesserax_settings_gaps, from the first row on): on each rank, the approved binary
+# (run.TESSERAX_RELEASES), the declared argv, --recipe inside recipe_dir at recipe_pin with no
+# local change in the checkout, no peer-download variables, a mapped or open pack file, and only
+# the weight revisions pinned below. Rank 0 is read on the head (capture_versions); rank 1 is read
+# on the worker by server_facts.py --cluster-peer (`peer_tesserax_settings`), and run.py refuses a
+# live batch when it is not recorded. Both ranks must run one binary and one set of
+# TESSERA_*/MODEL_LOADER* variables, and each rank's argv and variables must equal this backend's
+# newest recorded row's.
+# Version: as the one-Spark arm (v0.8.14 only; no currency item, docs/harness-operations.md).
+# Instance marker: tessera:http_requests_total on rank 0's /metrics (remote.INSTANCE_PROBES).
+# Speculative decoding on (adaptive DFlash2) but not declared `speculative`: no tesserax
+# draft-counter reader exists. No idle_floor_watts: the two-Spark tier's default applies.
+[backend.qwen435ba3bexlr8k4dflash2tesseraxdual2xrc]
+description = "#1792: Qwen4-35B-A3B EXLR8 v2 k4 (kindlingai/Qwen4-35B-A3B-exlr8-k2-k3-k4 @d6134ef55e, manifest k4, BF16 host PLE table) + DFlash2 drafter (kindlingai/Qwen4-35B-A3B-DFlash2-exlr8-k4 @ec4c13c234, adaptive) across BOTH DGX Sparks via stock tesserax v0.8.14 (kindlingai/tessera prebuilt tesserax-linux-arm64, sha256 a660bb8e5454, tag commit 76a511fecc) and the kindlingai/recipes v2 recipe @b238f71e12 (qwen4-35b-a3b, variant k4, component ple_v2=bf16; the sm_121 overlays for 2 nodes: TP=2 with moe tp, sums arx and an FP8 sum wire, fast_qsa_cert barred, BF16 activations, max_batch_rows 4096, FP8 KV only). Pinned on the command line: 4 slots, FP8 KV, 262,144-token context, a 1,048,576-token KV pool, --no-p2p, --rank 0/1, --peers 10.0.0.1:29500,10.0.0.2:29500, --moe tp, --sums arx, --verbs rocep1s0f1, --join-timeout 300, :8891 on rank 0. Sampling from the recipe's 2-node k4 sampling lock: temperature 0.6, think_temperature 1.0, top_k 20, top_p 0.95, min_p 0.1. reasoning_effort low server-side (--default-reasoning-effort low; the OpenCode entry sends none). Speculative decoding on but not declared `speculative`: no tesserax draft-counter reader exists. REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"
+tier = "gb10-spark-x2"
+base_url = "http://127.0.0.1:8891"
+auth_token = "local"
+engine = "tesserax"
+# engine_runtime (#324): the release's prebuilt linux-arm64 binary.
+engine_runtime = "prebuilt"
+model = "qwen4-35b-a3b"
+active_params_b = 3
+aider_model = "openai/qwen4-35b-a3b"
+opencode_model = "tesserax8891/qwen4-35b-a3b"
+# #1783: the launch passes --default-reasoning-effort low; run.py refuses any other.
+server_effort = "low"
+client_effort = "unset"
+context_tokens = 262144
+client_output_limit = 32768
+topology = "remote"
+smoke_protocol = "openai"
+recipe_dir = "~/tessera/recipes"
+recipe_pin = "b238f71e12"
+recipe_pin_reason = "the recipe revision the operator approved for #1792 (tesserax v0.8.14), on one Spark and on two; a later commit needs a new approval"
+# #1792: rank 0's argv run.py requires, flag for flag, less the executable; the worker runs it
+# with --rank 1 (tesserax_settings_gaps).
+server_args = [
+    "--recipe", "~/tessera/recipes/qwen4-35b-a3b", "--variant", "k4",
+    "--component", "ple_v2=bf16", "--no-p2p", "serve", "--host", "0.0.0.0", "--port", "8891",
+    "--slots", "4", "--kv-dtype", "fp8", "--max-model-len", "262144",
+    "--kv-cache-tokens", "1048576", "--default-reasoning-effort", "low",
+    "--rank", "0", "--peers", "10.0.0.1:29500,10.0.0.2:29500", "--moe", "tp", "--sums", "arx",
+    "--verbs", "rocep1s0f1", "--join-timeout", "300",
+]
+# #1792: the revision of each repository either rank may map or hold open.
+weight_revisions = { "kindlingai/Qwen4-35B-A3B-exlr8-k2-k3-k4" = "d6134ef55ec96d81ea226208105d63dbee8b08f8", "kindlingai/Qwen4-35B-A3B-DFlash2-exlr8-k4" = "ec4c13c2345b646b92a2dcff0f6715f6da517fb8" }
+
 # #1716: GLM-5.3-Flash EXL3 2.5bpw + DFlash2 on ONE DGX Spark (head) using MiaAI-Lab 96-patch TensorFold Zig recipe.
 [backend.glm53fexl325dflash2tfmiaaircdgx]
 description = "#1716: GLM-5.3-Flash EXL3 2.5bpw (Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw @f286c77ace, mixed 2.56 bpw mul1 routed experts + native 5/6-bit EXL3 dense/attention/lm_head, 94.1 GiB weights, 100.27 GiB resident) + DFlash2 drafter (incoai/GLM-5.3-Flash-DFlash2 @bf582e4eac, 4-bit linears, 0.60 GiB) on ONE DGX Spark (head) via MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark @ccfc2be6 (image tensorfold-glm53-spark:d9244d16f2dc built locally from ashhart/TensorFold @81de26f64967 + 96 engine patches, Zig 0.17.0, sm_121). Serve flags: --name GLM-5.3-Flash --host 0.0.0.0 --port 8888 --context 262144 --parallel 4 --max-tokens 32768 --kv-cache fp8 --no-update-check --thinking --reasoning-effort low --vision --vision-max-images 50 --chat-template /templates/chat_template.jinja --drafter /dflash2 --drafter-bits 4 --prompt-cache-gib 1 (TF_KV_PAGES=on, TF_KV_SHARE=2, TF_GLM_L2PF=1, TF_GLM_L2PF_SITES=f, TF_GLM_ABSORB_MMA=1, TF_GLM_DENSE_BITS=8, TF_GLM_HEAD_BITS=8, TENSORFOLD_MEMORY_RESERVE_GIB=4.5; 1,126 shared FP8 KV pages = 3.74 GiB covering 2x 262K windows, 5.1 GiB MemAvailable, 64.4 tok/s live smoke at reasoning_effort=low). reasoning_effort low set server-side and sent per request by the client; idle_floor_watts = 12.0 (#1450/#1454). REMOTE CLIENT (#562/#649), 12 GiB kernel-enforced client container; OpenCode output cap 32,768"

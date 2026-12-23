@@ -2967,24 +2967,61 @@ def tesserax_flag(tokens: Sequence[str], name: str) -> str | None:
     return None
 
 
-def tesserax_argv(ps_text: str, port: int | str) -> tuple[str, int] | None:
-    """(argv, pid) of the `tesserax ... serve` on `port`, or None (#1792).
+def tesserax_rank(tokens: Sequence[str]) -> str:
+    """The tensor-parallel rank of a tesserax argv: `--rank`, else "0".
 
-    `ps_text` is `ps ax -o pid=,command=`. The process must be a tesserax
-    (`preflight.tesserax_server`) whose verb is `serve`. The port is the
-    `--port`, else `TESSERAX_DEFAULT_PORT`.
+    A two-Spark launch passes `--rank 0` on the head and `--rank 1` on the
+    worker, with one `--peers` list (#1792, the two-node launch of
+    2026-12-22). Rank 0 serves the clients; a one-node launch has no
+    `--rank` and is rank 0.
     """
+    return tesserax_flag(tokens, "--rank") or "0"
+
+
+def _tesserax_serves(ps_text: str) -> list[tuple[int, list[str]]]:
+    """(pid, argv tokens) of each `tesserax ... serve` in `ps_text`."""
+    found = []
     for line in ps_text.splitlines():
         pid_text, _, command = line.strip().partition(" ")
         tokens = command.split()
         if not pid_text.isdigit() or not preflight.tesserax_server(tokens):
             continue
-        if "serve" not in tesserax_model_flags(tokens)[1:]:
+        if "serve" in tesserax_model_flags(tokens)[1:]:
+            found.append((int(pid_text), tokens))
+    return found
+
+
+def tesserax_argv(ps_text: str, port: int | str) -> tuple[str, int] | None:
+    """(argv, pid) of the rank-0 `tesserax ... serve` on `port`, or None (#1792).
+
+    `ps_text` is `ps ax -o pid=,command=`. The process must be a tesserax
+    (`preflight.tesserax_server`) whose verb is `serve`, of rank 0
+    (`tesserax_rank`): the clients talk to rank 0, so a follower rank on the
+    same node never matches. The port is the `--port`, else
+    `TESSERAX_DEFAULT_PORT`.
+    """
+    for pid, tokens in _tesserax_serves(ps_text):
+        if tesserax_rank(tokens) != "0":
             continue
         listens = tesserax_flag(tokens, "--port") or TESSERAX_DEFAULT_PORT
         if str(listens) == str(port):
-            return " ".join(tokens), int(pid_text)
+            return " ".join(tokens), pid
     return None
+
+
+def tesserax_follower(ps_text: str) -> tuple[str, int] | None:
+    """(argv, pid) of the one follower `tesserax ... serve` on a node.
+
+    For the worker of a two-Spark launch (`server_facts.py --cluster-peer`,
+    #1792). A node with no follower, or with more than one, gives None:
+    which one serves the head's group cannot be told, so none is guessed.
+    """
+    found = [
+        (" ".join(tokens), pid)
+        for pid, tokens in _tesserax_serves(ps_text)
+        if tesserax_rank(tokens) != "0"
+    ]
+    return found[0] if len(found) == 1 else None
 
 
 def tesserax_exe(pid: int) -> dict[str, Any]:
@@ -3032,22 +3069,48 @@ def tesserax_recipe(
     has another home, so it cannot resolve `~` or the server's links. Both
     paths are resolved (symlinks and `..`), and the recipe folder must be
     inside `recipe_dir`. `head` is the checkout's commit and `dirty` whether
-    `git status` lists any change under the folder. `folder` is the path
+    `git status` lists any change in the checkout. `folder` is the path
     inside the checkout; `why` says what could not be read.
     """
-    got: dict[str, Any] = {"inside_recipe_dir": False}
     recipe = tesserax_flag(tokens, "--recipe")
-    if recipe is None or not recipe_dir:
-        got["why"] = "no --recipe in the argv, or no recipe_dir on the backend"
-        return got
-    if recipe.startswith(("kindling:", "git+")):
-        got["why"] = f"--recipe {recipe} is read from the network"
-        return got
+    if (why := tesserax_recipe_unreadable(recipe, recipe_dir)) is not None:
+        return {"inside_recipe_dir": False, "why": why}
+    assert recipe is not None and recipe_dir  # tesserax_recipe_unreadable
     path = pathlib.Path(recipe).expanduser()
     if not path.is_absolute() and cwd is not None:
         path = cwd / path
     real = pathlib.Path(os.path.realpath(path))
     root = pathlib.Path(os.path.realpath(pathlib.Path(recipe_dir).expanduser()))
+    return tesserax_recipe_resolved(real, root, git)
+
+
+def tesserax_recipe_unreadable(
+    recipe: str | None, recipe_dir: str | None
+) -> str | None:
+    """Why a `--recipe` value cannot be checked against `recipe_dir`, or None.
+
+    The checks that need no file system, shared by the head
+    (`tesserax_recipe`) and the worker (`server_facts.peer_tesserax_settings`).
+    """
+    if recipe is None or not recipe_dir:
+        return "no --recipe in the argv, or no recipe_dir on the backend"
+    if recipe.startswith(("kindling:", "git+")):
+        return f"--recipe {recipe} is read from the network"
+    return None
+
+
+def tesserax_recipe_resolved(
+    real: pathlib.PurePath,
+    root: pathlib.PurePath,
+    git: Callable[..., str | None],
+) -> dict[str, Any]:
+    """`env.tesserax_recipe` from a resolved recipe folder and checkout root.
+
+    `real` and `root` are already resolved (symlinks and `..`) on the node
+    the process runs on. `git(root, *args)` runs git in the checkout there,
+    or returns what it printed; None when git failed.
+    """
+    got: dict[str, Any] = {"inside_recipe_dir": False}
     try:
         folder = real.relative_to(root)
     except ValueError:
@@ -3055,11 +3118,19 @@ def tesserax_recipe(
             f"--recipe resolves outside recipe_dir ({mask_home_paths(str(real))})"
         )
         return got
+    if str(folder) == ".":
+        got["why"] = (
+            "--recipe names recipe_dir itself, not a recipe folder inside it "
+            f"({mask_home_paths(str(real))})"
+        )
+        return got
     got["inside_recipe_dir"] = True
     got["folder"] = str(folder)
     head = git(root, "rev-parse", "HEAD")
     got["head"] = head.strip() if head else None
-    status = git(root, "status", "--porcelain", "--", str(folder))
+    # The whole checkout, not only the folder: tesserax also reads the
+    # generated index.v2.json and overlays.v2.json at its root (#1792 review).
+    status = git(root, "status", "--porcelain")
     got["dirty"] = None if status is None else bool(status.strip())
     return got
 
@@ -3109,77 +3180,205 @@ def tesserax_launch(argv: str) -> str:
     return " ".join(tokens)
 
 
-def _tesserax_checks(
-    name: str, b: Mapping[str, Any], env: Mapping[str, Any]
+def tesserax_rank_args(want: Sequence[Any], rank: str) -> list[str] | None:
+    """`server_args` with the value of `--rank` replaced by `rank`, or None.
+
+    A two-Spark backend declares rank 0's argv (#1792). The worker runs the
+    same argv but for `--rank 1`: `--peers` lists both fabric addresses in
+    the same order on both nodes, so no other flag differs. None when the
+    declared argv has no `--rank` value.
+    """
+    args = [str(t) for t in want]
+    own = tesserax_model_flags(args)
+    for i, tok in enumerate(own[:-1]):
+        if tok == "--rank":
+            return [*args[: i + 1], rank, *args[i + 2 :]]
+    return None
+
+
+def _tesserax_rank_checks(
+    name: str,
+    b: Mapping[str, Any],
+    who: str,
+    want: Sequence[Any] | None,
+    rec: Mapping[str, Any],
 ) -> list[str]:
-    """The refusals for one tesserax launch, from its own record (#1792)."""
+    """The refusals for one tesserax process, from its own record (#1792).
+
+    `who` names the process in the messages ("server" for rank 0 or a
+    one-node launch, "worker rank 1" for the worker of a two-Spark launch).
+    `want` is the argv it must run, less the executable. `rec` holds the
+    process's `server_argv`, `tesserax_exe`, `tesserax_recipe`, `server_env`
+    and `tesserax_weights`, as the head's env or `env.cluster.peer` has them.
+    """
     gaps = []
-    argv = str(env.get("server_argv"))
-    exe = env.get("tesserax_exe")
+    argv = str(rec.get("server_argv"))
+    exe = rec.get("tesserax_exe")
     if not (isinstance(exe, Mapping) and exe.get("release")):
         gaps.append(
-            f"backend {name!r}: the tesserax server does not run an approved "
-            f"release binary (env.tesserax_exe {exe!r}); TESSERAX_RELEASES lists "
+            f"backend {name!r}: the tesserax {who} does not run an approved "
+            f"release binary (tesserax_exe {exe!r}); TESSERAX_RELEASES lists "
             "the approved sha256s (#1792)."
         )
-    want = b.get("server_args")
     have = tesserax_launch(argv).split()[1:]
     if not isinstance(want, list) or have != [str(t) for t in want]:
         gaps.append(
-            f"backend {name!r}: the tesserax argv is not the one tasks.toml declares "
-            f"(#1792): {' '.join(have)!r} runs, {' '.join(map(str, want or []))!r} is "
-            "declared. Launch it with server_args exactly: no --model, "
-            "--recipe-overlay, --profile, --p2p-seed or other --variant/--component, "
-            "and nothing after --."
+            f"backend {name!r}: the tesserax {who}'s argv is not the one tasks.toml "
+            f"declares (#1792): {' '.join(have)!r} runs, "
+            f"{' '.join(map(str, want or []))!r} is declared. Launch it with "
+            "server_args exactly: no --model, --recipe-overlay, --profile, "
+            "--p2p-seed or other --variant/--component, and nothing after --."
         )
-    recipe = env.get("tesserax_recipe")
+    recipe = rec.get("tesserax_recipe")
     recipe = recipe if isinstance(recipe, Mapping) else {}
     pin = str(b.get("recipe_pin") or "")
     if not recipe.get("inside_recipe_dir"):
         gaps.append(
-            f"backend {name!r}: the tesserax --recipe is not inside recipe_dir on the "
-            f"server ({recipe.get('why') or 'env.tesserax_recipe not recorded'}), so "
-            "recipe_pin does not cover it (#1792)."
+            f"backend {name!r}: the tesserax {who}'s --recipe is not inside "
+            f"recipe_dir on its node ({recipe.get('why') or 'tesserax_recipe not recorded'}), "
+            "so recipe_pin does not cover it (#1792)."
         )
     elif not str(recipe.get("head") or "").startswith(pin) or not pin:
         gaps.append(
-            f"backend {name!r}: the tesserax recipe checkout is at "
+            f"backend {name!r}: the tesserax {who}'s recipe checkout is at "
             f"{recipe.get('head')!r}, not recipe_pin {pin!r} (#1792)."
         )
     elif recipe.get("dirty") is not False:
         gaps.append(
-            f"backend {name!r}: the tesserax recipe folder {recipe.get('folder')!r} "
-            f"has local changes (dirty {recipe.get('dirty')!r}) (#1792). Restore it."
+            f"backend {name!r}: the tesserax {who}'s recipe checkout (folder "
+            f"{recipe.get('folder')!r}) has local changes (dirty "
+            f"{recipe.get('dirty')!r}) (#1792). Restore it."
         )
-    server_env = env.get("server_env")
+    server_env = rec.get("server_env")
     peers = sorted(TESSERAX_PEER_ENV & set(server_env or {}))
     if peers:
         gaps.append(
-            f"backend {name!r}: the tesserax process sets {peers}, which turn peer "
+            f"backend {name!r}: the tesserax {who} sets {peers}, which turn peer "
             "downloads on; the approval covers the Hugging Face revisions only (#1792)."
         )
     pinned = b.get("weight_revisions")
     pinned = pinned if isinstance(pinned, Mapping) else {}
-    seen = env.get("tesserax_weights")
+    seen = rec.get("tesserax_weights")
     seen = seen if isinstance(seen, Mapping) else {}
     for repo, revs in seen.items():
         if repo not in pinned or list(revs) != [pinned[repo]]:
             gaps.append(
-                f"backend {name!r}: the tesserax server reads {repo} at {list(revs)}, "
+                f"backend {name!r}: the tesserax {who} reads {repo} at {list(revs)}, "
                 f"but weight_revisions pins {pinned.get(repo)!r} (#1792)."
             )
-    if not seen:
-        logger.warning(
-            "backend %s: no tesserax weight file is mapped or open, so the revision "
-            "it reads is not checked (#1792)",
-            name,
+    if not any(repo in pinned for repo in seen):
+        if b.get("tier") == "gb10-spark-x2":
+            # Two ranks: a rank with no pack file open could serve any
+            # revision unseen, and nothing else pins the worker's (#1792
+            # review). The drafter is never mapped, so it is not required.
+            gaps.append(
+                f"backend {name!r}: the tesserax {who} maps or holds open no file "
+                "of a pinned weight repository, so the revision it serves is "
+                "not checked (#1792). Record the facts after the model has loaded."
+            )
+        else:
+            logger.warning(
+                "backend %s: no tesserax weight file is mapped or open on the %s, so "
+                "the revision it reads is not checked (#1792)",
+                name,
+                who,
+            )
+    return gaps
+
+
+def _tesserax_checks(
+    name: str, b: Mapping[str, Any], env: Mapping[str, Any]
+) -> list[str]:
+    """The refusals for one tesserax launch, from its own record (#1792).
+
+    Rank 0 (the head) is checked against `server_args`. On the two-Spark
+    tier the worker rank must be recorded (`env.cluster.peer`, written by
+    `server_facts.py --cluster-peer`) and pass the same checks against
+    `server_args` with `--rank 1`; both ranks must also run one binary and
+    one set of TESSERA_*/MODEL_LOADER* variables.
+    """
+    want = b.get("server_args")
+    gaps = _tesserax_rank_checks(name, b, "server", want, env)
+    if b.get("tier") != "gb10-spark-x2":
+        return gaps
+    if missing := _tesserax_worker_missing(name, env):
+        return [*gaps, missing]
+    peer = _dig(env, ("cluster", "peer"))
+    peer_want = tesserax_rank_args(want, "1") if isinstance(want, list) else None
+    if peer_want is None:
+        gaps.append(
+            f"backend {name!r}: the two-Spark tesserax backend declares no --rank in "
+            "server_args, so the worker's argv cannot be derived (#1792)."
+        )
+    gaps += _tesserax_rank_checks(name, b, "worker rank 1", peer_want, peer)
+    head_exe, peer_exe = env.get("tesserax_exe"), peer.get("tesserax_exe")
+    head_sha = head_exe.get("sha256") if isinstance(head_exe, Mapping) else None
+    peer_sha = peer_exe.get("sha256") if isinstance(peer_exe, Mapping) else None
+    if not head_sha or head_sha != peer_sha:
+        gaps.append(
+            f"backend {name!r}: the two tesserax ranks do not provably run one binary "
+            f"(rank 0 sha256 {head_sha!r}, rank 1 {peer_sha!r}) (#1792)."
+        )
+    head_env = dict(env.get("server_env") or {})
+    peer_env = dict(peer.get("server_env") or {})
+    if head_env != peer_env:
+        changed = sorted(
+            k
+            for k in set(head_env) | set(peer_env)
+            if head_env.get(k) != peer_env.get(k)
+        )
+        gaps.append(
+            f"backend {name!r}: the two tesserax ranks run different variables "
+            f"{changed} (#1792). Relaunch both with one set."
         )
     return gaps
 
 
+def _tesserax_worker_missing(name: str, env: Mapping[str, Any]) -> str | None:
+    """The refusal for a two-Spark tesserax batch whose worker rank is not
+    recorded, or None. Asked even when the head's argv is not recorded
+    (`--no-argv-reason`), as `_rexl3_launch_gaps` asks (#1792 review)."""
+    peer = _dig(env, ("cluster", "peer"))
+    peer = peer if isinstance(peer, Mapping) else {}
+    if peer.get("server_argv"):
+        return None
+    return (
+        f"backend {name!r}: the tesserax worker rank is not recorded "
+        f"({peer.get('server_env_missing') or 'no env.cluster.peer.server_argv'}), "
+        "so its settings cannot be checked (#1792). Write the facts with "
+        "server_facts.py --cluster-peer while both ranks run."
+    )
+
+
 #: The parts of a tesserax launch that `tesserax_settings_gaps` compares with
-#: the newest recorded row's (#1792).
-TESSERAX_SETTINGS = ("server_argv", "server_env")
+#: the newest recorded row's (#1792): the head's argv and variables, and on two
+#: Sparks the worker rank's.
+TESSERAX_SETTINGS = (
+    ("server_argv",),
+    ("server_env",),
+    ("cluster", "peer", "server_argv"),
+    ("cluster", "peer", "server_env"),
+)
+
+
+def _tesserax_parts(env: Mapping[str, Any]) -> dict[tuple[str, ...], Any]:
+    """The `TESSERAX_SETTINGS` parts of one record, in the form
+    `tesserax_settings_gaps` compares. A rank whose argv is recorded but whose
+    variables are not ran with none of them: its `server_env` is `{}`, so a
+    variable added or removed later is seen (#1792 review). A rank with no
+    recorded argv gives its variables only, and only if they are recorded."""
+    got: dict[tuple[str, ...], Any] = {}
+    for path in TESSERAX_SETTINGS:
+        if path[-1] != "server_argv":
+            continue
+        argv = _dig(env, path)
+        server_env = _dig(env, (*path[:-1], "server_env"))
+        if argv:
+            got[path] = tesserax_launch(str(argv))
+            got[(*path[:-1], "server_env")] = dict(server_env or {})
+        elif server_env is not None:
+            got[(*path[:-1], "server_env")] = dict(server_env)
+    return got
 
 
 def tesserax_settings_gaps(
@@ -3189,51 +3388,59 @@ def tesserax_settings_gaps(
 ) -> list[str]:
     """The refusals for a tesserax server that is not its series' (#1792).
 
-    From the first row on (`_tesserax_checks`):
-    - the server runs a release binary that an approval covers
-      (`env.tesserax_exe.release`): the asset name carries no version;
-    - the argv equals the backend's `server_args`, flag for flag. The recipe
-      sizes slots, KV type and context from the memory free at launch, and
-      `--variant`/`--component` pick the weights, so all are pinned there;
-    - `--recipe` resolves, on the server, inside `recipe_dir`, at
-      `recipe_pin`, with no local change (`env.tesserax_recipe`);
+    From the first row on (`_tesserax_checks`), for rank 0 and, on two
+    Sparks, for the worker rank too:
+    - the process runs a release binary that an approval covers
+      (`tesserax_exe.release`): the asset name carries no version;
+    - the argv equals the backend's `server_args`, flag for flag (the worker:
+      with `--rank 1`). The recipe sizes slots, KV type and context from the
+      memory free at launch, and `--variant`/`--component` pick the weights,
+      so all are pinned there;
+    - `--recipe` resolves, on that node, inside `recipe_dir`, at
+      `recipe_pin`, with no local change (`tesserax_recipe`);
     - no variable turns peer downloads on (`TESSERAX_PEER_ENV`);
     - each weight revision the process maps or holds open is the one
-      `weight_revisions` pins.
-    Then the argv and the TESSERA_*/MODEL_LOADER_* variables must equal the
-    newest non-excluded row's that records them. A backend whose argv is not
-    recorded is not checked here (`argv_gaps`).
+      `weight_revisions` pins; on two Sparks each rank must hold a file of a
+      pinned repository open (the drafter is never mapped, so it is not
+      checked at runtime).
+    On two Sparks the worker rank must be recorded, and both ranks must run
+    one binary and one set of variables.
+    Then each part in `TESSERAX_SETTINGS` must equal the newest non-excluded
+    row's that records it (`_tesserax_parts`: a rank's missing variables are
+    `{}`). A backend whose argv is not recorded is checked by `argv_gaps`,
+    and here only for a recorded worker rank on two Sparks.
     """
-    recorded: dict[str, dict[str, Any]] = {}
+    recorded: dict[str, dict[tuple[str, ...], Any]] = {}
     for row in history:
         name = row.get("backend")
         env = row.get("env") or {}
         if name not in backends or results.is_excluded(row):
             continue
-        for part in TESSERAX_SETTINGS:
-            if env.get(part) is not None:
-                recorded.setdefault(str(name), {})[part] = env[part]
+        # The ledger is append-only, so the last row seen is the newest.
+        recorded.setdefault(str(name), {}).update(_tesserax_parts(env))
     gaps = []
     for name, b in backends.items():
         if str(b.get("engine") or "").lower() != "tesserax":
             continue
         env = env_for[name]
         if not env.get("server_argv"):
+            if b.get("tier") == "gb10-spark-x2" and (
+                missing := _tesserax_worker_missing(name, env)
+            ):
+                gaps.append(missing)
             continue
         gaps += _tesserax_checks(name, b, env)
         was = recorded.get(name) or {}
-        for part in TESSERAX_SETTINGS:
-            live, then = env.get(part), was.get(part)
-            if part == "server_argv":
-                live = tesserax_launch(str(live)) if live else None
-                then = tesserax_launch(str(then)) if then else None
-            if live is None or then is None or live == then:
+        live_parts = _tesserax_parts(env)
+        for path in TESSERAX_SETTINGS:
+            live = live_parts.get(path)
+            if live is None or path not in was or was[path] == live:
                 continue
             gaps.append(
-                f"backend {name!r}: the tesserax server's {part} differs from its "
-                f"newest recorded row's (#1792): {then!r} then, {live!r} now. "
-                "Relaunch it with the recorded settings, or measure it under its "
-                "own backend name."
+                f"backend {name!r}: the tesserax server's {'.'.join(path)} differs "
+                f"from its newest recorded row's (#1792): {was[path]!r} then, "
+                f"{live!r} now. Relaunch it with the recorded settings, or "
+                "measure it under its own backend name."
             )
     return gaps
 

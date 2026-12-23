@@ -185,9 +185,10 @@ Historical multi-client rows stay valid.
   from the first row on: no `--model`, `--recipe-overlay`, `--profile` or
   `--p2p-seed`, and nothing after `--`. The server's own facts record where
   `--recipe` resolves (`env.tesserax_recipe`: symlinks and `..` resolved,
-  inside `recipe_dir`, the checkout's commit, and whether the folder has
+  inside `recipe_dir`, the checkout's commit, and whether the checkout has
   local changes), because the client container has another home. `run.py`
-  refuses a folder outside `recipe_dir`, off `recipe_pin` or changed. A
+  refuses a folder outside `recipe_dir` or equal to it, off `recipe_pin`, or
+  in a changed checkout. A
   `kindling:<model>` spec reads the recipe from `main`, so it refuses too.
   tesserax reaches peers only through a model-loader (`MODEL_LOADER_STORE`):
   `--no-p2p` is required, and so is the absence of `MODEL_LOADER*` and
@@ -200,6 +201,30 @@ Historical multi-client rows stay valid.
   and ignores `HF_HUB_CACHE` for them. Preflight counts every `tesserax` or
   `tessera` process as busy, `fetch` too; only `--version`, `--cli-json`,
   `--help` or `-h`, as the sole argument, is not.
+- **A two-Spark tesserax backend is checked on both ranks (#1792).** It
+  runs the recipe's default variant `k4`, which the sm_121 overlays for 2
+  nodes turn into TP=2 (`moe tp`, `sums arx`, an FP8 sum wire), bar
+  `fast_qsa_cert`, pin BF16 activations, keep FP8 KV only, and lock the
+  sampling (temperature 0.6, min_p 0.1). The legacy variant `k4-dflash2-tp2`
+  bars nothing; no backend uses it. Its `server_args` is rank 0's argv, with
+  `--rank 0`; the worker must run the same argv with `--rank 1`
+  (`run.tesserax_rank_args`). `run.py` reads rank 0 on the head.
+  `server_facts.py --cluster-peer` reads rank 1 on the worker in one ssh call
+  (`peer_tesserax_settings`), because the recipe path, the checkout and the
+  open weight files must be resolved there. It records the same
+  `tesserax_exe`, `tesserax_recipe`, `tesserax_weights`, `server_argv` and
+  `server_env` as the head, under `env.cluster.peer`. `run.py` then refuses a
+  live batch when the worker rank is not recorded (with `--no-argv-reason`
+  too), when either rank fails the one-node checks, when a rank holds no file
+  of a pinned weight repository open, when the two ranks run different
+  binaries or variables, or when either rank's argv or variables differ from
+  the newest recorded row's. A rank recorded with no TESSERA_*/MODEL_LOADER*
+  variables counts as `{}`, so a variable added or removed later is seen. The
+  recipe check covers the whole checkout, including the generated
+  `index.v2.json` and `overlays.v2.json` at its root. **The drafter's pin is
+  not checked at runtime**: tesserax never maps the drafter's files or holds
+  them open, so only the pack's revision is seen. The head's reader takes
+  only rank 0, and the worker's takes exactly one follower `serve`.
 - **A backend states who owns the reasoning effort with `client_effort`.**
   `"unset"`: the server owns it, and the OpenCode entry must send none (#1503).
   `"low"`: the model's `options` in the OpenCode entry must send
