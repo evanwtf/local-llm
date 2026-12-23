@@ -129,7 +129,7 @@ into the fork first, then build the fork.
 | 8043 | the video-gen gallery on the head: read-only, LAN only (`scripts/videogen/gallery_serve.py`, #1413) |
 | 8888 | the two-Spark recipes |
 | 8890 | SmallTide on the head (#1790); set `SMALLTIDE_HOST=0.0.0.0` in its env file |
-| 8891 | tesserax on the head (#1792); pass `--host 0.0.0.0` (its default is `127.0.0.1`) |
+| 8891 | tesserax on the head (#1792), one Spark or rank 0 of the two-Spark launch; pass `--host 0.0.0.0` (its default is `127.0.0.1`) |
 
 **Bind `0.0.0.0`.** Loopback binding silently broke monitoring for weeks:
 Prometheus targets sat at `up=0` because nothing they pointed at was

@@ -23,6 +23,7 @@ import json
 import logging
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 from collections.abc import Callable
@@ -387,6 +388,200 @@ def peer_rexl3_settings(peer: str) -> dict[str, Any]:
     return got
 
 
+#: The worker's process table, then for each tesserax process on it (the
+#: executable names `preflight.TESSERAX_EXECUTABLE` matches) a `@@environ <pid>`
+#: header, its environment, `@@sha256 <hex>` (the hash of the binary it runs),
+#: `@@recipe <path>` (its `--recipe`, resolved on the worker: `~` to the
+#: worker's home, relative paths against the process's directory, links and
+#: `..` by `readlink -f`), `@@folder` and `@@status` (that path inside the
+#: recipe checkout, and `git status --porcelain` of it, given only when git
+#: ran), then `@@paths` and the files under `/hf/` it maps or holds open.
+#: Last, `@@root` and `@@head`: the checkout, resolved, and its commit
+#: (#1792). The script's one input is the backend's `recipe_dir`
+#: (`ps_tesserax`). tesserax runs natively, so there is no container.
+_PS_TESSERAX = r"""ps ax -o pid=,command= || exit 3
+recipe_dir=@RECIPE_DIR@
+case "$recipe_dir" in "~/"*) recipe_dir="$HOME/${recipe_dir#\~/}" ;; esac
+root=$(readlink -f -- "$recipe_dir" 2>/dev/null)
+for d in /proc/[0-9]*; do
+  exe=$(tr '\0' '\n' < "$d/cmdline" 2>/dev/null | head -n 1)
+  case "${exe##*/}" in
+    tesserax|tessera|tesserax-linux-arm64|tesserax-linux-x64|tesserax-darwin-arm64) ;;
+    *) continue ;;
+  esac
+  echo "@@environ ${d#/proc/}"
+  tr '\0' '\n' < "$d/environ" 2>/dev/null
+  echo "@@sha256 $(sha256sum < "$d/exe" 2>/dev/null | cut -d ' ' -f 1)"
+  rec=$(tr '\0' '\n' < "$d/cmdline" 2>/dev/null \
+    | awk '$0 == "--" || $0 == "--also" {exit} p {print; exit} $0 == "--recipe" {p = 1}')
+  case "$rec" in "~/"*) rec="$HOME/${rec#\~/}" ;; esac
+  real=""
+  case "$rec" in
+    "") ;;
+    /*) real=$(readlink -f -- "$rec" 2>/dev/null) ;;
+    *) real=$(cd "$d/cwd" 2>/dev/null && readlink -f -- "$rec" 2>/dev/null) ;;
+  esac
+  echo "@@recipe $real"
+  folder=""
+  if [ -n "$root" ] && [ -n "$real" ]; then
+    case "$real" in "$root"/*) folder=${real#"$root"/} ;; esac
+  fi
+  if [ -n "$folder" ] && st=$(git -C "$root" status --porcelain -- "$folder" 2>/dev/null); then
+    echo "@@status"
+    printf '%s\n' "$st"
+  fi
+  echo "@@paths"
+  { awk 'NF >= 6 {print $6}' "$d/maps"; for f in "$d"/fd/*; do readlink "$f"; done; } \
+    2>/dev/null | grep '/hf/' | sort -u
+done
+echo "@@root $root"
+echo "@@head $(git -C "$root" rev-parse HEAD 2>/dev/null)"
+true
+"""
+
+
+def ps_tesserax(recipe_dir: str | None) -> str:
+    """The worker listing for a tesserax backend whose checkout is `recipe_dir`.
+
+    The value is quoted for the shell; a leading `~/` is expanded there, to
+    the worker's home.
+    """
+    return _PS_TESSERAX.replace("@RECIPE_DIR@", shlex.quote(recipe_dir or ""))
+
+
+class TesseraxProcess:
+    """One tesserax process in `ps_tesserax`'s output.
+
+    A plain class, not a dataclass: some tests load this module from its
+    path without registering it in `sys.modules`, where a dataclass with
+    postponed annotations fails to build.
+    """
+
+    def __init__(self) -> None:
+        self.environ: dict[str, str] = {}
+        self.sha256: str | None = None
+        self.recipe_real: str | None = None
+        self.status: str | None = None
+        self.paths: list[str] = []
+
+
+def parse_ps_tesserax(
+    text: str,
+) -> tuple[str, dict[int, TesseraxProcess], str | None, str | None]:
+    """(the `ps` text, pid -> process, checkout root, checkout commit) from
+    `ps_tesserax`'s output. Empty values read as None; a hash that is not 64
+    hex digits is left out."""
+    ps_lines: list[str] = []
+    procs: dict[int, TesseraxProcess] = {}
+    root: str | None = None
+    head: str | None = None
+    cur: TesseraxProcess | None = None
+    section = ""
+    for line in text.splitlines():
+        if line.startswith(ENVIRON_HEADER):
+            given = line.removeprefix(ENVIRON_HEADER).strip()
+            cur = (
+                procs.setdefault(int(given), TesseraxProcess())
+                if given.isdigit()
+                else None
+            )
+            section = "environ"
+        elif line.startswith(SHA256_HEADER):
+            digest = line.removeprefix(SHA256_HEADER).strip()
+            if cur is not None and re.fullmatch(r"[0-9a-f]{64}", digest):
+                cur.sha256 = digest
+            section = ""
+        elif line.startswith("@@recipe"):
+            if cur is not None:
+                cur.recipe_real = line.removeprefix("@@recipe").strip() or None
+            section = ""
+        elif line == "@@status":
+            if cur is not None:
+                cur.status = ""
+            section = "status"
+        elif line == "@@paths":
+            section = "paths"
+        elif line.startswith("@@root"):
+            root = line.removeprefix("@@root").strip() or None
+            cur, section = None, ""
+        elif line.startswith("@@head"):
+            head = line.removeprefix("@@head").strip() or None
+            cur, section = None, ""
+        elif cur is None:
+            if not procs:
+                ps_lines.append(line)
+        elif section == "environ":
+            name, eq, value = line.partition("=")
+            if eq:
+                cur.environ[name] = value
+        elif section == "status" and line:
+            cur.status = (cur.status or "") + line + "\n"
+        elif section == "paths" and line:
+            cur.paths.append(line)
+    return "\n".join(ps_lines), procs, root, head
+
+
+def peer_tesserax_settings(peer: str, spec: dict[str, Any]) -> dict[str, Any]:
+    """The worker rank's record for a two-Spark tesserax backend (#1792).
+
+    `server_argv`, `server_env`, `tesserax_exe`, `tesserax_recipe` and
+    `tesserax_weights`, in the shapes the head records them, so
+    `run.tesserax_settings_gaps` checks both ranks with one function. Read
+    over ssh in one call, because the recipe path, the checkout and the
+    weight files must be resolved where the worker rank runs. When ssh
+    fails, or the worker runs no single follower rank, `server_env_missing`
+    says what was observed.
+    """
+    import run
+
+    recipe_dir = spec.get("recipe_dir")
+    try:
+        out = cluster_id.ssh(peer, ps_tesserax(recipe_dir))
+    except cluster_id.ClusterVerificationError as exc:
+        logger.warning("cannot read the peer's processes: %s", exc)
+        why = "ps failed on the peer, exit 3" if exc.returncode == 3 else exc.category
+        return {"server_env_missing": f"cannot read the peer's processes: {why}"}
+    ps_text, procs, root, head = parse_ps_tesserax(out)
+    found = run.tesserax_follower(ps_text)
+    if found is None:
+        return {
+            "server_env_missing": (
+                "the peer runs no single follower tesserax serve "
+                f"({len(procs)} tesserax processes listed)"
+            )
+        }
+    argv, pid = found
+    proc = procs.get(pid, TesseraxProcess())
+    got: dict[str, Any] = {"server_argv": argv}
+    got["tesserax_exe"] = {
+        "sha256": proc.sha256,
+        "release": run.TESSERAX_RELEASES.get(proc.sha256 or ""),
+    }
+    recipe = run.tesserax_flag(argv.split(), "--recipe")
+    unreadable = run.tesserax_recipe_unreadable(recipe, recipe_dir)
+    if unreadable is None and (not proc.recipe_real or not root):
+        unreadable = "the peer could not resolve --recipe or recipe_dir"
+    if unreadable is not None:
+        got["tesserax_recipe"] = {"inside_recipe_dir": False, "why": unreadable}
+    else:
+        assert proc.recipe_real is not None and root is not None
+
+        def git(_root: Any, *args: str) -> str | None:
+            return head if args[0] == "rev-parse" else proc.status
+
+        got["tesserax_recipe"] = run.tesserax_recipe_resolved(
+            pathlib.PurePosixPath(proc.recipe_real), pathlib.PurePosixPath(root), git
+        )
+    got["tesserax_weights"] = run.tesserax_weights(proc.paths)
+    if env := run.tesserax_server_env(proc.environ):
+        got["server_env"] = env
+    else:
+        got["server_env_missing"] = (
+            "the peer's tesserax has no variables with a recorded prefix"
+        )
+    return got
+
+
 def enrich_autotune_cache_digests(
     env: dict[str, Any], cluster_peer: str | None
 ) -> None:
@@ -701,14 +896,14 @@ def collect(
         # before it. This says the server had two nodes and what the other had.
         # Finding 2: the worker's container env and CapAdd sit with its facts.
         # #1791: REXL3 runs natively; its worker rank is a process.
-        peer = {
-            **cluster_id.peer_facts(cluster_peer),
-            **(
-                peer_rexl3_settings(cluster_peer)
-                if engine == "rexl3"
-                else peer_container_settings(cluster_peer, env, spec)
-            ),
-        }
+        # #1792: so does tesserax's.
+        if engine == "rexl3":
+            ranks = peer_rexl3_settings(cluster_peer)
+        elif engine == "tesserax":
+            ranks = peer_tesserax_settings(cluster_peer, spec)
+        else:
+            ranks = peer_container_settings(cluster_peer, env, spec)
+        peer = {**cluster_id.peer_facts(cluster_peer), **ranks}
         env["cluster"] = {"nodes": 2, "peer": peer}
     return {
         "instance": instance,

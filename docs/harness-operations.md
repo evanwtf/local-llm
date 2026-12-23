@@ -200,6 +200,19 @@ Historical multi-client rows stay valid.
   and ignores `HF_HUB_CACHE` for them. Preflight counts every `tesserax` or
   `tessera` process as busy, `fetch` too; only `--version`, `--cli-json`,
   `--help` or `-h`, as the sole argument, is not.
+- **A two-Spark tesserax backend is checked on both ranks (#1792).** Its
+  `server_args` is rank 0's argv, with `--rank 0`; the worker must run the
+  same argv with `--rank 1` (`run.tesserax_rank_args`). `run.py` reads rank 0
+  on the head. `server_facts.py --cluster-peer` reads rank 1 on the worker in
+  one ssh call (`peer_tesserax_settings`), because the recipe path, the
+  checkout and the open weight files must be resolved there. It records the
+  same `tesserax_exe`, `tesserax_recipe`, `tesserax_weights`, `server_argv`
+  and `server_env` as the head, under `env.cluster.peer`. `run.py` then
+  refuses a live batch when the worker rank is not recorded, when either
+  rank fails the one-node checks, when the two ranks run different binaries
+  or variables, or when either rank's argv or variables differ from the
+  newest recorded row's. The head's reader takes only rank 0, and the
+  worker's takes exactly one follower `serve`.
 - **A backend states who owns the reasoning effort with `client_effort`.**
   `"unset"`: the server owns it, and the OpenCode entry must send none (#1503).
   `"low"`: the model's `options` in the OpenCode entry must send

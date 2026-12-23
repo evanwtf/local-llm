@@ -6380,3 +6380,211 @@ def test_the_tesserax_backend_pins_what_the_guard_reads():
     assert b["server_effort"] == "low" and b["client_effort"] == "unset"
     assert b["base_url"] == "http://127.0.0.1:8891"
     assert "engine_tree" not in b
+
+
+# --- tesserax on two Sparks (#1792) -------------------------------------------
+
+TP_NAME = "qwen435ba3bexlr8k4dflash2tesseraxdual2xrc"
+TP_PACK_REV = "73fae1d0c5861237fa3f8b046edf25f8b27bdb4f"
+TS_DRAFT = "kindlingai/Qwen4-35B-A3B-DFlash2-exlr8-k4"
+TS_DRAFT_REV = "ec4c13c2345b646b92a2dcff0f6715f6da517fb8"
+#: The launch the lead tested by hand on 2026-12-22, rank left open.
+TP_TESTED = (
+    "--recipe ~/tessera/recipes/qwen4-35b-a3b --variant k4-dflash2-tp2 "
+    "--component ple_v2=bf16 --no-p2p serve --host 0.0.0.0 --port 8891 --slots 4 "
+    "--kv-dtype fp8 --max-model-len 262144 --kv-cache-tokens 1048576 "
+    "--default-reasoning-effort low --rank {rank} --peers "
+    "10.0.0.1:29500,10.0.0.2:29500 --moe tp --sums arx --verbs rocep1s0f1 "
+    "--join-timeout 300"
+)
+
+
+def _tp_backend() -> dict[str, Any]:
+    with (pathlib.Path(run.__file__).parent / "tasks.toml").open("rb") as fh:
+        return tomllib.load(fh)["backend"][TP_NAME]
+
+
+def _tp_argv(rank: str, home: str = "/home/evan") -> str:
+    args = TP_TESTED.format(rank=rank).replace("~", home)
+    return f"{home}/tessera/v0.8.14/tesserax-linux-arm64 {args}"
+
+
+def _tp_rank(rank: str, **over: Any) -> dict[str, Any]:
+    rec: dict[str, Any] = {
+        "server_argv": _tp_argv(rank),
+        "tesserax_exe": {"sha256": TS_SHA, "release": "0.8.14"},
+        "tesserax_recipe": {
+            "inside_recipe_dir": True,
+            "folder": "qwen4-35b-a3b",
+            "head": "b238f71e1235ac9e1761c9d0d465eb1f66dbd749",
+            "dirty": False,
+        },
+        "tesserax_weights": {TS_PACK: [TP_PACK_REV], TS_DRAFT: [TS_DRAFT_REV]},
+    }
+    rec.update(over)
+    return rec
+
+
+def _tp_env(peer: dict[str, Any] | None = None, **head: Any) -> dict[str, Any]:
+    env = _tp_rank("0", **head)
+    env["cluster"] = {"nodes": 2, "peer": _tp_rank("1") if peer is None else peer}
+    return env
+
+
+def _tp_gaps(env, history=()):
+    return run.tesserax_settings_gaps(
+        {TP_NAME: env}, {TP_NAME: _tp_backend()}, list(history)
+    )
+
+
+def test_the_two_spark_backend_declares_the_tested_launch():
+    """The value: rank 0's argv is the launch the lead ran by hand."""
+    b = _tp_backend()
+    assert " ".join(b["server_args"]) == TP_TESTED.format(rank="0")
+    assert (
+        run.tesserax_rank_args(b["server_args"], "1")
+        == TP_TESTED.format(rank="1").split()
+    )
+    assert b["tier"] == "gb10-spark-x2"
+    assert b["base_url"] == "http://127.0.0.1:8891"
+    assert b["weight_revisions"] == {TS_PACK: TP_PACK_REV, TS_DRAFT: TS_DRAFT_REV}
+    assert (b["recipe_dir"], b["recipe_pin"]) == ("~/tessera/recipes", "b238f71e12")
+    assert (b["server_effort"], b["client_effort"]) == ("low", "unset")
+    assert "legacy" in b["description"]
+
+
+def test_the_two_spark_arms_pin_different_pack_revisions():
+    """The recipe pins @73fae1d0c5 for k4-dflash2-tp2 and @d6134ef55e for k4."""
+    assert _ts_backend()["weight_revisions"][TS_PACK] == TS_PACK_REV
+    assert _tp_backend()["weight_revisions"][TS_PACK] == TP_PACK_REV
+
+
+def test_the_declared_two_spark_launch_passes():
+    assert _tp_gaps(_tp_env()) == []
+    row = {"backend": TP_NAME, "env": _tp_env()}
+    assert _tp_gaps(_tp_env(), [row]) == []
+
+
+def test_a_rank_arg_is_replaced_only_before_the_separator():
+    assert run.tesserax_rank_args(["a", "--rank", "0", "b"], "1") == [
+        "a",
+        "--rank",
+        "1",
+        "b",
+    ]
+    assert run.tesserax_rank_args(["a", "--", "--rank", "0"], "1") is None
+    assert run.tesserax_rank_args(["a", "--rank"], "1") is None
+
+
+@pytest.mark.parametrize(
+    "peer",
+    [
+        None,
+        {},
+        {"server_env_missing": "cannot read the peer's processes: ssh failed"},
+    ],
+)
+def test_a_two_spark_batch_without_the_worker_rank_is_refused(peer):
+    env = _tp_env()
+    if peer is None:
+        del env["cluster"]
+    else:
+        env["cluster"]["peer"] = peer
+    (gap,) = _tp_gaps(env)
+    assert "worker rank is not recorded" in gap
+
+
+def test_the_worker_on_another_weight_revision_is_refused():
+    peer = _tp_rank("1", tesserax_weights={TS_PACK: [TS_PACK_REV]})
+    (gap,) = _tp_gaps(_tp_env(peer))
+    assert "worker rank 1 reads" in gap and "weight_revisions" in gap
+
+
+def test_the_head_on_the_one_spark_revision_is_refused():
+    (gap,) = _tp_gaps(_tp_env(tesserax_weights={TS_PACK: [TS_PACK_REV]}))
+    assert "server reads" in gap and TP_PACK_REV in gap
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        ("--variant k4-dflash2-tp2", "--variant k4"),
+        ("--rank 1", "--rank 0"),
+        ("--moe tp", "--moe ep"),
+        ("10.0.0.1:29500,10.0.0.2:29500", "10.0.0.2:29500,10.0.0.1:29500"),
+        ("--join-timeout 300", "--join-timeout 300 --profile x"),
+    ],
+)
+def test_the_worker_on_another_argv_is_refused(change):
+    peer = _tp_rank("1", server_argv=_tp_argv("1").replace(*change))
+    (gap,) = _tp_gaps(_tp_env(peer))
+    assert "worker rank 1's argv" in gap and "server_args" in gap
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        ("--variant k4-dflash2-tp2", "--variant k4"),
+        ("--rank 0", "--rank 1"),
+        (" --peers 10.0.0.1:29500,10.0.0.2:29500", ""),
+    ],
+)
+def test_the_head_on_another_argv_is_refused(change):
+    gaps = _tp_gaps(_tp_env(server_argv=_tp_argv("0").replace(*change)))
+    assert any("server's argv" in g for g in gaps), gaps
+
+
+def test_the_worker_off_the_recipe_checkout_is_refused():
+    recipe = {"inside_recipe_dir": True, "head": "0" * 40, "dirty": False}
+    (gap,) = _tp_gaps(_tp_env(_tp_rank("1", tesserax_recipe=recipe)))
+    assert "worker rank 1's recipe checkout" in gap
+    recipe = {"inside_recipe_dir": True, "head": "b238f71e12aa", "dirty": True}
+    (gap,) = _tp_gaps(_tp_env(_tp_rank("1", tesserax_recipe=recipe)))
+    assert "local changes" in gap
+
+
+def test_the_worker_on_another_binary_is_refused():
+    other = {"sha256": "0" * 64, "release": None}
+    gaps = _tp_gaps(_tp_env(_tp_rank("1", tesserax_exe=other)))
+    assert any("worker rank 1 does not run an approved" in g for g in gaps), gaps
+    assert any("do not provably run one binary" in g for g in gaps), gaps
+
+
+def test_the_worker_with_peer_or_other_variables_is_refused():
+    peer = _tp_rank("1", server_env={"MODEL_LOADER_STORE": "~/s"})
+    gaps = _tp_gaps(_tp_env(peer))
+    assert any("worker rank 1 sets ['MODEL_LOADER_STORE']" in g for g in gaps), gaps
+    assert any("different variables ['MODEL_LOADER_STORE']" in g for g in gaps)
+
+
+def test_the_worker_differs_from_its_recorded_row():
+    row = {"backend": TP_NAME, "env": _tp_env()}
+    peer = _tp_rank("1", server_env={"TESSERA_READS": "mmap"})
+    gaps = _tp_gaps(_tp_env(peer, server_env={"TESSERA_READS": "mmap"}), [row])
+    assert gaps == []  # nothing recorded for server_env yet
+    row = {
+        "backend": TP_NAME,
+        "env": _tp_env(
+            _tp_rank("1", server_env={"TESSERA_READS": "cached"}),
+            server_env={"TESSERA_READS": "cached"},
+        ),
+    }
+    gaps = _tp_gaps(_tp_env(peer, server_env={"TESSERA_READS": "mmap"}), [row])
+    assert any("cluster.peer.server_env differs" in g for g in gaps), gaps
+    assert any("server's server_env differs" in g for g in gaps), gaps
+
+
+def test_the_one_spark_backend_needs_no_worker():
+    """A one-node tesserax backend is not asked for a worker rank."""
+    assert _ts_gaps(_ts_env()) == []
+
+
+def test_the_tesserax_readers_tell_the_ranks_apart():
+    rank0, rank1 = _tp_argv("0"), _tp_argv("1")
+    ps = f"20 {rank1}\n21 {rank0}\n"
+    # The head reader takes rank 0 only, even with a follower on the port.
+    assert run.tesserax_argv(ps, 8891) == (rank0, 21)
+    assert run.tesserax_argv(f"20 {rank1}\n", 8891) is None
+    assert run.tesserax_follower(ps) == (rank1, 20)
+    assert run.tesserax_follower(f"21 {rank0}\n") is None
+    assert run.tesserax_follower(f"20 {rank1}\n22 {rank1}\n") is None

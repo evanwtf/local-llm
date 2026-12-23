@@ -12,6 +12,7 @@ import json
 import pathlib
 import shutil
 import subprocess
+import time
 
 import cluster_id
 import hardware_id
@@ -1190,3 +1191,210 @@ def test_the_rexl3_listing_hashes_a_real_process(tmp_path):
     finally:
         proc.kill()
         proc.wait()
+
+
+# --- the tesserax worker rank (#1792) ----------------------------------------
+
+_TS_BIN = "/home/u/tessera/v0.8.14/tesserax-linux-arm64"
+_TS_RANK1 = (
+    f"{_TS_BIN} --recipe /home/u/tessera/recipes/qwen4-35b-a3b --no-p2p serve "
+    "--port 8891 --rank 1 --peers 10.0.0.1:29500,10.0.0.2:29500"
+)
+_TS_SHA = "a660bb8e5454d1598e7066e2355a2449e274e2a3b3ecc0a7ccc0a55c208668e0"
+_TS_PACK = "kindlingai/Qwen4-35B-A3B-exlr8-k2-k3-k4"
+_TS_REV = "73fae1d0c5861237fa3f8b046edf25f8b27bdb4f"
+_TS_SPEC = {"recipe_dir": "~/tessera/recipes"}
+
+
+def _ps_tesserax(
+    *procs: tuple[int, str, list[str]],
+    sha: str = _TS_SHA,
+    recipe: str = "/home/u/tessera/recipes/qwen4-35b-a3b",
+    status: str | None = "",
+    paths: tuple[str, ...] = (
+        f"/home/u/.cache/tessera/recipes/hf/{_TS_PACK}/{_TS_REV}/dense/a.safetensors",
+    ),
+    root: str = "/home/u/tessera/recipes",
+    head: str = "b238f71e1235ac9e1761c9d0d465eb1f66dbd749",
+) -> str:
+    """`ps_tesserax` output for these processes."""
+    lines = [f"{pid} {cmd}" for pid, cmd, _ in procs]
+    for pid, cmd, env in procs:
+        if not cmd.split()[0].endswith("tesserax-linux-arm64"):
+            continue
+        lines += [f"{server_facts.ENVIRON_HEADER}{pid}", *env]
+        lines += [f"{server_facts.SHA256_HEADER}{sha}", f"@@recipe {recipe}"]
+        if status is not None:
+            lines += ["@@status", *status.splitlines()]
+        lines += ["@@paths", *paths]
+    lines += [f"@@root {root}", f"@@head {head}"]
+    return "\n".join(lines)
+
+
+def _ts_peer(monkeypatch, out=None, exc=None, spec=_TS_SPEC):
+    def ssh(peer, command):
+        assert command == server_facts.ps_tesserax(spec.get("recipe_dir"))
+        if exc is not None:
+            raise exc
+        return out
+
+    monkeypatch.setattr(cluster_id, "ssh", ssh)
+    return server_facts.peer_tesserax_settings("peer", dict(spec))
+
+
+def test_the_tesserax_worker_rank_is_recorded_like_the_head(monkeypatch):
+    env = ["TESSERA_READS=cached", "HF_TOKEN=not-real", "PATH=/usr/bin"]
+    got = _ts_peer(
+        monkeypatch, _ps_tesserax((1, "/sbin/init", []), (42, _TS_RANK1, env))
+    )
+    assert got == {
+        "server_argv": _TS_RANK1,
+        "tesserax_exe": {"sha256": _TS_SHA, "release": "0.8.14"},
+        "tesserax_recipe": {
+            "inside_recipe_dir": True,
+            "folder": "qwen4-35b-a3b",
+            "head": "b238f71e1235ac9e1761c9d0d465eb1f66dbd749",
+            "dirty": False,
+        },
+        "tesserax_weights": {_TS_PACK: [_TS_REV]},
+        "server_env": {"TESSERA_READS": "cached"},
+    }
+
+
+def test_a_tesserax_worker_without_engine_variables_says_so(monkeypatch):
+    got = _ts_peer(monkeypatch, _ps_tesserax((42, _TS_RANK1, ["PATH=/usr/bin"])))
+    assert "no variables" in got["server_env_missing"]
+    assert "server_env" not in got
+
+
+@pytest.mark.parametrize(
+    ("kw", "want"),
+    [
+        ({"status": " M qwen4-35b-a3b/overlays.json\n"}, {"dirty": True}),
+        # git did not run in the folder: unknown, which the guard refuses.
+        ({"status": None}, {"dirty": None}),
+        ({"recipe": "/elsewhere/qwen4-35b-a3b"}, {"inside_recipe_dir": False}),
+        ({"recipe": ""}, {"inside_recipe_dir": False}),
+        ({"root": ""}, {"inside_recipe_dir": False}),
+    ],
+)
+def test_the_tesserax_worker_recipe_is_read_on_the_worker(monkeypatch, kw, want):
+    got = _ts_peer(monkeypatch, _ps_tesserax((42, _TS_RANK1, []), **kw))
+    recipe = got["tesserax_recipe"]
+    assert {k: recipe.get(k) for k in want} == want
+
+
+def test_a_network_recipe_on_the_worker_is_named(monkeypatch):
+    argv = _TS_RANK1.replace(
+        "/home/u/tessera/recipes/qwen4-35b-a3b", "kindling:qwen4-35b-a3b"
+    )
+    got = _ts_peer(monkeypatch, _ps_tesserax((42, argv, [])))
+    assert "network" in got["tesserax_recipe"]["why"]
+
+
+def test_an_unapproved_tesserax_on_the_worker_has_no_release(monkeypatch):
+    got = _ts_peer(monkeypatch, _ps_tesserax((42, _TS_RANK1, []), sha="0" * 64))
+    assert got["tesserax_exe"] == {"sha256": "0" * 64, "release": None}
+    got = _ts_peer(monkeypatch, _ps_tesserax((42, _TS_RANK1, []), sha=""))
+    assert got["tesserax_exe"] == {"sha256": None, "release": None}
+
+
+@pytest.mark.parametrize(
+    "procs",
+    [
+        [],
+        # A rank 0 on the worker is not the head's follower.
+        [(42, _TS_RANK1.replace("--rank 1", "--rank 0"), [])],
+        [(42, _TS_RANK1.replace(" --rank 1", ""), [])],
+        # A fetch is not a serve.
+        [(42, _TS_RANK1.replace(" serve ", " fetch "), [])],
+        # Two followers cannot be told apart.
+        [(42, _TS_RANK1, []), (43, _TS_RANK1, [])],
+    ],
+)
+def test_no_single_tesserax_follower_is_recorded_as_missing(monkeypatch, procs):
+    got = _ts_peer(monkeypatch, _ps_tesserax(*procs))
+    assert set(got) == {"server_env_missing"}
+    assert "no single follower" in got["server_env_missing"]
+
+
+def test_an_unreadable_tesserax_worker_is_recorded_as_missing(monkeypatch):
+    exc = cluster_id.ClusterVerificationError("x", "ssh failed, exit 255")
+    got = _ts_peer(monkeypatch, exc=exc)
+    assert got == {
+        "server_env_missing": "cannot read the peer's processes: ssh failed, exit 255"
+    }
+
+
+def test_the_tesserax_listing_quotes_the_recipe_dir():
+    script = server_facts.ps_tesserax("~/a b;rm -rf x")
+    assert "recipe_dir='~/a b;rm -rf x'" in script
+    assert "@RECIPE_DIR@" not in script
+
+
+@pytest.mark.skipif(not pathlib.Path("/proc/self/exe").exists(), reason="needs /proc")
+def test_the_tesserax_listing_reads_a_real_process(tmp_path, monkeypatch):
+    """The shell part, run for real: it finds a process named like the release
+    binary, hashes its exe, resolves a relative --recipe against the process's
+    directory inside a git checkout, and lists the /hf/ files it holds open."""
+    import sys
+
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    root = tmp_path / "recipes"
+    folder = root / "qwen4-35b-a3b"
+    folder.mkdir(parents=True)
+    (folder / "model.json").write_text("{}\n")
+    subprocess.run([*git, "init", "-q", str(root)], check=True)
+    subprocess.run([*git, "-C", str(root), "add", "."], check=True)
+    subprocess.run([*git, "-C", str(root), "commit", "-qm", "r"], check=True)
+    weight = tmp_path / "cache" / "hf" / _TS_PACK / _TS_REV / "dense" / "a.safetensors"
+    weight.parent.mkdir(parents=True)
+    weight.write_bytes(b"w")
+    # A link named like the release binary, to this interpreter: the process's
+    # argv[0] is the name, and it can hold the weight file open.
+    exe = tmp_path / "tesserax-linux-arm64"
+    exe.symlink_to(sys.executable)
+    code = f"f = open({str(weight)!r}, 'rb'); import time; time.sleep(30)"
+    proc = subprocess.Popen(
+        [str(exe), "-c", code, "--recipe", "qwen4-35b-a3b", "serve", "--rank", "1"],
+        cwd=root,
+    )
+    try:
+        for _ in range(100):
+            fds = list(pathlib.Path(f"/proc/{proc.pid}/fd").iterdir())
+            if any(os_readlink(fd) == str(weight) for fd in fds):
+                break
+            time.sleep(0.05)
+        r = subprocess.run(
+            ["sh", "-c", server_facts.ps_tesserax(str(root))],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert r.returncode == 0, r.stderr
+        _, procs, got_root, head = server_facts.parse_ps_tesserax(r.stdout)
+        got = procs[proc.pid]
+        real = pathlib.Path(sys.executable).resolve()
+        assert got.sha256 == hashlib.sha256(real.read_bytes()).hexdigest()
+        assert got.recipe_real == str(folder.resolve())
+        assert got.status == ""
+        assert str(weight) in got.paths
+        assert got_root == str(root.resolve())
+        want_head = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        assert head == want_head
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def os_readlink(path: pathlib.Path) -> str:
+    try:
+        return str(path.readlink())
+    except OSError:
+        return ""
